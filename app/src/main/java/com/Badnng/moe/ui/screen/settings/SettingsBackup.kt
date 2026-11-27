@@ -8,14 +8,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults as Md3eButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -52,7 +54,11 @@ import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun BackupSettingsContent(
@@ -499,7 +505,7 @@ internal fun MiuixMessageBlock(text: String, isError: Boolean) {
 internal fun Md3eMessageBlock(text: String, isError: Boolean) {
     androidx.compose.material3.Surface(
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         color = if (isError) {
             MaterialTheme.colorScheme.errorContainer
         } else {
@@ -529,13 +535,14 @@ internal fun MiuixPrimaryActionButton(text: String, enabled: Boolean, onClick: (
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Md3ePrimaryActionButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(50.dp),
-        shape = RoundedCornerShape(15.dp),
+        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 48.dp),
+        shapes = Md3eButtonDefaults.shapes(),
     ) {
         Text(text)
     }
@@ -553,9 +560,10 @@ internal fun MiuixSecurePasswordDialog(
     val valid = password.length >= 8 && (!requireConfirmation || password == confirmation)
     var showDialog by remember { mutableStateOf(true) }
     var confirmedPassword by remember { mutableStateOf<String?>(null) }
-    WindowDialog(
+    GlassDialog(
         title = if (requireConfirmation) "设置备份密码" else "输入备份密码",
         show = showDialog,
+        backdrop = com.Badnng.moe.ui.miuix.LocalPageBackdrop.current,
         onDismissRequest = {
             performHaptic()
             showDialog = false
@@ -565,42 +573,47 @@ internal fun MiuixSecurePasswordDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            MiuixTextField(
+            GlassTextField(
                 value = password,
                 onValueChange = { password = it },
                 label = "至少 8 位",
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
             )
             if (requireConfirmation) {
-                MiuixTextField(
+                GlassTextField(
                     value = confirmation,
                     onValueChange = { confirmation = it },
                     label = "再次输入密码",
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation(),
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MiuixTextButton(
-                    "取消",
+                GlassDialogButton(
                     onClick = {
                         performHaptic()
                         showDialog = false
                     },
+                    role = GlassDialogButtonRole.Normal,
                     modifier = Modifier.weight(1f),
-                )
-                MiuixTextButton(
-                    "确定",
+                ) {
+                    MiuixText("取消", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
                     onClick = {
                         performHaptic()
                         confirmedPassword = password
                         showDialog = false
                     },
                     enabled = valid,
+                    role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
+                ) {
+                    MiuixText("确定", style = MiuixTheme.textStyles.button)
+                }
             }
         }
     }
@@ -615,6 +628,8 @@ internal fun Md3eSecurePasswordDialog(
 ) {
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    val passwordTooShort = password.isNotEmpty() && password.length < 8
+    val confirmationMismatch = requireConfirmation && confirmation.isNotEmpty() && confirmation != password
     val valid = password.length >= 8 && (!requireConfirmation || password == confirmation)
     AlertDialog(
         onDismissRequest = {
@@ -628,8 +643,12 @@ internal fun Md3eSecurePasswordDialog(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("至少 8 位") },
+                    isError = passwordTooShort,
+                    supportingText = if (passwordTooShort) {
+                        { Text("密码长度至少 8 位") }
+                    } else null,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardOptions = KeyboardOptions(imeAction = if (requireConfirmation) ImeAction.Next else ImeAction.Done),
                     singleLine = true,
                 )
                 if (requireConfirmation) {
@@ -637,6 +656,10 @@ internal fun Md3eSecurePasswordDialog(
                         value = confirmation,
                         onValueChange = { confirmation = it },
                         label = { Text("再次输入密码") },
+                        isError = confirmationMismatch,
+                        supportingText = if (confirmationMismatch) {
+                            { Text("两次输入的密码不一致") }
+                        } else null,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         singleLine = true,
@@ -661,7 +684,7 @@ internal fun Md3eSecurePasswordDialog(
                 },
             ) { Text("取消") }
         },
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.extraLarge,
     )
 }
 

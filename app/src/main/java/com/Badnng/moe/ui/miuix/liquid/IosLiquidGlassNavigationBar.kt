@@ -5,9 +5,18 @@ package com.Badnng.moe.ui.miuix.liquid
 
 // Adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,9 +25,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,17 +38,21 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,6 +78,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,89 +94,207 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.highlight.BloomStroke
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
-import top.yukonga.miuix.kmp.blur.highlight.LightPosition
-import top.yukonga.miuix.kmp.blur.highlight.LightSource
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.sensor.rememberDeviceTilt
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupVisuals
+import top.yukonga.miuix.kmp.material.EdgeLightSource
+import top.yukonga.miuix.kmp.material.EdgePeak
+import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.material.GlassColorBlendMode
+import top.yukonga.miuix.kmp.material.GlassColorLayer
+import top.yukonga.miuix.kmp.material.GlassMaterial
+import top.yukonga.miuix.kmp.material.edgeStroke
+import top.yukonga.miuix.kmp.material.sensor.rememberDeviceTilt
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.Platform
 import top.yukonga.miuix.kmp.utils.platform
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 private val LocalIosTabScale = staticCompositionLocalOf { { 1f } }
 
-private val iosIndicatorSpecular: Highlight = Highlight(
+private val iosIndicatorSpecular: EdgeStroke = EdgeStroke(
     width = 1.dp,
-    alpha = 1f,
-    style = BloomStroke(
-        color = Color.White.copy(alpha = 0.12f),
-        innerBlurRadius = 2.0.dp,
-        primaryLight = LightSource(
-            position = LightPosition(0.5f, -0.3f, -0.05f),
-            color = Color.White,
-            intensity = 1f,
-        ),
-        secondaryLight = LightSource(
-            position = LightPosition(0.5f, 0.8f, -0.5f),
-            color = Color.White,
-            intensity = 0.4f,
-        ),
-        dualPeak = true,
+    bevel = 2.0.dp,
+    color = Color.White.copy(alpha = 0.12f),
+    primary = EdgeLightSource(
+        x = 0.5f,
+        y = -0.3f,
+        z = -0.05f,
+        color = Color.White,
+        intensity = 1f,
     ),
+    secondary = EdgeLightSource(
+        x = 0.5f,
+        y = 0.8f,
+        z = -0.5f,
+        color = Color.White,
+        intensity = 0.4f,
+    ),
+    peak = EdgePeak.Axial,
 )
 
 // Mirrors HighlightStyle.kt's LIGHT_REF — keep in sync.
 private const val LIGHT_REF_X = 0.5f
 private const val LIGHT_REF_Y = 0.7f
 private const val GRAVITY_DIR_THRESHOLD_SQ = 0.01f // |g_xy| > 0.1, ≈ 6° tilt
+private val GRAVITY_ANGLE_STEP_RAD = (3.0 * PI / 180.0).toFloat()
 
-/** Tracks gravity for a `dualPeak` highlight's primary light, with an extra UV-clockwise offset on top. */
 @Composable
-private fun rememberGravityRotatedHighlight(
-    base: Highlight,
+private fun rememberQuantizedGravityAngle(): State<Float> {
+    val tiltState = rememberDeviceTilt()
+    return remember(tiltState) {
+        derivedStateOf {
+            val tilt = tiltState.value
+            val gx = tilt.gravityX
+            val gy = tilt.gravityY
+            val gMagSq = gx * gx + gy * gy
+            if (gMagSq > GRAVITY_DIR_THRESHOLD_SQ) {
+                (atan2(gy, gx) / GRAVITY_ANGLE_STEP_RAD).roundToInt() * GRAVITY_ANGLE_STEP_RAD
+            } else {
+                (-PI / 2).toFloat()
+            }
+        }
+    }
+}
+
+/** Tracks gravity for an axial-peak [EdgeStroke]'s lights, with an extra UV-clockwise offset on top. */
+@Composable
+private fun rememberGravityRotatedStroke(
+    base: EdgeStroke,
     extraDegrees: Float = 0f,
     enabled: Boolean = true,
-): Highlight {
-    if (!enabled) return base
-    val baseStyle = base.style as BloomStroke
-    val tilt by rememberDeviceTilt()
-    val rotatedPrimary = remember(tilt, baseStyle.primaryLight, extraDegrees) {
-        val basePrimary = baseStyle.primaryLight
-        val gx = tilt.gravityX
-        val gy = tilt.gravityY
-        val gMagSq = gx * gx + gy * gy
-        val (lx0, ly0) = if (gMagSq > GRAVITY_DIR_THRESHOLD_SQ) {
-            val invMag = 1f / sqrt(gMagSq)
-            (gx * invMag) to (gy * invMag)
-        } else {
-            0f to -1f
+): State<EdgeStroke> {
+    if (!enabled) return remember(base) { mutableStateOf(base) }
+    val gravityAngle = rememberQuantizedGravityAngle()
+    return remember(gravityAngle, base, extraDegrees) {
+        derivedStateOf {
+            val rad = gravityAngle.value + (extraDegrees * PI / 180.0).toFloat()
+            val opposite = rad + PI.toFloat()
+            base.copy(
+                primary = base.primary.copy(
+                    x = LIGHT_REF_X + cos(rad),
+                    y = LIGHT_REF_Y + sin(rad),
+                ),
+                secondary = base.secondary.copy(
+                    x = LIGHT_REF_X + cos(opposite),
+                    y = LIGHT_REF_Y + sin(opposite),
+                ),
+            )
         }
-        val rad = extraDegrees * PI / 180.0
-        val c = cos(rad).toFloat()
-        val s = sin(rad).toFloat()
-        val lx = c * lx0 - s * ly0
-        val ly = s * lx0 + c * ly0
-        basePrimary.copy(
-            position = LightPosition(
-                x = LIGHT_REF_X + lx,
-                y = LIGHT_REF_Y + ly,
-                z = basePrimary.position.z,
+    }
+}
+
+@Composable
+internal fun IosLiquidGlassCircleButton(
+    onClick: () -> Unit,
+    backdrop: LayerBackdrop?,
+    isBlurActive: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    indication: Indication? = null,
+    content: @Composable () -> Unit,
+) {
+    val glassEffectsActive = isBlurActive && backdrop != null
+    val circleShape = remember { CircleShape }
+    val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
+    val containerColor = if (glassEffectsActive) {
+        surfaceContainer.copy(alpha = 0.4f)
+    } else {
+        surfaceContainer
+    }
+    val baseStroke = rememberGravityRotatedStroke(
+        base = iosIndicatorSpecular,
+        extraDegrees = -45f,
+        enabled = glassEffectsActive,
+    )
+
+    CompositionLocalProvider(LocalContentColor provides MiuixTheme.colorScheme.onSurface) {
+        Box(
+            modifier = modifier
+                .size(size)
+                .dropShadow(
+                    shape = circleShape,
+                    shadow = Shadow(
+                        radius = 10.dp,
+                        color = Color.Black,
+                        alpha = 0.2f,
+                    ),
+                )
+                .then(
+                    if (glassEffectsActive && backdrop != null) {
+                        Modifier
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { circleShape },
+                                effects = {
+                                    vibrancy()
+                                    blur(
+                                        4.dp.toPx(),
+                                        4.dp.toPx(),
+                                    )
+                                    lens(
+                                        refractionHeight = 24.dp.toPx(),
+                                        refractionAmount = 24.dp.toPx(),
+                                    )
+                                },
+                                onDrawSurface = { drawRect(containerColor) },
+                            )
+                            .edgeStroke(
+                                shape = circleShape,
+                                stroke = { baseStroke.value },
+                                alpha = { 0.75f },
+                            )
+                    } else {
+                        Modifier.background(containerColor, circleShape)
+                    },
+                )
+                .clip(circleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = indication,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun iosLiquidGlassPopupVisuals(
+    isBlurActive: Boolean,
+): GlassPopupVisuals {
+    val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
+    val baseStroke = rememberGravityRotatedStroke(
+        base = iosIndicatorSpecular,
+        extraDegrees = -45f,
+        enabled = isBlurActive,
+    )
+    val material = remember(surfaceContainer) {
+        GlassMaterial(
+            blurRadius = 4.dp,
+            first = GlassColorLayer(
+                color = surfaceContainer.copy(alpha = 0.4f),
+                mode = GlassColorBlendMode.SrcOver,
             ),
         )
     }
-    return remember(base, rotatedPrimary) {
-        base.copy(style = baseStyle.copy(primaryLight = rotatedPrimary))
-    }
+    return GlassPopupDefaults.visuals(
+        material = material,
+        stroke = baseStroke.value,
+        containerColor = surfaceContainer,
+    )
 }
 
 @Composable
@@ -172,6 +306,7 @@ internal fun IosLiquidGlassNavigationBar(
     isBlurActive: Boolean,
     isDark: Boolean,
     modifier: Modifier = Modifier,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val glassEffectsActive = isBlurActive && backdrop != null
     val pillShape = remember { CircleShape }
@@ -288,12 +423,12 @@ internal fun IosLiquidGlassNavigationBar(
         )
     }
 
-    val baseHighlight = rememberGravityRotatedHighlight(
+    val baseStroke = rememberGravityRotatedStroke(
         base = iosIndicatorSpecular,
         extraDegrees = -45f,
         enabled = glassEffectsActive,
     )
-    val pillHighlight = rememberGravityRotatedHighlight(
+    val pillStroke = rememberGravityRotatedStroke(
         base = iosIndicatorSpecular,
         extraDegrees = 90f,
         enabled = glassEffectsActive,
@@ -353,11 +488,28 @@ internal fun IosLiquidGlassNavigationBar(
         }
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    val horizontalCutoutInsets = WindowInsets.displayCutout
+        .union(WindowInsets.navigationBars)
+        .only(WindowInsetsSides.Horizontal)
+    val horizontalPadding by animateDpAsState(
+        targetValue = if (trailingAction != null) 16.dp else 40.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+        label = "iosBarHorizontalPadding",
+    )
+    Column(
+        modifier = modifier
+            .windowInsetsPadding(horizontalCutoutInsets)
+            .fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(bottom = bottomPaddingValue, start = horizontalPadding, end = horizontalPadding)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Box(
             modifier = Modifier
-                .padding(bottom = bottomPaddingValue, start = 40.dp, end = 40.dp)
-                .fillMaxWidth(),
+                .weight(1f),
             contentAlignment = Alignment.CenterStart,
         ) {
             CompositionLocalProvider(LocalContentColor provides tabContentColor) {
@@ -385,29 +537,34 @@ internal fun IosLiquidGlassNavigationBar(
                         )
                         .then(
                             if (glassEffectsActive && backdrop != null) {
-                                Modifier.drawBackdrop(
-                                    backdrop = backdrop,
-                                    shape = { pillShape },
-                                    effects = {
-                                        vibrancy()
-                                        blur(
-                                            4.dp.toPx(),
-                                            4.dp.toPx(),
-                                        )
-                                        lens(
-                                            refractionHeight = 24.dp.toPx(),
-                                            refractionAmount = 24.dp.toPx(),
-                                        )
-                                    },
-                                    highlight = { baseHighlight.copy(alpha = 0.75f) },
-                                    layerBlock = {
-                                        val width = size.width.coerceAtLeast(1f)
-                                        val s = lerp(1f, 1f + 16.dp.toPx() / width, dampedDrag.pressProgress)
-                                        scaleX = s
-                                        scaleY = s
-                                    },
-                                    onDrawSurface = { drawRect(containerColor) },
-                                )
+                                Modifier
+                                    .drawBackdrop(
+                                        backdrop = backdrop,
+                                        shape = { pillShape },
+                                        effects = {
+                                            vibrancy()
+                                            blur(
+                                                4.dp.toPx(),
+                                                4.dp.toPx(),
+                                            )
+                                            lens(
+                                                refractionHeight = 24.dp.toPx(),
+                                                refractionAmount = 24.dp.toPx(),
+                                            )
+                                        },
+                                        layerBlock = {
+                                            val width = size.width.coerceAtLeast(1f)
+                                            val s = lerp(1f, 1f + 16.dp.toPx() / width, dampedDrag.pressProgress)
+                                            scaleX = s
+                                            scaleY = s
+                                        },
+                                        onDrawSurface = { drawRect(containerColor) },
+                                    )
+                                    .edgeStroke(
+                                        shape = pillShape,
+                                        stroke = { baseStroke.value },
+                                        alpha = { 0.75f },
+                                    )
                             } else {
                                 Modifier
                                     .background(containerColor, pillShape)
@@ -479,7 +636,6 @@ internal fun IosLiquidGlassNavigationBar(
                                         chromaticAberration = 0.5f,
                                     )
                                 },
-                                highlight = { pillHighlight.copy(alpha = dampedDrag.pressProgress) },
                                 layerBlock = {
                                     scaleX = dampedDrag.scaleX
                                     scaleY = dampedDrag.scaleY
@@ -495,6 +651,11 @@ internal fun IosLiquidGlassNavigationBar(
                                     )
                                     drawRect(Color.Black.copy(alpha = 0.03f * progress))
                                 },
+                            )
+                            .edgeStroke(
+                                shape = pillShape,
+                                stroke = { pillStroke.value },
+                                alpha = { dampedDrag.pressProgress },
                             )
                             .innerShadow(shape = pillShape) {
                                 InnerShadow(
@@ -539,6 +700,17 @@ internal fun IosLiquidGlassNavigationBar(
                     }
                 }
             }
+        }
+        AnimatedVisibility(
+            visible = trailingAction != null,
+            enter = fadeIn() + scaleIn(initialScale = 0.72f) + expandHorizontally(expandFrom = Alignment.Start),
+            exit = fadeOut() + scaleOut(targetScale = 0.72f) + shrinkHorizontally(shrinkTowards = Alignment.Start),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.width(12.dp))
+                trailingAction?.invoke()
+            }
+        }
         }
     }
 }

@@ -81,6 +81,10 @@ import com.Badnng.moe.service.CaptureTileService
 import com.Badnng.moe.ui.component.OnlineRecognitionProviderIcon
 import com.Badnng.moe.ui.component.PrivacyConsentBottomSheet
 import com.Badnng.moe.ui.component.rememberOnlineRecognitionModels
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
 import com.Badnng.moe.ui.screen.settings.ProviderUsageGuide
 import com.Badnng.moe.ui.oobe.OOBE_PAGE_TRANSITION_MILLIS
 import com.Badnng.moe.ui.oobe.OobeAccelerateDecelerateEasing
@@ -111,7 +115,7 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Hide
 import top.yukonga.miuix.kmp.icon.extended.Show
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -299,15 +303,8 @@ fun OnboardingScreen(
         backend = backendState.value,
     ) {
         OobeMiuixTheme {
-            val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
-                        ),
-                ) {
+            MiuixPageBackdropBox {
+                Box(modifier = Modifier.fillMaxSize()) {
                     if (revealActive) {
                         OobeWelcomePage(
                             backendState = backendState,
@@ -464,35 +461,6 @@ fun OnboardingScreen(
                                 },
                             )
                         }
-                    }
-                }
-
-                val blurProgress = com.Badnng.moe.ui.component.BlurState.progress.floatValue
-                if (blurProgress > 0.01f) {
-                    if (backdrop != null) {
-                        val baseBrightness = if (darkTheme) -0.3f else -0.5f
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.5f))
-                                .textureBlur(
-                                    backdrop = backdrop,
-                                    shape = RectangleShape,
-                                    blurRadius = 56f * blurProgress,
-                                    colors = BlurDefaults.blurColors(
-                                        brightness = baseBrightness * blurProgress,
-                                        contrast = 1f + 0.2f * blurProgress,
-                                        saturation = 1f + 0.08f * blurProgress,
-                                    ),
-                                )
-                                .graphicsLayer(alpha = blurProgress),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.32f * blurProgress)),
-                        )
                     }
                 }
 
@@ -879,47 +847,46 @@ private fun OobeOnlineRecognitionSetup(
             }
 
             MiuixCard(modifier = Modifier.fillMaxWidth()) {
+                val pageBackdrop = LocalPageBackdrop.current
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    WindowDropdownPreference(
+                    MiuixGlassRichDropdownPreference(
                         title = "供应商",
-                        entries = listOf(
-                            DropdownEntry(
-                                items = OnlineRecognitionProvider.entries.map { item ->
-                                    DropdownItem(
-                                        text = item.displayName,
-                                        selected = provider == item,
-                                        onClick = {
-                                            performHaptic()
-                                            provider = item
-                                            model = OnlineRecognitionPreferences.model(context, item)
-                                            val savedKey = keyStore.get(item).orEmpty()
-                                            apiKeyInput = TextFieldValue(
-                                                savedKey,
-                                                TextRange(savedKey.length),
-                                            )
-                                            apiKeyVisible = false
-                                            prefs.edit()
-                                                .putString(
-                                                    OnlineRecognitionPreferences.PROVIDER_KEY,
-                                                    item.key,
-                                                )
-                                                .apply()
-                                        },
-                                        icon = { _ ->
-                                            Box(
-                                                modifier = Modifier.size(width = 38.dp, height = 28.dp),
-                                                contentAlignment = Alignment.CenterStart,
-                                            ) {
-                                                OnlineRecognitionProviderIcon(
-                                                    provider = item,
-                                                    modifier = Modifier.size(28.dp),
-                                                )
-                                            }
-                                        },
-                                    )
+                        options = OnlineRecognitionProvider.entries.map { item ->
+                            MiuixGlassDropdownOption(
+                                text = item.displayName,
+                                leadingContent = {
+                                    Box(
+                                        modifier = Modifier.size(width = 38.dp, height = 28.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        OnlineRecognitionProviderIcon(
+                                            provider = item,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
                                 },
-                            ),
-                        ),
+                            )
+                        },
+                        selectedIndex = OnlineRecognitionProvider.entries.indexOf(provider).coerceAtLeast(0),
+                        onSelectedIndexChange = { index ->
+                            performHaptic()
+                            val item = OnlineRecognitionProvider.entries[index]
+                            provider = item
+                            model = OnlineRecognitionPreferences.model(context, item)
+                            val savedKey = keyStore.get(item).orEmpty()
+                            apiKeyInput = TextFieldValue(
+                                savedKey,
+                                TextRange(savedKey.length),
+                            )
+                            apiKeyVisible = false
+                            prefs.edit()
+                                .putString(
+                                    OnlineRecognitionPreferences.PROVIDER_KEY,
+                                    item.key,
+                                )
+                                .apply()
+                        },
+                        backdrop = pageBackdrop,
                         showValue = false,
                     )
                     Row(
@@ -944,10 +911,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (provider == OnlineRecognitionProvider.MIMO) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "计费模式",
                         items = MimoBillingMode.entries.map { it.displayName },
                         selectedIndex = MimoBillingMode.entries.indexOf(mimoBillingMode),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             mimoBillingMode = MimoBillingMode.entries[index]
@@ -962,10 +930,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (provider == OnlineRecognitionProvider.CUSTOM) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "请求模式",
                         items = CustomRequestMode.entries.map { it.displayName },
                         selectedIndex = CustomRequestMode.entries.indexOf(customRequestMode),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             customRequestMode = CustomRequestMode.entries[index]
@@ -980,10 +949,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (availableModels.isNotEmpty()) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "模型",
                         items = availableModels.map { it.displayName },
-                        selectedIndex = availableModels.indexOfFirst { it.id == model.id },
+                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             OnlineRecognitionPreferences.saveModel(

@@ -76,7 +76,7 @@ Bot Token / Chat ID 仍为必填；两项 App API 均非空但格式错误时仍
 ## 缓存与检查
 
 - JDK 21 与当前项目 toolchain 对齐；使用仓库 Gradle Wrapper。
-- SDK 包使用 Google 仓库中的 `platforms;android-37.0`，Gradle 同时设置 `compileSdk = 37` 和 `compileSdkMinor = 0`；不要简化为不存在的 `platforms;android-37`。
+- SDK 包使用 Google 仓库中的 `platforms;android-37.2`，Gradle 同时设置 `compileSdk = 37` 和 `compileSdkMinor = 2`；不要简化为不存在的 `platforms;android-37`。
 - APK 签名校验固定使用已安装的 Build Tools `36.1.0`，不自动挑选 runner 的最高版本；解析同时兼容旧版 `Signer #1` 和新版 `V2 Signer:` 等格式，读取失败与证书不匹配均会中止分发。
 - `setup-gradle` 缓存 wrapper、依赖、转换结果及 Gradle 本地构建缓存。master/dev 可写；PR/其他分支/tag 只读，避免 PR 写入共享构建缓存。
 - 不再执行额外的 `gradlew dependencies`，不在 CI 调用 `clean`，APK artifact 关闭重复 ZIP 压缩。

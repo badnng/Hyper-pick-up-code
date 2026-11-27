@@ -26,7 +26,8 @@ import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -175,31 +176,18 @@ fun ScreenshotSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
         if (isMiuix) {
             SmallTitle(text = "截图技术方案")
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                OverlayDropdownPreference(
+                val captureModes = listOf("media_projection", "shizuku", "root")
+                MiuixGlassRichDropdownPreference(
                     title = "截图技术方案",
-                    entries = listOf(
-                        top.yukonga.miuix.kmp.basic.DropdownEntry(
-                            items = listOf(
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "共享屏幕",
-                                    selected = captureMode == "media_projection",
-                                    onClick = { selectCaptureMode("media_projection") },
-                                ),
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "纯 Shizuku 模式",
-                                    selected = captureMode == "shizuku",
-                                    enabled = shizukuReady,
-                                    onClick = { selectCaptureMode("shizuku") },
-                                ),
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "Root 免授权",
-                                    selected = captureMode == "root",
-                                    enabled = rootReady,
-                                    onClick = { selectCaptureMode("root") },
-                                )
-                            )
-                        )
-                    )
+                    options = listOf(
+                        MiuixGlassDropdownOption(text = "共享屏幕"),
+                        MiuixGlassDropdownOption(text = "纯 Shizuku 模式", enabled = shizukuReady),
+                        MiuixGlassDropdownOption(text = "Root 免授权", enabled = rootReady),
+                    ),
+                    selectedIndex = captureModes.indexOf(captureMode).coerceAtLeast(0),
+                    onSelectedIndexChange = { index ->
+                        selectCaptureMode(captureModes[index])
+                    },
                 )
             }
         } else {

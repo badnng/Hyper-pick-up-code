@@ -41,24 +41,42 @@ fun MiuixSettingsScreen(
     val backdrop = rememberMiuixBackdrop()
     val blurEnabled = backdrop != null
 
+    val navigationRailActive = com.Badnng.moe.ui.miuix.LocalMiuixNavigationRailActive.current
+    val railTitleAlpha = com.Badnng.moe.ui.miuix.LocalMiuixTopBarTitleAlpha.current
+
     Scaffold(
         topBar = {
             MiuixBlurredBar(
                 backdrop = backdrop,
                 blurEnabled = blurEnabled,
-                progressive = false,
+                progressive = navigationRailActive,
                 collapseProgress = { topAppBarScrollBehavior.state.collapsedFraction },
             ) {
-                TopAppBar(
-                    title = "设置",
-                    color = Color.Transparent,
-                    scrollBehavior = topAppBarScrollBehavior,
-                    navigationIcon = {
-                        onExpandNavigationRail?.let {
-                            MiuixNavigationRailExpandButton(onClick = it)
-                        }
-                    },
-                )
+                if (navigationRailActive) {
+                    top.yukonga.miuix.kmp.glass.GlassTopAppBar(
+                        title = "设置",
+                        expandable = false,
+                        progressiveBlur = false,
+                        backdrop = null,
+                        scrollBehavior = topAppBarScrollBehavior,
+                        titleAlpha = railTitleAlpha,
+                        backgroundAlpha = { 0f },
+                    )
+                } else {
+                    com.Badnng.moe.ui.miuix.MiuixTopBarButtonOverlay {
+                        TopAppBar(
+                            title = "设置",
+                            color = Color.Transparent,
+                            scrollBehavior = topAppBarScrollBehavior,
+                            centerObstructionStart = com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart.current,
+                            navigationIcon = {
+                                onExpandNavigationRail?.let {
+                                    MiuixNavigationRailExpandButton(onClick = it)
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     ) { innerPadding ->

@@ -45,6 +45,12 @@ import com.Badnng.moe.ui.component.Md3eNavigationRailExpandButton
 import com.Badnng.moe.ui.component.SettingsGroup
 import com.Badnng.moe.ui.component.SettingsGroupItem
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.ui.theme.Md3eShapes
+import com.Badnng.moe.ui.theme.Md3eSpacing
+import com.Badnng.moe.ui.theme.Md3eWindowWidthClass
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
+import com.Badnng.moe.ui.theme.rememberMd3eWindowWidthClass
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -87,7 +93,8 @@ fun SettingsScreen(
         mutableStateOf(prefs.getBoolean("predictive_back_enabled", true))
     }
     val isMiuix = rememberMiuixStyle()
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
 
     val performHaptic = {
         if (prefs.getBoolean("haptic_enabled", true)) {
@@ -184,14 +191,14 @@ fun SettingsScreen(
         AnimatedVisibility(
             visible = pageStack.isNotEmpty(),
             enter = slideInHorizontally(
-                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                animationSpec = spatialOffsetSpec,
             ) { it } + fadeIn(
-                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                animationSpec = effectsFloatSpec,
             ),
             exit = slideOutHorizontally(
-                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                animationSpec = spatialOffsetSpec,
             ) { it } + fadeOut(
-                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                animationSpec = effectsFloatSpec,
             ),
         ) {
             Box(
@@ -217,23 +224,23 @@ fun SettingsScreen(
                     transitionSpec = {
                         if (isGoingBack) {
                             slideInHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { -it } + fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             ) togetherWith slideOutHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { it } + fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             )
                         } else {
                             slideInHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { it } + fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             ) togetherWith slideOutHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { -it } + fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             )
                         }
                     },
@@ -270,7 +277,7 @@ fun SettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MainSettingsList(
     onNavigate: (SettingsPage) -> Unit,
@@ -280,7 +287,12 @@ fun MainSettingsList(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
-    val isLargeScreen = LocalConfiguration.current.screenWidthDp >= 700
+    val md3eWidthClass = rememberMd3eWindowWidthClass()
+    val isLargeScreen = if (isMiuix) {
+        LocalConfiguration.current.screenWidthDp >= 700
+    } else {
+        md3eWidthClass != Md3eWindowWidthClass.Compact
+    }
     val performHaptic = {
         if (prefs.getBoolean("haptic_enabled", true)) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -337,78 +349,81 @@ fun MainSettingsList(
             )
         }
 
-        Column(
+        val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(64.dp)
-                    .padding(
-                        start = if (onExpandNavigationRail != null) 8.dp else 24.dp,
-                        end = 24.dp,
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    onExpandNavigationRail?.let { onExpand ->
-                        Md3eNavigationRailExpandButton(onClick = onExpand)
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    Text(
-                        text = "设置",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
+                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.lerp(
+                                MaterialTheme.colorScheme.background,
+                                MaterialTheme.colorScheme.surfaceContainer,
+                                topBarScrollBehavior.state.overlappedFraction.coerceIn(0f, 1f),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MediumFlexibleTopAppBar(
+                        modifier = Modifier
+                            .widthIn(max = Md3eSpacing.MaxContentWidth)
+                            .fillMaxWidth(),
+                        title = {
+                            Text(
+                                text = "设置",
+                                style = MaterialTheme.typography.headlineMediumEmphasized,
+                            )
+                        },
+                        navigationIcon = {
+                            onExpandNavigationRail?.let { onExpand ->
+                                Md3eNavigationRailExpandButton(onClick = onExpand)
+                            }
+                        },
+                        scrollBehavior = topBarScrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
+                        ),
                     )
                 }
-            }
-
+            },
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 20.dp,
-                    top = 8.dp,
-                    end = 20.dp,
-                    bottom = if (isLargeScreen) 32.dp else 120.dp,
+                    start = Md3eSpacing.ScreenHorizontal,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = Md3eSpacing.ScreenHorizontal,
+                    bottom = navigationBarBottom + if (isLargeScreen) 32.dp else 112.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(Md3eSpacing.SectionGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 items(sections, key = { it.title }) { section ->
                     Column(
                         modifier = Modifier
-                            .widthIn(max = 760.dp)
+                            .widthIn(max = Md3eSpacing.MaxContentWidth)
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = section.title,
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(Md3eSpacing.GroupItemGap),
                         ) {
                             section.items.forEachIndexed { index, entry ->
-                                val itemShape = when {
-                                    section.items.size == 1 -> RoundedCornerShape(15.dp)
-                                    index == 0 -> RoundedCornerShape(
-                                        topStart = 15.dp,
-                                        topEnd = 15.dp,
-                                    )
-                                    index == section.items.lastIndex -> RoundedCornerShape(
-                                        bottomStart = 15.dp,
-                                        bottomEnd = 15.dp,
-                                    )
-                                    else -> RoundedCornerShape(0.dp)
-                                }
+                                val itemShape = Md3eShapes.segmentedIndexShape(index, section.items.size)
                                 Md3eSettingsHomeItem(
                                     entry = entry,
                                     shape = itemShape,
@@ -468,13 +483,13 @@ private fun Md3eSettingsHomeItem(
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
             ) {
                 Box(
                     modifier = Modifier.size(46.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(entry.icon, contentDescription = null, modifier = Modifier.size(23.dp))
+                    Icon(entry.icon, contentDescription = null, modifier = Modifier.size(24.dp))
                 }
             }
         },
@@ -482,11 +497,11 @@ private fun Md3eSettingsHomeItem(
             Icon(
                 Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
         colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         modifier = Modifier
             .clip(shape)
@@ -506,7 +521,7 @@ private fun requestAddTile(context: Context) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SubPage(
     title: String,
@@ -602,8 +617,8 @@ fun SubPage(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                MediumTopAppBar(
-                    title = { Text(text = title, fontWeight = FontWeight.Bold) },
+                MediumFlexibleTopAppBar(
+                    title = { Text(text = title) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -653,6 +668,7 @@ fun SubPage(
                     performHaptic = performHaptic,
                     topPadding = topContentPadding,
                     scrollState = scrollState,
+                    onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
                     onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
                     onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
                     onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },

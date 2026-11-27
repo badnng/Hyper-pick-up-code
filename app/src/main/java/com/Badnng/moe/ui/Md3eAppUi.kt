@@ -113,7 +113,7 @@ val md3eAppUi = AppUi(
             label = { Text(label) },
             singleLine = singleLine,
             modifier = modifier,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.large,
         )
     },
     brandFeatureWordsEditor = { words, input, enabled, onInputChange, onAdd, onRemove ->

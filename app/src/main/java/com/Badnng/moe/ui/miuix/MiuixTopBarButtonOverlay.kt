@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,13 +20,11 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 
-private class TopBarButtonOverlayState {
-    var hostCoordinates: LayoutCoordinates? = null
+private class TopBarButtonOverlayEntry(val layer: GraphicsLayer) {
     var buttonCoordinates: LayoutCoordinates? = null
-    var layer by mutableStateOf<GraphicsLayer?>(null)
     var offset by mutableStateOf<Offset?>(null)
 
-    fun updateOffset() {
+    fun updateOffset(hostCoordinates: LayoutCoordinates?) {
         val host = hostCoordinates?.takeIf { it.isAttached }
         val button = buttonCoordinates?.takeIf { it.isAttached }
         offset = if (host != null && button != null) {
@@ -33,6 +32,15 @@ private class TopBarButtonOverlayState {
         } else {
             null
         }
+    }
+}
+
+private class TopBarButtonOverlayState {
+    var hostCoordinates: LayoutCoordinates? = null
+    val entries = mutableStateListOf<TopBarButtonOverlayEntry>()
+
+    fun updateAllOffsets() {
+        entries.forEach { it.updateOffset(hostCoordinates) }
     }
 }
 
@@ -46,14 +54,15 @@ internal fun MiuixTopBarButtonOverlay(content: @Composable () -> Unit) {
         modifier = Modifier
             .onGloballyPositioned {
                 overlay.hostCoordinates = it
-                overlay.updateOffset()
+                overlay.updateAllOffsets()
             }
             .drawWithContent {
                 drawContent()
-                val layer = overlay.layer
-                val offset = overlay.offset
-                if (layer != null && offset != null) {
-                    translate(offset.x, offset.y) { drawLayer(layer) }
+                overlay.entries.forEach { entry ->
+                    val offset = entry.offset
+                    if (offset != null) {
+                        translate(offset.x, offset.y) { drawLayer(entry.layer) }
+                    }
                 }
             },
     ) {
@@ -67,20 +76,20 @@ internal fun MiuixTopBarButtonOverlay(content: @Composable () -> Unit) {
 internal fun rememberMiuixTopBarButtonOverlayModifier(): Modifier {
     val overlay = LocalTopBarButtonOverlay.current ?: return Modifier
     val layer = rememberGraphicsLayer()
-    DisposableEffect(overlay, layer) {
-        overlay.layer = layer
+    val entry = remember(layer) { TopBarButtonOverlayEntry(layer) }
+    DisposableEffect(overlay, entry) {
+        overlay.entries.add(entry)
+        entry.updateOffset(overlay.hostCoordinates)
         onDispose {
-            if (overlay.layer === layer) {
-                overlay.layer = null
-                overlay.buttonCoordinates = null
-                overlay.offset = null
-            }
+            overlay.entries.remove(entry)
+            entry.buttonCoordinates = null
+            entry.offset = null
         }
     }
     return Modifier
         .onGloballyPositioned {
-            overlay.buttonCoordinates = it
-            overlay.updateOffset()
+            entry.buttonCoordinates = it
+            entry.updateOffset(overlay.hostCoordinates)
         }
         .drawWithContent {
             // 在缩放、阴影和圆形裁剪之前录制，避免把越界阴影再次裁进按钮大小的图层。

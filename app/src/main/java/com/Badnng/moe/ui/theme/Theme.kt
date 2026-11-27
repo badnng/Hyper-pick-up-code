@@ -4,10 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -19,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import android.window.OnBackInvokedCallback
@@ -43,6 +47,40 @@ private const val MD3E_UI_STYLE = "md3e"
 internal const val MD3E_MONET_ENABLED_KEY = "monet_enabled"
 internal const val MIUIX_MONET_ENABLED_KEY = "miuix_monet_enabled"
 
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+enum class Md3eWindowWidthClass {
+    Compact,
+    Medium,
+    Expanded,
+}
+
+@Composable
+fun rememberMd3eWindowWidthClass(): Md3eWindowWidthClass {
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    return when {
+        widthDp >= 840 -> Md3eWindowWidthClass.Expanded
+        widthDp >= 600 -> Md3eWindowWidthClass.Medium
+        else -> Md3eWindowWidthClass.Compact
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> rememberExpressiveSpatialSpec(fast: Boolean = false): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val scheme = MaterialTheme.motionScheme
+    return if (fast) scheme.fastSpatialSpec() else scheme.defaultSpatialSpec()
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> rememberExpressiveEffectsSpec(fast: Boolean = false): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val scheme = MaterialTheme.motionScheme
+    return if (fast) scheme.fastEffectsSpec() else scheme.defaultEffectsSpec()
+}
+
 private data class UiStyleScene(
     val style: String,
     val generation: Int,
@@ -60,6 +98,17 @@ fun 澎湃记Theme(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val reducedMotion = remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system")) }
     var md3eMonetEnabled by remember {
@@ -195,39 +244,40 @@ fun 澎湃记Theme(
         md3eColorScheme.background
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (transparentBackground) {
-                    Modifier
-                } else {
-                    Modifier.background(transitionBackground)
-                },
-            ),
-    ) {
-        styleTransition.AnimatedContent(
+    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+        Box(
             modifier = Modifier
-                .fillMaxSize(),
-            transitionSpec = {
-                uiStyleSwitchTransform() using SizeTransform(clip = false)
-            },
-        ) { scene ->
-            key(scene.generation) {
-                AppUiStyleTheme(
-                    isMiuix = scene.isMiuix,
-                    materialColorScheme = if (scene.isMiuix) {
-                        miuixMaterialColorScheme
+                .fillMaxSize()
+                .then(
+                    if (transparentBackground) {
+                        Modifier
                     } else {
-                        md3eColorScheme
+                        Modifier.background(transitionBackground)
                     },
-                    miuixController = miuixController,
-                    predictiveBackEnabled = predictiveBackEnabled,
-                    content = content,
-                )
+                ),
+        ) {
+            styleTransition.AnimatedContent(
+                modifier = Modifier
+                    .fillMaxSize(),
+                transitionSpec = {
+                    uiStyleSwitchTransform() using SizeTransform(clip = false)
+                },
+            ) { scene ->
+                key(scene.generation) {
+                    AppUiStyleTheme(
+                        isMiuix = scene.isMiuix,
+                        materialColorScheme = if (scene.isMiuix) {
+                            miuixMaterialColorScheme
+                        } else {
+                            md3eColorScheme
+                        },
+                        miuixController = miuixController,
+                        predictiveBackEnabled = predictiveBackEnabled,
+                        content = content,
+                    )
+                }
             }
         }
-
     }
 }
 
@@ -236,7 +286,7 @@ private fun ColorScheme.withAmoledPureBlack(enabled: Boolean): ColorScheme =
         copy(
             background = Color.Black,
             surface = Color.Black,
-            surfaceVariant = Color.Black,
+            surfaceContainerLowest = Color.Black,
         )
     } else {
         this
@@ -277,7 +327,6 @@ private fun AppUiStyleTheme(
         } else {
             MaterialExpressiveTheme(
                 colorScheme = materialColorScheme,
-                typography = Typography,
             ) {
                 AppBackGestureHost(
                     predictiveBackEnabled = predictiveBackEnabled,
@@ -320,7 +369,7 @@ private class NonPredictiveOnBackInvokedInput(
 }
 
 /**
- * 为所有 Miuix 内容提供 0.9.4-rc01 所需的导航事件 owner 和 Android 返回输入。
+ * 为所有 Miuix 内容提供 0.9.5-rc01 所需的导航事件 owner 和 Android 返回输入。
  * 独立 Activity（例如 OOBE）也必须使用该宿主，否则 Miuix Popup/Dialog 在打开时
  * 无法找到 NavigationEventDispatcher。
  */
@@ -343,7 +392,7 @@ internal fun MiuixNavigationEventHost(
         }
     }
 
-    // miuix-nav 0.9.4 and Miuix popup components use NavigationEventDispatcher
+    // miuix-nav 0.9.5 and Miuix popup components use NavigationEventDispatcher
     // for both hardware back and predictive back. The root owner must also own
     // an Android input, otherwise NavDisplay entries and popup handlers have no
     // event source and MiuixPopupHost throws when a dropdown is opened.

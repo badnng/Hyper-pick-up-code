@@ -1,12 +1,11 @@
 package com.Badnng.moe.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,9 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,8 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -33,14 +32,15 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -57,11 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.Badnng.moe.R
 import com.Badnng.moe.helper.BrandIconResolver
 import com.Badnng.moe.helper.ScreenshotStorage
+import com.Badnng.moe.ui.theme.Md3eShapes
+import com.Badnng.moe.ui.theme.Md3eSpacing
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -71,129 +73,170 @@ fun Md3eOrderDetailContent(
     modifier: Modifier = Modifier,
 ) {
     val order = state.order
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialSizeSpec = rememberExpressiveSpatialSpec<IntSize>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val constrainedModifier = Modifier
+        .widthIn(max = Md3eSpacing.MaxContentWidth)
+        .fillMaxWidth()
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 16.dp,
-            top = 16.dp,
-            end = 16.dp,
+        contentPadding = PaddingValues(
+            start = Md3eSpacing.ScreenHorizontal,
+            top = state.topSpacing + 12.dp,
+            end = Md3eSpacing.ScreenHorizontal,
             bottom = state.bottomSpacing,
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(Md3eSpacing.CardGap),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (state.screenshotExists) {
-            item { Md3eScreenshotSection(state, actions) }
+            item {
+                Box(modifier = constrainedModifier) {
+                    Md3eScreenshotSection(state, actions)
+                }
+            }
         }
         state.ocrDebugState?.let { debugState ->
             item {
-                Md3eOcrDebugSection(
-                    state = debugState,
-                    hideLowConfidence = state.hideLowConfidenceOcr,
-                    onToggleLowConfidence = {
+                Box(modifier = constrainedModifier) {
+                    Md3eOcrDebugSection(
+                        state = debugState,
+                        hideLowConfidence = state.hideLowConfidenceOcr,
+                        onToggleLowConfidence = {
+                            actions.performHaptic()
+                            actions.onToggleOcrLowConfidence()
+                        },
+                        onCopyAll = {
+                            actions.performHaptic()
+                            actions.onCopyOcrDebug()
+                        },
+                    )
+                }
+            }
+        }
+        item {
+            Box(modifier = constrainedModifier) {
+                Md3eOrderSummary(state, actions)
+            }
+        }
+        item {
+            Box(modifier = constrainedModifier) {
+                FilledTonalButton(
+                    onClick = {
                         actions.performHaptic()
-                        actions.onToggleOcrLowConfidence()
+                        actions.onCopyDiagnostics()
                     },
-                    onCopyAll = {
-                        actions.performHaptic()
-                        actions.onCopyOcrDebug()
-                    },
-                )
-            }
-        }
-        item { Md3eOrderSummary(state, actions) }
-        item {
-            Button(
-                onClick = {
-                    actions.performHaptic()
-                    actions.onCopyDiagnostics()
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(15.dp),
-            ) {
-                Icon(Icons.Default.ReceiptLong, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("复制完整诊断信息")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("复制完整诊断信息")
+                }
             }
         }
         item {
-            Md3eDetailSection("识别结果") {
-                Md3eDetailRow("取件位置", displayablePickupLocation(order.pickupLocation) ?: UNRECORDED_VALUE)
-                Md3eDetailRow("来源应用", order.sourceApp ?: UNRECORDED_VALUE)
-                Md3eDetailRow("来源包名", order.sourcePackage ?: UNRECORDED_VALUE)
-                Md3eDetailRow("触发方式", recognitionTriggerLabel(order))
+            Box(modifier = constrainedModifier) {
+                Md3eDetailSection("识别结果") {
+                    Md3eDetailRow("取件位置", displayablePickupLocation(order.pickupLocation) ?: UNRECORDED_VALUE)
+                    Md3eDetailRow("来源应用", order.sourceApp ?: UNRECORDED_VALUE)
+                    Md3eDetailRow("来源包名", order.sourcePackage ?: UNRECORDED_VALUE)
+                    Md3eDetailRow("触发方式", recognitionTriggerLabel(order))
+                }
             }
         }
         item {
-            Md3eDetailSection("识别诊断") {
-                Md3eDetailRow("识别路径", recognitionModeLabel(order), emphasize = true)
-                Md3eDetailRow("输入类型", recognitionInputLabel(order))
-                Md3eDetailRow("供应商", recognitionProviderLabel(order))
-                Md3eDetailRow("模型", recognitionModelLabel(order))
-                Md3eDetailRow("总耗时", recognitionDurationLabel(order))
-                brandFeatureLabel(order)?.let { Md3eDetailRow("品牌判定依据", it) }
-                Md3eDetailRow("离线降级", recognitionFallbackLabel(order))
+            Box(modifier = constrainedModifier) {
+                Md3eDetailSection("识别诊断") {
+                    Md3eDetailRow("识别路径", recognitionModeLabel(order), emphasize = true)
+                    Md3eDetailRow("输入类型", recognitionInputLabel(order))
+                    Md3eDetailRow("供应商", recognitionProviderLabel(order))
+                    Md3eDetailRow("模型", recognitionModelLabel(order))
+                    Md3eDetailRow("总耗时", recognitionDurationLabel(order))
+                    brandFeatureLabel(order)?.let { Md3eDetailRow("品牌判定依据", it) }
+                    Md3eDetailRow("离线降级", recognitionFallbackLabel(order))
+                }
             }
         }
         if (order.recognitionUsedOfflineFallback == true || !order.recognitionError.isNullOrBlank()) {
             item {
-                Md3eDiagnosticWarning(
-                    error = order.recognitionError,
-                    usedOfflineFallback = order.recognitionUsedOfflineFallback == true,
+                Box(modifier = constrainedModifier) {
+                    Md3eDiagnosticWarning(
+                        error = order.recognitionError,
+                        usedOfflineFallback = order.recognitionUsedOfflineFallback == true,
+                    )
+                }
+            }
+        }
+        item {
+            Box(modifier = constrainedModifier) {
+                Md3eOriginalTextSection(
+                    text = orderOriginalText(order),
+                    expanded = state.fullTextExpanded,
+                    onCopy = {
+                        actions.performHaptic()
+                        actions.onCopyOriginal()
+                    },
+                    onToggle = {
+                        actions.performHaptic()
+                        actions.onToggleFullText()
+                    },
                 )
             }
         }
         item {
-            Md3eOriginalTextSection(
-                text = orderOriginalText(order),
-                expanded = state.fullTextExpanded,
-                onCopy = {
-                    actions.performHaptic()
-                    actions.onCopyOriginal()
-                },
-                onToggle = {
-                    actions.performHaptic()
-                    actions.onToggleFullText()
-                },
-            )
-        }
-        item {
-            Surface(
-                onClick = {
-                    actions.performHaptic()
-                    actions.onToggleTechnical()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(15.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "更多技术信息",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = if (state.technicalExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (state.technicalExpanded) "收起技术信息" else "展开技术信息",
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = state.technicalExpanded,
-                        enter = fadeIn(motionScheme.defaultEffectsSpec()) +
-                            expandVertically(animationSpec = motionScheme.defaultSpatialSpec<IntSize>()),
-                        exit = fadeOut(motionScheme.defaultEffectsSpec()) +
-                            shrinkVertically(animationSpec = motionScheme.defaultSpatialSpec<IntSize>()),
+            Box(modifier = constrainedModifier) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "更多技术信息",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .semantics { heading() },
+                    )
+                    Surface(
+                        onClick = {
+                            actions.performHaptic()
+                            actions.onToggleTechnical()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = Md3eShapes.Card,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        Column(modifier = Modifier.padding(top = 12.dp)) {
-                            Md3eDetailRow("订单 ID", order.id, monospace = true)
-                            Md3eDetailRow("分组 ID", order.groupId?.toString() ?: "无")
-                            Md3eDetailRow("二维码数据", order.qrCodeData ?: UNRECORDED_VALUE, monospace = true)
-                            Md3eDetailRow("截图路径", order.screenshotPath.ifBlank { "无" }, monospace = true)
-                            if (!order.recognitionErrorDetail.isNullOrBlank()) {
-                                Md3eDetailRow("错误详情", order.recognitionErrorDetail, monospace = true)
+                        Column(modifier = Modifier.padding(Md3eSpacing.CardPadding)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (state.technicalExpanded) "收起技术信息" else "展开技术信息",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = if (state.technicalExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (state.technicalExpanded) "收起技术信息" else "展开技术信息",
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = state.technicalExpanded,
+                                enter = fadeIn(effectsFloatSpec) +
+                                    expandVertically(animationSpec = spatialSizeSpec),
+                                exit = fadeOut(effectsFloatSpec) +
+                                    shrinkVertically(animationSpec = spatialSizeSpec),
+                            ) {
+                                Column(modifier = Modifier.padding(top = 12.dp)) {
+                                    Md3eDetailRow("订单 ID", order.id, monospace = true)
+                                    Md3eDetailRow("分组 ID", order.groupId?.toString() ?: "无")
+                                    Md3eDetailRow("二维码数据", order.qrCodeData ?: UNRECORDED_VALUE, monospace = true)
+                                    Md3eDetailRow("截图路径", order.screenshotPath.ifBlank { "无" }, monospace = true)
+                                    if (!order.recognitionErrorDetail.isNullOrBlank()) {
+                                        Md3eDetailRow("错误详情", order.recognitionErrorDetail, monospace = true)
+                                    }
+                                }
                             }
                         }
                     }
@@ -203,6 +246,7 @@ fun Md3eOrderDetailContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eOrderSummary(state: OrderDetailUiState, actions: OrderDetailActions) {
     val context = LocalContext.current
@@ -215,16 +259,18 @@ private fun Md3eOrderSummary(state: OrderDetailUiState, actions: OrderDetailActi
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = Md3eShapes.Card,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            modifier = Modifier.padding(Md3eSpacing.CardPaddingLarge),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     modifier = Modifier.size(52.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (customBitmap != null) {
@@ -259,17 +305,17 @@ private fun Md3eOrderSummary(state: OrderDetailUiState, actions: OrderDetailActi
                 Text(
                     text = formatOrderTime(order.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SelectionContainer(modifier = Modifier.weight(1f)) {
                     Text(
                         text = order.takeoutCode,
-                        fontSize = 28.sp,
-                        lineHeight = 34.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.headlineMediumEmphasized.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -299,15 +345,21 @@ private fun Md3eDetailSection(title: String, content: @Composable ColumnScope.()
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .semantics { heading() },
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = Md3eShapes.Card,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), content = content)
+            Column(
+                modifier = Modifier.padding(horizontal = Md3eSpacing.CardPadding, vertical = 10.dp),
+                content = content,
+            )
         }
     }
 }
@@ -320,7 +372,9 @@ private fun Md3eDetailRow(
     monospace: Boolean = false,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -346,16 +400,20 @@ private fun Md3eDetailRow(
 private fun Md3eDiagnosticWarning(error: String?, usedOfflineFallback: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = Md3eShapes.Card,
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier.padding(Md3eSpacing.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
                 text = when {
                     usedOfflineFallback && error != null -> "在线识别异常，已执行离线降级"
                     usedOfflineFallback -> "已执行离线降级"
                     else -> "识别异常"
                 },
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
@@ -376,21 +434,23 @@ private fun Md3eOriginalTextSection(
     onCopy: () -> Unit,
     onToggle: () -> Unit,
 ) {
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialSizeSpec = rememberExpressiveSpatialSpec<IntSize>()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "原文记录",
             style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .semantics { heading() },
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = Md3eShapes.Card,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(Md3eSpacing.CardPadding)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "SOURCE_TEXT",
@@ -412,12 +472,11 @@ private fun Md3eOriginalTextSection(
                 SelectionContainer {
                     Text(
                         text = text ?: LEGACY_DIAGNOSTIC_VALUE,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 19.sp,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = if (expanded) Int.MAX_VALUE else 6,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.animateContentSize(motionScheme.defaultSpatialSpec<IntSize>()),
+                        modifier = Modifier.animateContentSize(spatialSizeSpec),
                     )
                 }
             }
@@ -425,12 +484,13 @@ private fun Md3eOriginalTextSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eScreenshotSection(state: OrderDetailUiState, actions: OrderDetailActions) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
@@ -474,8 +534,10 @@ private fun Md3eScreenshotSection(state: OrderDetailUiState, actions: OrderDetai
                 actions.performHaptic()
                 actions.onShareScreenshot()
             },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(15.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shapes = ButtonDefaults.shapes(),
         ) {
             Icon(Icons.Default.Share, contentDescription = null)
             Spacer(Modifier.width(8.dp))

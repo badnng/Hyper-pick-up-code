@@ -1,14 +1,23 @@
 package com.Badnng.moe.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MiuixCaptureModeItem
 import com.Badnng.moe.ui.miuix.MiuixChoiceChip
 import com.Badnng.moe.ui.miuix.MiuixPermissionItem
@@ -19,6 +28,7 @@ import com.Badnng.moe.ui.miuix.MiuixSettingsGroupItem
 import com.Badnng.moe.ui.miuix.MiuixSettingsGroupSwitchItem
 import com.Badnng.moe.ui.miuix.MiuixSettingsListItem
 import com.Badnng.moe.ui.miuix.MiuixTopBarBackButton
+import com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton
 import com.Badnng.moe.ui.component.MiuixBlockedWordsEditor
 import com.Badnng.moe.ui.component.MiuixPromptEditor
 import com.Badnng.moe.ui.component.MiuixOrderDetailContent
@@ -26,16 +36,22 @@ import com.Badnng.moe.ui.component.MiuixUpdateDownloadButton
 import com.Badnng.moe.ui.screen.settings.MiuixMessageBlock
 import com.Badnng.moe.ui.screen.settings.MiuixPrimaryActionButton
 import com.Badnng.moe.ui.screen.settings.MiuixSecurePasswordDialog
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
+import top.yukonga.miuix.kmp.icon.glass.More as GlassMore
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 
 val miuixAppUi = AppUi(
     settingsGroup = { modifier, content ->
@@ -143,27 +159,78 @@ private fun MiuixNotificationAppsTopBarAction(
     onShowSystemAppsChange: (Boolean) -> Unit,
     performHaptic: () -> Unit
 ) {
-    OverlayIconDropdownMenu(
-        entry = DropdownEntry(
-            items = listOf(
-                DropdownItem(
-                    text = "显示系统应用",
-                    selected = showSystemApps,
-                    onClick = {
-                        performHaptic()
-                        onShowSystemAppsChange(!showSystemApps)
-                    }
-                )
-            )
-        ),
-        collapseOnSelection = true,
-        onExpandedChange = { expanded ->
-            if (expanded) performHaptic()
+    var expanded by remember { mutableStateOf(false) }
+    val mounted = remember { mutableStateOf(false) }
+    val anchor = rememberGlassPopupAnchor()
+    val pageBackdrop = LocalPageBackdrop.current
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted.value = true
+        } else if (mounted.value) {
+            delay(360)
+            mounted.value = false
         }
+    }
+
+    MiuixTopBarGlassIconButton(
+        onClick = {
+            performHaptic()
+            expanded = !expanded
+        },
+        modifier = Modifier.glassPopupAnchor(anchor, cornerRadius = 22.dp),
+        useOverlay = false,
     ) {
         Icon(
-            imageVector = MiuixIcons.Regular.More,
-            contentDescription = "更多选项"
+            imageVector = MiuixIcons.Glass.GlassMore,
+            contentDescription = "更多选项",
+            tint = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .size(28.dp)
+                .glassPopupAnchorContent(anchor),
         )
+    }
+
+    if (!mounted.value) return
+
+    PopupLayout(
+        visible = mounted,
+        enableWindowDim = false,
+        enableBackHandler = false,
+        enterTransition = EnterTransition.None,
+        exitTransition = ExitTransition.None,
+        renderInRootScaffold = true,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            GlassIconDropdownMenu(
+                show = expanded,
+                onDismissRequest = { expanded = false },
+                anchor = anchor,
+                anchorContent = {
+                    Icon(
+                        imageVector = MiuixIcons.Glass.GlassMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                    )
+                },
+                entries = listOf(
+                    DropdownEntry(
+                        items = listOf(
+                            DropdownItem(
+                                text = "显示系统应用",
+                                selected = showSystemApps,
+                                onClick = {
+                                    performHaptic()
+                                    onShowSystemAppsChange(!showSystemApps)
+                                    expanded = false
+                                },
+                            ),
+                        ),
+                    ),
+                ),
+                backdrop = pageBackdrop,
+                collapseOnSelection = true,
+            )
+        }
     }
 }

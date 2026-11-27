@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -44,20 +48,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.npu.NpuLibLoader
 import com.Badnng.moe.npu.NpuModelDownloader
-import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button as MiuixButton
-import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card as MiuixCard
-import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 /**
  * NPU 资源下载 BottomSheet(自动适配 Miuix / MD3E)
@@ -125,70 +128,22 @@ private fun MiuixNpuDownloadSheet(
     onDismiss: () -> Unit,
     performHaptic: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val sheetHeightPx = remember { with(density) { configuration.screenHeightDp.dp.toPx() } }
-    val blurProgress = remember { androidx.compose.animation.core.Animatable(0f) }
-    var dragProgress by remember { mutableStateOf(-1f) }
+    val listState = rememberLazyListState()
 
-    // 兜底：即使宿主提前退出组合、WindowBottomSheet 收不到 show=false，
-    // 也必须归零全局模糊进度，否则主页会被满强度遮罩盖死。
-    DisposableEffect(Unit) {
-        onDispose { BlurState.hide() }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { blurProgress.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(show) {
-        if (show) {
-            BlurState.show()
-            blurProgress.snapTo(0f)
-            blurProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        } else {
-            blurProgress.snapTo(blurProgress.value)
-            blurProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(dragProgress) {
-        if (dragProgress in 0f..1f) {
-            blurProgress.snapTo(dragProgress)
-        }
-    }
-
-    WindowBottomSheet(
+    GlassBottomSheet(
         show = show,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
         title = "下载 NPU 加速资源",
-        enableWindowDim = false,
         allowDismiss = !isDownloading,
         enableNestedScroll = true,
         onDismissRequest = onDismiss,
-        onDismissFinished = { BlurState.hide() }
-    ) {
-        NonPredictiveBackInterceptor()
-        if (show) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coords ->
-                        if (show) {
-                            val boxTop = coords.localToWindow(androidx.compose.ui.geometry.Offset(0f, 0f)).y
-                            dragProgress = (1f - (boxTop / sheetHeightPx).coerceIn(0f, 1f))
-                        }
-                    }
-            )
-        }
-
+        scrollOffset = {
+            if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE
+            else listState.firstVisibleItemScrollOffset.toFloat()
+        },
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
         val indicationColor = MiuixTheme.colorScheme.onBackground
         val miuixIndication = remember(indicationColor) { MiuixIndication(color = indicationColor) }
@@ -196,8 +151,14 @@ private fun MiuixNpuDownloadSheet(
             androidx.compose.foundation.LocalIndication provides miuixIndication
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                state = listState,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = contentPadding.calculateTopPadding() + 12.dp,
+                    bottom = 12.dp,
+                ),
             ) {
                 item {
                     MiuixText(
@@ -236,21 +197,27 @@ private fun MiuixNpuDownloadSheet(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = { performHaptic(); dismiss?.invoke() },
+                            role = GlassDialogButtonRole.Normal,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColors(),
-                            enabled = !isDownloading
+                            enabled = !isDownloading,
                         ) {
-                            MiuixText(if (isDownloading) "下载中..." else "取消")
+                            MiuixText(
+                                if (isDownloading) "下载中..." else "取消",
+                                style = MiuixTheme.textStyles.button,
+                            )
                         }
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = { performHaptic(); onDownload() },
+                            role = GlassDialogButtonRole.Primary,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColorsPrimary(),
-                            enabled = !isDownloading
+                            enabled = !isDownloading,
                         ) {
-                            MiuixText(if (isDownloading) "下载中..." else "开始下载")
+                            MiuixText(
+                                if (isDownloading) "下载中..." else "开始下载",
+                                style = MiuixTheme.textStyles.button,
+                            )
                         }
                     }
                 }
@@ -267,11 +234,8 @@ private fun NpuDownloadFileItem(
     bytesRead: Long,
     totalBytes: Long,
 ) {
-    MiuixCard(
-        modifier = Modifier.fillMaxWidth().miuixReadableCardShadow(),
-        colors = MiuixCardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.secondaryContainer
-        )
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -337,11 +301,8 @@ private fun NpuPendingFileList(arch: Int) {
     val files = npuFileList(arch)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         files.forEach { (name, size) ->
-            MiuixCard(
-                modifier = Modifier.fillMaxWidth().miuixReadableCardShadow(),
-                colors = MiuixCardDefaults.defaultColors(
-                    color = MiuixTheme.colorScheme.secondaryContainer
-                )
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -368,7 +329,7 @@ private fun NpuPendingFileList(arch: Int) {
 //  MD3E 实现
 // ═══════════════════════════════════════════
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eNpuDownloadSheet(
     arch: Int,
@@ -388,8 +349,8 @@ private fun Md3eNpuDownloadSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
+        shape = BottomSheetDefaults.ExpandedShape,
+        sheetMaxWidth = 640.dp,
     ) {
         NonPredictiveBackInterceptor()
         Column(
@@ -444,16 +405,16 @@ private fun Md3eNpuDownloadSheet(
                             onDismiss()
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shapes = ButtonDefaults.shapes(),
                     enabled = !isDownloading
                 ) {
                     Text(if (isDownloading) "下载中..." else "取消")
                 }
                 Button(
                     onClick = { performHaptic(); onDownload() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shapes = ButtonDefaults.shapes(),
                     enabled = !isDownloading
                 ) {
                     Text(if (isDownloading) "下载中..." else "开始下载")
@@ -466,7 +427,7 @@ private fun Md3eNpuDownloadSheet(
 @Composable
 private fun Md3eNpuDownloadFileItem(item: NpuModelDownloader.FileProgress) {
     Surface(
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(
@@ -533,7 +494,7 @@ private fun NpuPendingFileListMd3e(arch: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         files.forEach { (name, size) ->
             Surface(
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Row(

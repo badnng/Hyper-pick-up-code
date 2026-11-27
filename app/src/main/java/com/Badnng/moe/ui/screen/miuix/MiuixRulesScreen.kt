@@ -40,6 +40,9 @@ fun MiuixRulesScreen(
         onDispose { onModalVisibilityChange(false) }
     }
 
+    val navigationRailActive = com.Badnng.moe.ui.miuix.LocalMiuixNavigationRailActive.current
+    val railTitleAlpha = com.Badnng.moe.ui.miuix.LocalMiuixTopBarTitleAlpha.current
+
     Scaffold(
         topBar = {
             MiuixBlurredBar(
@@ -47,14 +50,29 @@ fun MiuixRulesScreen(
                 blurEnabled = backdrop != null,
                 collapseProgress = { scrollBehavior.state.collapsedFraction },
             ) {
-                TopAppBar(
-                    title = "规则",
-                    color = Color.Transparent,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        onExpandNavigationRail?.let { MiuixNavigationRailExpandButton(onClick = it) }
-                    },
-                )
+                if (navigationRailActive) {
+                    top.yukonga.miuix.kmp.glass.GlassTopAppBar(
+                        title = "规则",
+                        expandable = false,
+                        progressiveBlur = false,
+                        backdrop = null,
+                        scrollBehavior = scrollBehavior,
+                        titleAlpha = railTitleAlpha,
+                        backgroundAlpha = { 0f },
+                    )
+                } else {
+                    com.Badnng.moe.ui.miuix.MiuixTopBarButtonOverlay {
+                        TopAppBar(
+                            title = "规则",
+                            color = Color.Transparent,
+                            scrollBehavior = scrollBehavior,
+                            centerObstructionStart = com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart.current,
+                            navigationIcon = {
+                                onExpandNavigationRail?.let { MiuixNavigationRailExpandButton(onClick = it) }
+                            },
+                        )
+                    }
+                }
             }
         },
     ) { innerPadding ->

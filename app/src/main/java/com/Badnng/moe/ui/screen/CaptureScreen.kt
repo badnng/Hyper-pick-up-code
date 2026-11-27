@@ -52,12 +52,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +74,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.ui.component.Md3eNavigationRailExpandButton
 import com.Badnng.moe.ui.screen.settings.SettingsPage
+import com.Badnng.moe.ui.theme.Md3eShapes
+import com.Badnng.moe.ui.theme.Md3eSpacing
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,6 +108,7 @@ import androidx.compose.runtime.snapshotFlow
 fun CaptureScreen(
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 0.dp,
+    reselectTrigger: Int = 0,
     onExpandNavigationRail: (() -> Unit)? = null,
     onEditModeChange: (Boolean) -> Unit = {},
     onNavigateToDetail: (Any) -> Unit = {},
@@ -155,6 +163,7 @@ fun CaptureScreen(
         onNavigateToDetail = onNavigateToDetail,
         onScrollStateChange = onScrollStateChange,
         onExpandNavigationRail = onExpandNavigationRail,
+        reselectTrigger = reselectTrigger,
         modifier = modifier,
         bottomPadding = bottomPadding,
     )
@@ -183,6 +192,7 @@ fun CaptureScreenContent(
     onNavigateToDetail: (Any) -> Unit,
     onScrollStateChange: (Boolean) -> Unit = {},
     onExpandNavigationRail: (() -> Unit)? = null,
+    reselectTrigger: Int = 0,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 0.dp,
 ) {
@@ -201,20 +211,23 @@ fun CaptureScreenContent(
     var expandedGroupId by remember { mutableStateOf<Long?>(null) }
 
     var showCategoryFilters by remember { mutableStateOf(false) }
-    var selectedCategories by remember { mutableStateOf(setOf("餐食", "饮品", "快递")) }
+    val categoryOptions = remember { listOf("全部", "餐食", "饮品", "快递") }
+    var selectedCategory by remember { mutableStateOf("全部") }
 
     // 获取所有组
     val allGroups = remember(
-        showCompletedOnly, selectedCategories, incompleteOrderGroups, completedOrderGroups
+        showCompletedOnly, selectedCategory, incompleteOrderGroups, completedOrderGroups
     ) {
         val baseGroups = if (showCompletedOnly) completedOrderGroups else incompleteOrderGroups
-        baseGroups.filter { group -> selectedCategories.contains(group.orderType) }
+        if (showCompletedOnly || selectedCategory == "全部") baseGroups
+        else baseGroups.filter { it.orderType == selectedCategory }
     }
 
     // 获取所有订单
-    val allOrders = remember(showCompletedOnly, selectedCategories, incompleteOrders, completedOrders) {
+    val allOrders = remember(showCompletedOnly, selectedCategory, incompleteOrders, completedOrders) {
         val baseList = if (showCompletedOnly) completedOrders else incompleteOrders
-        if (showCompletedOnly) baseList else baseList.filter { selectedCategories.contains(it.orderType) }
+        if (showCompletedOnly || selectedCategory == "全部") baseList
+        else baseList.filter { it.orderType == selectedCategory }
     }
 
     // 直接根据订单的groupId字段来判断是否属于某个组
@@ -233,19 +246,38 @@ fun CaptureScreenContent(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialSizeSpec = rememberExpressiveSpatialSpec<IntSize>()
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val totalSelectedCount = selectedIds.size + selectedGroupIds.size
+    val hasSelectableItems = standaloneOrders.isNotEmpty() || allGroups.isNotEmpty()
+    val isAllSelected = hasSelectableItems &&
+        selectedIds.size == standaloneOrders.size &&
+        selectedGroupIds.size == allGroups.size
 
     val completedListState = rememberLazyListState()
     val incompleteListState = rememberLazyListState()
     val activity = context as? MainActivity
 
+    LaunchedEffect(reselectTrigger) {
+        if (reselectTrigger > 0) {
+            val activeListState = if (showCompletedOnly) completedListState else incompleteListState
+            activeListState.animateScrollToItem(0)
+            onScrollStateChange(false)
+        }
+    }
+
     LaunchedEffect(isEditMode) {
         onEditModeChange(isEditMode)
     }
 
-    // 切换待取/已取时重置滚动状态
+    // 切换待取/已取时重置滚动状态与多选状态
     LaunchedEffect(showCompletedOnly) {
         onScrollStateChange(false)
+        selectedIds = emptySet()
+        selectedGroupIds = emptySet()
     }
 
     // 滚动方向检测：向下滚动时隐藏底栏和FAB，向上滚动时显示
@@ -322,316 +354,229 @@ fun CaptureScreenContent(
         }
     }
 
+    val headerContainerColor = lerp(
+        MaterialTheme.colorScheme.background,
+        MaterialTheme.colorScheme.surfaceContainer,
+        topBarScrollBehavior.state.overlappedFraction.coerceIn(0f, 1f),
+    )
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
-                )
+                .nestedScroll(topBarScrollBehavior.nestedScrollConnection)
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.background,
-                shadowElevation = 0.dp
+                color = headerContainerColor,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(
+                    MediumFlexibleTopAppBar(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(
-                                start = if (onExpandNavigationRail != null) 8.dp else 24.dp,
-                                end = 12.dp,
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        onExpandNavigationRail?.let { onExpand ->
-                            Md3eNavigationRailExpandButton(onClick = onExpand)
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = "澎湃记",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = {
-                            performHaptic()
-                            isEditMode = !isEditMode
-                            if (!isEditMode) selectedIds = emptySet()
-                        }) {
-                            Icon(if (isEditMode) Icons.Default.Close else Icons.Default.SettingsSuggest, contentDescription = "管理", tint = if (isEditMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                        }
-                    }
-
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(
-                            ButtonGroupDefaults.ConnectedSpaceBetween,
+                            .widthIn(max = Md3eSpacing.MaxContentWidth)
+                            .fillMaxWidth(),
+                        title = {
+                            Text(
+                                text = when {
+                                    !isEditMode -> "澎湃记"
+                                    totalSelectedCount > 0 -> "已选择 $totalSelectedCount 项"
+                                    else -> "选择项目"
+                                },
+                                style = MaterialTheme.typography.headlineMediumEmphasized,
+                            )
+                        },
+                        navigationIcon = {
+                            if (isEditMode) {
+                                IconButton(onClick = {
+                                    performHaptic()
+                                    isEditMode = false
+                                    selectedIds = emptySet()
+                                    selectedGroupIds = emptySet()
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "退出管理模式",
+                                    )
+                                }
+                            } else {
+                                onExpandNavigationRail?.let { onExpand ->
+                                    Md3eNavigationRailExpandButton(onClick = onExpand)
+                                }
+                            }
+                        },
+                        actions = {
+                            if (isEditMode) {
+                                TextButton(
+                                    enabled = hasSelectableItems,
+                                    onClick = {
+                                        performHaptic()
+                                        if (isAllSelected) {
+                                            selectedIds = emptySet()
+                                            selectedGroupIds = emptySet()
+                                        } else {
+                                            selectedIds = standaloneOrders.mapTo(mutableSetOf()) { it.id }
+                                            selectedGroupIds = allGroups.mapTo(mutableSetOf()) { it.id }
+                                        }
+                                    },
+                                ) {
+                                    Text(if (isAllSelected) "取消全选" else "全选")
+                                }
+                            } else {
+                                IconButton(onClick = {
+                                    performHaptic()
+                                    isEditMode = true
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.SettingsSuggest,
+                                        contentDescription = "管理记录",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        },
+                        scrollBehavior = topBarScrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    )
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        ToggleButton(
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            checked = !showCompletedOnly,
-                            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                            onCheckedChange = {
-                                if (!isEditMode) {
+                                .widthIn(max = Md3eSpacing.MaxContentWidth)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = Md3eSpacing.ScreenHorizontal,
+                                    end = Md3eSpacing.ScreenHorizontal,
+                                    top = 4.dp,
+                                    bottom = 10.dp,
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                ButtonGroupDefaults.ConnectedSpaceBetween,
+                            ),
+                        ) {
+                            ToggleButton(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics { role = Role.RadioButton },
+                                checked = !showCompletedOnly,
+                                enabled = !isEditMode,
+                                shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                                onCheckedChange = {
                                     performHaptic()
                                     if (!showCompletedOnly) {
                                         showCategoryFilters = !showCategoryFilters
                                     } else {
                                         showCompletedOnly = false
                                     }
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (!showCompletedOnly) {
-                                    Icons.Filled.Inventory2
-                                } else {
-                                    Icons.Outlined.OutlinedInventory2
                                 },
-                                contentDescription = null,
-                            )
-                            Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                            Text(
-                                text = "待取 ${incompleteOrders.size}",
-                                maxLines = 1,
-                            )
-                        }
-                        ToggleButton(
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            checked = showCompletedOnly,
-                            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                            onCheckedChange = {
-                                if (!isEditMode) {
+                            ) {
+                                Icon(
+                                    imageVector = if (!showCompletedOnly) {
+                                        Icons.Filled.Inventory2
+                                    } else {
+                                        Icons.Outlined.OutlinedInventory2
+                                    },
+                                    contentDescription = null,
+                                )
+                                Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                                Text(
+                                    text = "待取 ${incompleteOrders.size}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ToggleButton(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics { role = Role.RadioButton },
+                                checked = showCompletedOnly,
+                                enabled = !isEditMode,
+                                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                                onCheckedChange = {
                                     performHaptic()
                                     showCompletedOnly = true
                                     showCategoryFilters = false
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (showCompletedOnly) {
-                                    Icons.Filled.TaskAlt
-                                } else {
-                                    Icons.Outlined.OutlinedTaskAlt
                                 },
-                                contentDescription = null,
-                            )
-                            Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                            Text(
-                                text = "已取 ${completedOrders.size}",
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showCategoryFilters && !showCompletedOnly,
-                enter = expandVertically(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeIn(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-                exit = shrinkVertically(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeOut(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("餐食", "饮品", "快递").forEach { category ->
-                        FilterChip(
-                            label = category,
-                            selected = selectedCategories.contains(category),
-                            onClick = {
-                                performHaptic()
-                                selectedCategories = if (selectedCategories.contains(category)) {
-                                    selectedCategories - category
-                                } else {
-                                    selectedCategories + category
-                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (showCompletedOnly) {
+                                        Icons.Filled.TaskAlt
+                                    } else {
+                                        Icons.Outlined.OutlinedTaskAlt
+                                    },
+                                    contentDescription = null,
+                                )
+                                Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                                Text(
+                                    text = "已取 ${completedOrders.size}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = isEditMode,
-                enter = expandVertically(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeIn(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-                exit = shrinkVertically(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeOut(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    // 全选/取消全选按钮（只选择组外的订单和组）
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            performHaptic()
-                            // 全选只选择组外的订单（standaloneOrders）
-                            if (selectedIds.size == standaloneOrders.size) selectedIds = emptySet()
-                            else selectedIds = standaloneOrders.map { it.id }.toSet()
-                        }) {
-                            Text(if (selectedIds.size == standaloneOrders.size && standaloneOrders.isNotEmpty()) "取消全选" else "全选订单")
                         }
-
-                        TextButton(onClick = {
-                            performHaptic()
-                            if (selectedGroupIds.size == allGroups.size) selectedGroupIds = emptySet()
-                            else selectedGroupIds = allGroups.map { it.id }.toSet()
-                        }) {
-                            Text(if (selectedGroupIds.size == allGroups.size && allGroups.isNotEmpty()) "取消全选" else "全选组")
-                        }
-
-                        Spacer(Modifier.weight(1f))
                     }
 
-                    // 操作按钮区域
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(
+                        visible = showCategoryFilters && !showCompletedOnly && !isEditMode,
+                        enter = expandVertically(
+                            animationSpec = spatialSizeSpec,
+                        ) + fadeIn(
+                            animationSpec = effectsFloatSpec,
+                        ),
+                        exit = shrinkVertically(
+                            animationSpec = spatialSizeSpec,
+                        ) + fadeOut(
+                            animationSpec = effectsFloatSpec,
+                        ),
                     ) {
-                        // 订单操作按钮（也适用于组）
-                        AnimatedVisibility(
-                            visible = selectedIds.isNotEmpty() || selectedGroupIds.isNotEmpty(),
-                            enter = fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + expandVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
-                            exit = fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + shrinkVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .widthIn(max = Md3eSpacing.MaxContentWidth)
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = Md3eSpacing.ScreenHorizontal,
+                                        end = Md3eSpacing.ScreenHorizontal,
+                                        bottom = 8.dp,
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (!showCompletedOnly) {
-                                    Button(
+                                categoryOptions.forEach { category ->
+                                    FilterChip(
+                                        selected = selectedCategory == category,
                                         onClick = {
                                             performHaptic()
-                                            // 完成选中的订单
-                                            onMarkMultipleCompleted(selectedIds)
-                                            // 完成选中的组
-                                            selectedGroupIds.forEach { groupId ->
-                                                onMarkGroupCompleted(groupId)
-                                            }
-                                            selectedIds = emptySet()
-                                            selectedGroupIds = emptySet()
-                                            isEditMode = false
+                                            selectedCategory = category
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("完成(${selectedIds.size + selectedGroupIds.size})", fontSize = 12.sp)
-                                    }
+                                        label = { Text(category) },
+                                    )
                                 }
-
-                                Button(
-                                    onClick = { performHaptic(); showMultiDeleteConfirm = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("删除(${selectedIds.size + selectedGroupIds.size})", fontSize = 12.sp)
-                                }
-                            }
-                        }
-
-                        // 合并为组按钮（仅选中 standalone 订单 > 1 时显示）
-                        AnimatedVisibility(
-                            visible = selectedIds.size > 1 && !showCompletedOnly,
-                            enter = fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + expandVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
-                            exit = fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + shrinkVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
-                        ) {
-                            OutlinedButton(
-                                onClick = { performHaptic(); showMergeGroupDialog = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Text("合并为组(${selectedIds.size})")
-                            }
-                        }
-
-                        // 清空全部按钮
-                        AnimatedVisibility(
-                            visible = selectedIds.isEmpty() && selectedGroupIds.isEmpty() && showCompletedOnly && completedOrders.isNotEmpty(),
-                            enter = fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + expandVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
-                            exit = fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                            ) + shrinkVertically(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                            ),
-                        ) {
-                            OutlinedButton(
-                                onClick = { performHaptic(); showClearAllConfirm = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Text("清空全部")
                             }
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             AnimatedContent(
                 targetState = showCompletedOnly,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 label = "listTransition",
                 transitionSpec = {
-                    fadeIn(
-                        animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                    ) togetherWith fadeOut(
-                        animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                    )
+                    fadeIn(animationSpec = effectsFloatSpec) togetherWith fadeOut(animationSpec = effectsFloatSpec)
                 }
             ) { currentShowCompletedOnly ->
                 val currentStandaloneOrders = standaloneOrders
@@ -641,25 +586,51 @@ fun CaptureScreenContent(
                 } else {
                     incompleteListState
                 }
+                val constrainedRowModifier = Modifier
+                    .widthIn(max = Md3eSpacing.MaxContentWidth)
+                    .fillMaxWidth()
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (currentStandaloneOrders.isEmpty() && currentAllGroups.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(text = "暂无数据", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
+                            Text(
+                                text = if (currentShowCompletedOnly) "暂无已取订单" else "暂无待取订单",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     } else {
                         LazyColumn(
                             state = currentState,
                             modifier = Modifier.fillMaxSize().verticalScrollbar(currentState, 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 32.dp, start = 16.dp, end = 16.dp)
+                            verticalArrangement = Arrangement.spacedBy(Md3eSpacing.CardGap),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            contentPadding = PaddingValues(
+                                top = 8.dp,
+                                bottom = navigationBarBottom + bottomPadding + if (isEditMode) 112.dp else 32.dp,
+                                start = Md3eSpacing.ScreenHorizontal,
+                                end = Md3eSpacing.ScreenHorizontal,
+                            ),
                         ) {
-                            // 显示订单组
                             if (currentAllGroups.isNotEmpty()) {
+                                if (currentShowCompletedOnly) {
+                                    item(key = "completed_groups_header") {
+                                        Text(
+                                            text = "已完成订单组",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = constrainedRowModifier
+                                                .padding(start = 4.dp, top = 4.dp)
+                                                .semantics { heading() },
+                                        )
+                                    }
+                                }
                                 items(items = currentAllGroups, key = { "group_${it.id}" }) { group ->
                                     OrderGroupCard(
                                         group = group,
                                         onClick = { onNavigateToDetail(group) },
+                                        onOpenOrder = { order -> onNavigateToDetail(order) },
                                         onMarkAllCompleted = { performHaptic(); onMarkGroupCompleted(group.id) },
                                         onDeleteGroup = { performHaptic(); onDeleteGroup(group) },
                                         initiallyExpanded = expandedGroupId == group.id,
@@ -679,47 +650,29 @@ fun CaptureScreenContent(
                                                 selectedGroupIds = selectedGroupIds - group.id
                                             }
                                         },
-                                        modifier = Modifier.animateItem(
-                                            placementSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
-                                        )
+                                        modifier = constrainedRowModifier.animateItem(
+                                            placementSpec = spatialOffsetSpec,
+                                        ),
                                     )
                                 }
                             }
 
-                            // 显示不在组内的单个订单
-                            items(items = currentStandaloneOrders, key = { it.id }) { order ->
-                                Row(
-                                    modifier = Modifier.animateItem(
-                                        placementSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(modifier = Modifier.width(if (isEditMode) 40.dp else 0.dp)) {
-                                        androidx.compose.animation.AnimatedVisibility(
-                                            visible = isEditMode,
-                                            enter = expandHorizontally(
-                                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                                            ) + fadeIn(
-                                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                                            ),
-                                            exit = shrinkHorizontally(
-                                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                                            ) + fadeOut(
-                                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                                            ),
-                                        ) {
-                                            Checkbox(
-                                                checked = selectedIds.contains(order.id),
-                                                onCheckedChange = { checked ->
-                                                    performHaptic()
-                                                    if (checked == true) selectedIds += order.id
-                                                    else selectedIds -= order.id
-                                                },
-                                                modifier = Modifier.padding(end = 8.dp)
-                                            )
-                                        }
+                            if (currentStandaloneOrders.isNotEmpty()) {
+                                if (currentShowCompletedOnly) {
+                                    item(key = "completed_orders_header") {
+                                        Text(
+                                            text = "已完成订单",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = constrainedRowModifier
+                                                .padding(start = 4.dp, top = 4.dp)
+                                                .semantics { heading() },
+                                        )
                                     }
-
+                                }
+                                items(items = currentStandaloneOrders, key = { it.id }) { order ->
+                                    val isOrderSelected = selectedIds.contains(order.id)
                                     OrderCard(
                                         order = order,
                                         onMarkCompleted = { performHaptic(); onMarkCompleted(order.id) },
@@ -728,12 +681,114 @@ fun CaptureScreenContent(
                                         isCompleted = currentShowCompletedOnly,
                                         isHighlighted = highlightOrderId == order.id,
                                         isEditMode = isEditMode,
+                                        isSelected = isOrderSelected,
+                                        onSelectionChange = { checked ->
+                                            performHaptic()
+                                            if (checked) selectedIds += order.id
+                                            else selectedIds -= order.id
+                                        },
                                         onNavigateToDetail = onNavigateToDetail,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = constrainedRowModifier.animateItem(
+                                            placementSpec = spatialOffsetSpec,
+                                        ),
                                     )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // MD3E 底部悬浮多选操作栏（参考 MiuixSelectionOverlay，避免顶部挤压列表）
+        AnimatedVisibility(
+            visible = isEditMode,
+            enter = slideInVertically(animationSpec = spatialOffsetSpec) { it } +
+                fadeIn(animationSpec = effectsFloatSpec),
+            exit = slideOutVertically(animationSpec = spatialOffsetSpec) { it } +
+                fadeOut(animationSpec = effectsFloatSpec),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(horizontal = Md3eSpacing.ScreenHorizontal, vertical = 16.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth(),
+                shape = Md3eShapes.FloatingBar,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 4.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (totalSelectedCount > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!showCompletedOnly) {
+                                Button(
+                                    onClick = {
+                                        performHaptic()
+                                        onMarkMultipleCompleted(selectedIds)
+                                        selectedGroupIds.forEach { groupId -> onMarkGroupCompleted(groupId) }
+                                        selectedIds = emptySet()
+                                        selectedGroupIds = emptySet()
+                                        isEditMode = false
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) {
+                                    Text("完成($totalSelectedCount)")
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { performHaptic(); showMultiDeleteConfirm = true },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text("删除($totalSelectedCount)")
+                            }
+                        }
+                        if (selectedIds.size > 1 && !showCompletedOnly) {
+                            OutlinedButton(
+                                onClick = { performHaptic(); showMergeGroupDialog = true },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("合并为组(${selectedIds.size})")
+                            }
+                        }
+                    } else if (showCompletedOnly && completedOrders.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = { performHaptic(); showClearAllConfirm = true },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text("清空全部已完成记录")
+                        }
+                    } else {
+                        Text(
+                            text = "点击卡片即可选择项目",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                        )
                     }
                 }
             }
@@ -841,46 +896,64 @@ fun CaptureScreenContent(
     }
 }
 
-@Composable
-fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = Modifier.height(32.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Text(text = label, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-        }
-    }
-}
-
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QrCodeDialog(order: OrderEntity, onDismiss: () -> Unit) {
     val qrBitmap = remember(order.qrCodeData) { if (!order.qrCodeData.isNullOrEmpty()) { try { generateQrCode(order.qrCodeData, 512) } catch (e: Exception) { null } } else null }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = {},
-        modifier = Modifier.fillMaxWidth(0.8f),
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+        modifier = Modifier.fillMaxWidth(0.85f).widthIn(max = 420.dp),
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Text(text = "取餐码", fontSize = 12.sp, color = Color.Gray, letterSpacing = 1.2.sp)
-                Text(text = order.takeoutCode, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                Text(text = "请向商家出示此码", fontSize = 12.sp, color = Color.Gray.copy(alpha = 0.6f), fontWeight = FontWeight.Medium)
+                Text(
+                    text = if (order.orderType == "快递") "取件码" else "取餐码",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = order.takeoutCode,
+                    style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "请向商家出示此码",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         text = {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(modifier = Modifier.fillMaxWidth(0.7f).aspectRatio(1f), contentAlignment = Alignment.Center) {
-                    if (qrBitmap != null) { Image(bitmap = qrBitmap.asImageBitmap(), contentDescription = "二维码", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                    else { Text(text = "暂无数据", color = Color.Gray, fontSize = 12.sp) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .aspectRatio(1f)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(if (qrBitmap != null) Color.White else MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (qrBitmap != null) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "二维码",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Text(
+                            text = "暂无数据",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         },
-        containerColor = Color.White,
-        shape = RoundedCornerShape(32.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     )
 }
@@ -937,20 +1010,20 @@ fun MergeGroupDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "将 $selectedOrderCount 条选中记录合并",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        label = "创建新组",
                         selected = mergeMode == "new",
-                        onClick = { mergeMode = "new" }
+                        onClick = { mergeMode = "new" },
+                        label = { Text("创建新组") },
                     )
                     FilterChip(
-                        label = "添加到已有组",
                         selected = mergeMode == "existing",
-                        onClick = { mergeMode = "existing" }
+                        onClick = { mergeMode = "existing" },
+                        label = { Text("添加到已有组") },
                     )
                 }
 
@@ -960,23 +1033,23 @@ fun MergeGroupDialog(
                         onValueChange = { groupName = it },
                         label = { Text("组名称") },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth(),
                     )
 
                     // 图标选择
                     Text(
                         text = "选择图标",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val context = LocalContext.current
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.heightIn(max = 200.dp)
+                        modifier = Modifier.heightIn(max = 200.dp),
                     ) {
                         items(AVAILABLE_GROUP_ICONS.size) { index ->
                             val (resName, displayName) = AVAILABLE_GROUP_ICONS[index]
@@ -987,39 +1060,41 @@ fun MergeGroupDialog(
                                 onClick = {
                                     selectedIcon = if (isSelected) null else resName
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = if (isSelected)
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 else
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected)
-                                        MaterialTheme.colorScheme.primary
-                                    else
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                ),
-                                modifier = Modifier.aspectRatio(1f)
+                                    MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = if (isSelected) {
+                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.aspectRatio(1f),
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxSize().padding(4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
+                                    verticalArrangement = Arrangement.Center,
                                 ) {
                                     if (resId != 0) {
                                         Icon(
                                             painter = painterResource(id = resId),
                                             contentDescription = displayName,
                                             modifier = Modifier.size(28.dp),
-                                            tint = Color.Unspecified
+                                            tint = Color.Unspecified,
                                         )
                                     }
                                     Text(
                                         text = displayName,
-                                        fontSize = 9.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -1029,8 +1104,8 @@ fun MergeGroupDialog(
                     if (existingGroups.isEmpty()) {
                         Text(
                             text = "暂无已有组",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1038,24 +1113,24 @@ fun MergeGroupDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.medium)
                                         .clickable { selectedExistingGroupId = group.id }
-                                        .clip(RoundedCornerShape(8.dp))
                                         .then(
                                             if (selectedExistingGroupId == group.id)
-                                                Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                                                Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
                                             else Modifier
                                         )
                                         .padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     RadioButton(
                                         selected = selectedExistingGroupId == group.id,
-                                        onClick = { selectedExistingGroupId = group.id }
+                                        onClick = { selectedExistingGroupId = group.id },
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "${group.name} (${group.orderCount}单)",
-                                        fontSize = 14.sp
+                                        style = MaterialTheme.typography.bodyMedium,
                                     )
                                 }
                             }
@@ -1085,6 +1160,7 @@ fun MergeGroupDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -1093,11 +1169,12 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = {},
-        modifier = Modifier.fillMaxWidth(0.9f),
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+        modifier = Modifier.fillMaxWidth(0.9f).widthIn(max = 460.dp),
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                // 品牌信息
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -1131,25 +1208,24 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = order.brandName ?: if (isExpress) "快递" else "取餐码",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 取餐码/取件码
-                Text(text = label, fontSize = 12.sp, color = Color.Gray, letterSpacing = 1.2.sp)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     text = order.takeoutCode,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.headlineLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.primary,
-                    letterSpacing = 2.sp
                 )
 
-                // 取货地点（如果有）
                 if (!order.pickupLocation.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
@@ -1159,13 +1235,13 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                         Icon(
                             Icons.Default.LocationOn,
                             null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = order.pickupLocation!!,
-                            fontSize = 13.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -1174,7 +1250,11 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "请向商家出示此码", fontSize = 12.sp, color = Color.Gray.copy(alpha = 0.6f), fontWeight = FontWeight.Medium)
+                Text(
+                    text = "请向商家出示此码",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         text = {
@@ -1182,17 +1262,14 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 分隔线
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 12.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    color = MaterialTheme.colorScheme.outlineVariant
                 )
 
-                // 截图原图
                 Text(
                     text = "截图副本",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
@@ -1204,7 +1281,7 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 300.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .clip(MaterialTheme.shapes.medium),
                         contentScale = ContentScale.Fit
                     )
                 } else {
@@ -1218,22 +1295,21 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                             Icon(
                                 painter = painterResource(id = R.drawable.note),
                                 contentDescription = null,
-                                modifier = Modifier.size(40.dp).alpha(0.3f),
+                                modifier = Modifier.size(40.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 "暂无图片数据",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                fontSize = 12.sp
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
                 }
             }
         },
-        containerColor = Color.White,
-        shape = RoundedCornerShape(32.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     )
 }
@@ -1259,6 +1335,7 @@ fun OrderGroupCard(
     onClick: () -> Unit,
     onMarkAllCompleted: () -> Unit,
     onDeleteGroup: () -> Unit,
+    onOpenOrder: (OrderEntity) -> Unit = {},
     initiallyExpanded: Boolean = false,
     onInitialExpandConsumed: () -> Unit = {},
     isEditMode: Boolean = false,
@@ -1269,18 +1346,16 @@ fun OrderGroupCard(
 ) {
     val context = LocalContext.current
     val viewModel: OrderViewModel = viewModel()
-    val isPureBlackPalette = MaterialTheme.colorScheme.background.luminance() < 0.02f &&
-        MaterialTheme.colorScheme.surfaceVariant.luminance() < 0.02f
-    val groupCardColor = if (isPureBlackPalette) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-    }
-    val groupCardBorder = if (isPureBlackPalette) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-    }
+    val effectsColorSpec = rememberExpressiveEffectsSpec<Color>()
+    val groupCardColor by animateColorAsState(
+        targetValue = if (isEditMode && isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        animationSpec = effectsColorSpec,
+        label = "md3eGroupCardColor",
+    )
     var isExpanded by rememberSaveable(group.id) { mutableStateOf(initiallyExpanded) }
     LaunchedEffect(initiallyExpanded) {
         if (initiallyExpanded) {
@@ -1311,6 +1386,9 @@ fun OrderGroupCard(
 
     // 获取组内的订单列表
     val groupOrders by viewModel.getOrdersByGroupId(group.id).collectAsStateWithLifecycle()
+    val groupLocation = remember(groupOrders) {
+        groupOrders.firstOrNull { !it.pickupLocation.isNullOrBlank() }?.pickupLocation
+    }
 
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
@@ -1322,261 +1400,299 @@ fun OrderGroupCard(
         }
     }
 
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialSizeSpec = rememberExpressiveSpatialSpec<IntSize>()
+    val spatialFloatSpec = rememberExpressiveSpatialSpec<Float>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
 
-    // 和取餐码卡片一样的布局结构
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 多选框在最左边，和取餐码卡片对齐
-        Box(modifier = Modifier.width(if (isEditMode) 40.dp else 0.dp)) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isEditMode,
-                enter = expandHorizontally(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeIn(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-                exit = shrinkHorizontally(
-                    animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                ) + fadeOut(
-                    animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                ),
-            ) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = {
-                        performHaptic()
-                        onSelectionChange(it)
-                    },
-                    modifier = Modifier.padding(end = 8.dp)
-                )
+    Card(
+        onClick = {
+            performHaptic()
+            if (isEditMode && isSelectable) {
+                onSelectionChange(!isSelected)
+            } else {
+                onClick()
             }
-        }
-
-        // 组卡片内容
-        Card(
-            modifier = Modifier.weight(1f).clickable {
-                performHaptic()
-                if (!isEditMode) {
-                    onClick()  // 点击卡片主体区域 -> 导航到组详情页面
-                }
-            },
-            colors = CardDefaults.cardColors(containerColor = groupCardColor),
-            border = groupCardBorder,
-            shape = RoundedCornerShape(16.dp)
+        },
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = groupCardColor),
+        border = if (isEditMode && isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
+        shape = Md3eShapes.Card,
+    ) {
+        Column(
+            modifier = Modifier.padding(Md3eSpacing.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 顶部区域：图标 + 标题
+                if (groupIconBitmap != null) {
+                    Image(bitmap = groupIconBitmap!!.asImageBitmap(), contentDescription = null, modifier = Modifier.size(32.dp))
+                } else {
+                    Icon(painter = painterResource(id = groupIconRes), contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Unspecified)
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "包含 ${groupOrders.size} 个取件码",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (isEditMode && isSelectable) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = null,
+                    )
+                }
+            }
+
+            if (!groupLocation.isNullOrBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (groupIconBitmap != null) {
-                        Image(bitmap = groupIconBitmap!!.asImageBitmap(), contentDescription = null, modifier = Modifier.size(32.dp))
-                    } else {
-                        Icon(painter = painterResource(id = groupIconRes), contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Unspecified)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(text = group.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = groupLocation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+            }
 
-                Text(text = "包含 ${groupOrders.size} 个取件码", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = "时间: $timeStr",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                // 操作按钮放在标题下面（只在非编辑模式下显示）
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clipToBounds()
-                ) {
+            // 展开区按钮（紧跟在基本信息后，参考 Miuix 组卡片结构）
+            Surface(
+                onClick = {
+                    performHaptic()
                     if (!isEditMode) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Spacer(Modifier.height(0.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (!group.isCompleted) {
-                                    FilledTonalButton(
-                                        onClick = { performHaptic(); onMarkAllCompleted() },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        Text("全部完成")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { performHaptic(); onDeleteGroup() },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        Text("删除组")
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { performHaptic(); onDeleteGroup() },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        Text("删除组")
-                                    }
-                                }
-                            }
-
-                            // 再次推送实时通知按钮
-                            if (!group.isCompleted) {
-                                var showGroupTimePicker by remember { mutableStateOf(false) }
-                                val groupRequestCode = remember(group.id) { NotificationScheduler.getGroupRequestCode(group.id) }
-                                var isGroupScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, groupRequestCode)) }
-                            DisposableEffect(groupRequestCode) {
-                                val receiver = object : BroadcastReceiver() {
-                                    override fun onReceive(ctx: Context?, intent: Intent?) {
-                                        isGroupScheduled = NotificationScheduler.isScheduled(context, groupRequestCode)
-                                    }
-                                }
-                                val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
-                                ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                                onDispose { context.unregisterReceiver(receiver) }
-                            }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            performHaptic()
-                                            val notificationGroup = OrderGroup(
-                                                id = group.id,
-                                                name = group.name,
-                                                orderType = group.orderType,
-                                                brandName = group.brandName,
-                                                screenshotPath = group.screenshotPath,
-                                                recognizedText = group.recognizedText,
-                                                sourceApp = group.sourceApp
-                                            )
-                                            NotificationHelper(context).showGroupNotification(notificationGroup, groupOrders)
-                                            com.Badnng.moe.wearable.WearableSyncManager
-                                                .getInstance(context)
-                                                .resendGroupToWatch(notificationGroup, groupOrders)
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                                    ) {
-                                        Icon(Icons.Default.NotificationAdd, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("再次推送实时通知", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-
-                                    FilledTonalButton(
-                                        onClick = {
-                                            performHaptic()
-                                            if (isGroupScheduled) {
-                                                NotificationScheduler.cancel(context, groupRequestCode)
-                                                isGroupScheduled = false
-                                                Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                showGroupTimePicker = true
-                                            }
-                                        },
-                                        modifier = Modifier.height(44.dp).width(44.dp),
-                                        shape = RoundedCornerShape(16.dp),
-                                        contentPadding = PaddingValues(0.dp),
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = if (isGroupScheduled) MaterialTheme.colorScheme.errorContainer
-                                            else MaterialTheme.colorScheme.secondaryContainer
-                                        )
-                                    ) {
-                                        Icon(Icons.Default.Alarm, null, Modifier.size(18.dp))
-                                    }
-                                }
-
-                                if (showGroupTimePicker) {
-                                    ScheduledNotificationSheet(
-                                        onDismiss = { showGroupTimePicker = false },
-                                        onSchedule = { triggerAtMillis ->
-                                            NotificationScheduler.scheduleGroup(context, group, triggerAtMillis)
-                                            isGroupScheduled = true
-                                            val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
-                                            val timeStr = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
-                                            Toast.makeText(context, "已设置 $timeStr 推送", Toast.LENGTH_SHORT).show()
-                                            showGroupTimePicker = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                        isExpanded = !isExpanded
                     }
-                }
-
-                // 显示时间
-                Text(text = "时间: $timeStr", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-
-                // 点击展开/折叠的区域
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isExpanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                            else Color.Transparent
-                        )
-                        .clickable {
-                            performHaptic()
-                            if (!isEditMode) {
-                                isExpanded = !isExpanded
-                            }
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+                },
+                shape = MaterialTheme.shapes.medium,
+                color = if (isExpanded) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = if (isExpanded) "收起" else "展开查看详情",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        val arrowRotation by animateFloatAsState(
-                            targetValue = if (isExpanded) 180f else 0f,
-                            animationSpec = motionScheme.defaultSpatialSpec<Float>()
-                        )
-                        Icon(
-                            Icons.Default.ExpandMore,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                            modifier = Modifier.size(16.dp).rotate(arrowRotation)
-                        )
-                    }
+                    Text(
+                        text = if (isExpanded) "收起" else "展开查看详情",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    val arrowRotation by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        animationSpec = spatialFloatSpec,
+                        label = "groupArrowRotation",
+                    )
+                    Icon(
+                        Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "收起详情" else "展开详情",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp).rotate(arrowRotation),
+                    )
                 }
+            }
 
-                // 展开/折叠内容（只在非编辑模式下显示）
-                AnimatedVisibility(
-                    visible = isExpanded && !isEditMode,
-                    enter = fadeIn(animationSpec = motionScheme.defaultEffectsSpec<Float>()) +
-                            expandVertically(animationSpec = motionScheme.defaultSpatialSpec<IntSize>(), expandFrom = Alignment.Top),
-                    exit = fadeOut(animationSpec = motionScheme.defaultEffectsSpec<Float>()) +
-                           shrinkVertically(animationSpec = motionScheme.defaultSpatialSpec<IntSize>(), shrinkTowards = Alignment.Top)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                        // 显示组内精简订单信息，避免嵌套完整订单卡片
-                        if (groupOrders.isNotEmpty()) {
-                            Column {
+            AnimatedVisibility(
+                visible = isExpanded && !isEditMode,
+                enter = fadeIn(animationSpec = effectsFloatSpec) +
+                    expandVertically(animationSpec = spatialSizeSpec, expandFrom = Alignment.Top),
+                exit = fadeOut(animationSpec = effectsFloatSpec) +
+                    shrinkVertically(animationSpec = spatialSizeSpec, shrinkTowards = Alignment.Top),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (groupOrders.isNotEmpty()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                                 groupOrders.forEachIndexed { index, order ->
-                                    Md3eGroupedOrderRow(order = order)
+                                    Md3eGroupedOrderRow(
+                                        order = order,
+                                        onClick = {
+                                            performHaptic()
+                                            onOpenOrder(order)
+                                        },
+                                    )
                                     if (index < groupOrders.lastIndex) {
                                         HorizontalDivider(
-                                            modifier = Modifier.padding(horizontal = 4.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                         )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !isEditMode,
+                enter = fadeIn(animationSpec = effectsFloatSpec) + expandVertically(animationSpec = spatialSizeSpec),
+                exit = fadeOut(animationSpec = effectsFloatSpec) + shrinkVertically(animationSpec = spatialSizeSpec),
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!group.isCompleted) {
+                            Button(
+                                onClick = { performHaptic(); onMarkAllCompleted() },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("全部完成")
+                            }
+                            FilledTonalButton(
+                                onClick = { performHaptic(); onDeleteGroup() },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("删除组")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { performHaptic(); onDeleteGroup() },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("删除组")
+                            }
+                        }
+                    }
+
+                    if (!group.isCompleted) {
+                        var showGroupTimePicker by remember { mutableStateOf(false) }
+                        val groupRequestCode = remember(group.id) { NotificationScheduler.getGroupRequestCode(group.id) }
+                        var isGroupScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, groupRequestCode)) }
+                        DisposableEffect(groupRequestCode) {
+                            val receiver = object : BroadcastReceiver() {
+                                override fun onReceive(ctx: Context?, intent: Intent?) {
+                                    isGroupScheduled = NotificationScheduler.isScheduled(context, groupRequestCode)
+                                }
+                            }
+                            val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
+                            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                            onDispose { context.unregisterReceiver(receiver) }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SplitButtonDefaults.LeadingButton(
+                                onClick = {
+                                    performHaptic()
+                                    val notificationGroup = OrderGroup(
+                                        id = group.id,
+                                        name = group.name,
+                                        orderType = group.orderType,
+                                        brandName = group.brandName,
+                                        screenshotPath = group.screenshotPath,
+                                        recognizedText = group.recognizedText,
+                                        sourceApp = group.sourceApp
+                                    )
+                                    NotificationHelper(context).showGroupNotification(notificationGroup, groupOrders)
+                                    com.Badnng.moe.wearable.WearableSyncManager
+                                        .getInstance(context)
+                                        .resendGroupToWatch(notificationGroup, groupOrders)
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            ) {
+                                Icon(Icons.Default.NotificationAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("再次推送实时通知", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            SplitButtonDefaults.TrailingButton(
+                                checked = isGroupScheduled,
+                                onCheckedChange = {
+                                    performHaptic()
+                                    if (isGroupScheduled) {
+                                        NotificationScheduler.cancel(context, groupRequestCode)
+                                        isGroupScheduled = false
+                                        Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        showGroupTimePicker = true
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (isGroupScheduled) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (isGroupScheduled) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Alarm,
+                                    contentDescription = if (isGroupScheduled) "取消定时推送" else "设置定时推送",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        if (showGroupTimePicker) {
+                            ScheduledNotificationSheet(
+                                onDismiss = { showGroupTimePicker = false },
+                                onSchedule = { triggerAtMillis ->
+                                    NotificationScheduler.scheduleGroup(context, group, triggerAtMillis)
+                                    isGroupScheduled = true
+                                    val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
+                                    val timeStr2 = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+                                    Toast.makeText(context, "已设置 $timeStr2 推送", Toast.LENGTH_SHORT).show()
+                                    showGroupTimePicker = false
+                                }
+                            )
                         }
                     }
                 }
@@ -1585,8 +1701,12 @@ fun OrderGroupCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Md3eGroupedOrderRow(order: OrderEntity) {
+private fun Md3eGroupedOrderRow(
+    order: OrderEntity,
+    onClick: () -> Unit,
+) {
     val timeStr = remember(order.createdAt) {
         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(order.createdAt))
     }
@@ -1594,63 +1714,69 @@ private fun Md3eGroupedOrderRow(order: OrderEntity) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (order.orderType == "快递") "取件码" else (order.brandName ?: "取餐码"),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 text = order.takeoutCode,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                 color = if (order.isCompleted) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.primary
-                }
+                },
             )
             if (!order.pickupLocation.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.LocationOn,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = order.pickupLocation,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "时间: $timeStr",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (order.isCompleted) {
             Text(
                 text = "已完成",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "查看识别详情",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrderCard(
     order: OrderEntity,
@@ -1660,6 +1786,8 @@ fun OrderCard(
     isCompleted: Boolean,
     isHighlighted: Boolean = false,
     isEditMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectionChange: (Boolean) -> Unit = {},
     showRealtimeNotification: Boolean = true,
     modifier: Modifier = Modifier,
     onNavigateToDetail: (Any) -> Unit = {}
@@ -1672,13 +1800,18 @@ fun OrderCard(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    val isPureBlackPalette = MaterialTheme.colorScheme.background.luminance() < 0.02f &&
-        MaterialTheme.colorScheme.surfaceVariant.luminance() < 0.02f
-    val orderCardColor = if (isPureBlackPalette) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-    }
+    val highlightSpec = rememberExpressiveEffectsSpec<Color>()
+    val spatialSizeSpec = rememberExpressiveSpatialSpec<IntSize>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val orderCardColor by animateColorAsState(
+        targetValue = if (isEditMode && isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = highlightSpec,
+        label = "md3eOrderCardColor",
+    )
     val timeStr = remember(order.createdAt) { val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()); sdf.format(Date(order.createdAt)) }
     var orderIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(order.brandName) {
@@ -1691,23 +1824,44 @@ fun OrderCard(
     val orderIconRes = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
-    val highlightColor by animateColorAsState(targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else Color.Transparent, animationSpec = tween(1000), label = "highlight")
+    val highlightColor by animateColorAsState(
+        targetValue = if (isHighlighted || (isEditMode && isSelected)) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            Color.Transparent
+        },
+        animationSpec = highlightSpec,
+        label = "highlight",
+    )
 
     Card(
-        modifier = modifier.fillMaxWidth().clickable { onNavigateToDetail(order) },
-        colors = CardDefaults.cardColors(containerColor = orderCardColor),
-        border = if (isHighlighted) {
-            BorderStroke(2.dp, highlightColor)
-        } else if (isPureBlackPalette) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-        } else {
-            BorderStroke(2.dp, highlightColor)
+        onClick = {
+            performHaptic()
+            if (isEditMode) {
+                onSelectionChange(!isSelected)
+            } else {
+                onNavigateToDetail(order)
+            }
         },
-        shape = RoundedCornerShape(16.dp)
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = orderCardColor),
+        border = when {
+            isHighlighted -> BorderStroke(2.dp, highlightColor)
+            isEditMode && isSelected -> BorderStroke(1.5.dp, highlightColor)
+            else -> null
+        },
+        shape = Md3eShapes.Card,
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier.padding(Md3eSpacing.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     if (orderIconBitmap != null) {
                         Image(bitmap = orderIconBitmap!!.asImageBitmap(), contentDescription = null, modifier = Modifier.size(32.dp))
                     } else {
@@ -1715,129 +1869,200 @@ fun OrderCard(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        if (order.orderType == "快递") {
-                            Text(text = "取件码", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = order.takeoutCode,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isCompleted && !showRealtimeNotification) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
-                                textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                            )
-                            if (!order.pickupLocation.isNullOrEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.LocationOn, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(text = "取件位置", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                                }
+                        Text(
+                            text = if (order.orderType == "快递") "取件码" else (order.brandName ?: "取餐码"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = order.takeoutCode,
+                            style = MaterialTheme.typography.headlineSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+                            color = if (isCompleted && !showRealtimeNotification) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            textDecoration = if (isCompleted && order.orderType == "快递") {
+                                TextDecoration.LineThrough
+                            } else {
+                                TextDecoration.None
+                            },
+                        )
+                        if (!order.pickupLocation.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = order.pickupLocation!!,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCompleted && !showRealtimeNotification) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
-                                    maxLines = 2,
+                                    text = order.pickupLocation,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                    textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                                 )
                             }
-                        } else {
-                            Text(text = order.brandName ?: "取餐码", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(text = order.takeoutCode, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!order.qrCodeData.isNullOrEmpty()) { IconButton(onClick = onShowQr) { Icon(Icons.Default.QrCode, "二维码", tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f), modifier = Modifier.size(24.dp)) } }
-                    if (isCompleted) { Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(24.dp)) }
-                }
-            }
-            Text(text = "时间: $timeStr", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clipToBounds()
-            ) {
-                if (!isEditMode) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Spacer(Modifier.height(0.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (!isCompleted) { FilledTonalButton(onClick = onMarkCompleted, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text("完成") } }
-                            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error), shape = RoundedCornerShape(16.dp)) { Text("删除") }
-                        }
-
-                        if (!isCompleted && showRealtimeNotification) {
-                            var showTimePicker by remember { mutableStateOf(false) }
-                            val orderRequestCode = remember(order.id) { NotificationScheduler.getOrderRequestCode(order.id) }
-                            var isScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, orderRequestCode)) }
-                            DisposableEffect(orderRequestCode) {
-                                val receiver = object : BroadcastReceiver() {
-                                    override fun onReceive(ctx: Context?, intent: Intent?) {
-                                        isScheduled = NotificationScheduler.isScheduled(context, orderRequestCode)
-                                    }
-                                }
-                                val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
-                                ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                                onDispose { context.unregisterReceiver(receiver) }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                            NotificationHelper(context).showPromotedLiveUpdate(order)
-                                            com.Badnng.moe.wearable.WearableSyncManager
-                                                .getInstance(context)
-                                                .resendOrderToWatch(order)
-                                        },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                                ) {
-                                    Icon(Icons.Default.NotificationAdd, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("再次推送实时通知", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        performHaptic()
-                                        if (isScheduled) {
-                                            NotificationScheduler.cancel(context, orderRequestCode)
-                                            isScheduled = false
-                                            Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            showTimePicker = true
-                                        }
-                                    },
-                                    modifier = Modifier.height(42.dp).width(42.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(0.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = if (isScheduled) MaterialTheme.colorScheme.errorContainer
-                                        else MaterialTheme.colorScheme.secondaryContainer
-                                    )
-                                ) {
-                                    Icon(Icons.Default.Alarm, null, Modifier.size(18.dp))
-                                }
-                            }
-
-                            if (showTimePicker) {
-                                ScheduledNotificationSheet(
-                                    onDismiss = { showTimePicker = false },
-                                    onSchedule = { triggerAtMillis ->
-                                        NotificationScheduler.schedule(context, order, triggerAtMillis)
-                                        isScheduled = true
-                                        val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
-                                        val timeStr = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
-                                        Toast.makeText(context, "已设置 $timeStr 推送", Toast.LENGTH_SHORT).show()
-                                        showTimePicker = false
-                                    }
+                    if (isEditMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null,
+                        )
+                    } else {
+                        if (!order.qrCodeData.isNullOrEmpty()) {
+                            IconButton(onClick = onShowQr) {
+                                Icon(
+                                    Icons.Default.QrCode,
+                                    contentDescription = "显示二维码",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
+                        }
+                        if (isCompleted) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "已完成",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = "时间: $timeStr",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            AnimatedVisibility(
+                visible = !isEditMode,
+                enter = fadeIn(animationSpec = effectsFloatSpec) + expandVertically(animationSpec = spatialSizeSpec),
+                exit = fadeOut(animationSpec = effectsFloatSpec) + shrinkVertically(animationSpec = spatialSizeSpec),
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isCompleted) {
+                            Button(
+                                onClick = onMarkCompleted,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text("完成") }
+                            FilledTonalButton(
+                                onClick = onDelete,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text("删除") }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onDelete,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text("删除") }
+                        }
+                    }
+
+                    if (!isCompleted && showRealtimeNotification) {
+                        var showTimePicker by remember { mutableStateOf(false) }
+                        val orderRequestCode = remember(order.id) { NotificationScheduler.getOrderRequestCode(order.id) }
+                        var isScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, orderRequestCode)) }
+                        DisposableEffect(orderRequestCode) {
+                            val receiver = object : BroadcastReceiver() {
+                                override fun onReceive(ctx: Context?, intent: Intent?) {
+                                    isScheduled = NotificationScheduler.isScheduled(context, orderRequestCode)
+                                }
+                            }
+                            val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
+                            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                            onDispose { context.unregisterReceiver(receiver) }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SplitButtonDefaults.LeadingButton(
+                                onClick = {
+                                    performHaptic()
+                                    NotificationHelper(context).showPromotedLiveUpdate(order)
+                                    com.Badnng.moe.wearable.WearableSyncManager
+                                        .getInstance(context)
+                                        .resendOrderToWatch(order)
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            ) {
+                                Icon(Icons.Default.NotificationAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("再次推送实时通知", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            SplitButtonDefaults.TrailingButton(
+                                checked = isScheduled,
+                                onCheckedChange = {
+                                    performHaptic()
+                                    if (isScheduled) {
+                                        NotificationScheduler.cancel(context, orderRequestCode)
+                                        isScheduled = false
+                                        Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        showTimePicker = true
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (isScheduled) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (isScheduled) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Alarm,
+                                    contentDescription = if (isScheduled) "取消定时推送" else "设置定时推送",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        if (showTimePicker) {
+                            ScheduledNotificationSheet(
+                                onDismiss = { showTimePicker = false },
+                                onSchedule = { triggerAtMillis ->
+                                    NotificationScheduler.schedule(context, order, triggerAtMillis)
+                                    isScheduled = true
+                                    val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
+                                    val timeStr2 = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+                                    Toast.makeText(context, "已设置 $timeStr2 推送", Toast.LENGTH_SHORT).show()
+                                    showTimePicker = false
+                                }
+                            )
                         }
                     }
                 }
@@ -1846,31 +2071,52 @@ fun OrderCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun DeleteConfirmDialog(title: String = "确认删除？", description: String = "删除后将无法找回此条记录，确定要继续吗？", onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun DeleteConfirmDialog(
+    title: String = "确认删除？",
+    description: String = "删除后将无法找回此条记录，确定要继续吗？",
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
         title = {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(text = title, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            }
+            Text(text = title, textAlign = TextAlign.Center)
         },
-        text = { Text(text = description, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+        text = {
+            Text(text = description, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        },
         confirmButton = {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onDismiss, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) {
-                    Text("取消", fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = onConfirm, modifier = Modifier.weight(1f), border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error), shape = RoundedCornerShape(16.dp)) {
-                    Text("删除", fontWeight = FontWeight.Bold)
-                }
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text("删除")
             }
         },
-        shape = RoundedCornerShape(24.dp)
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text("取消")
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
     )
 }
 
-fun Modifier.verticalScrollbar(state: LazyListState, width: Dp = 6.dp, color: Color = Color.Gray): Modifier = composed {
+fun Modifier.verticalScrollbar(state: LazyListState, width: Dp = 6.dp, color: Color = Color.Unspecified): Modifier = composed {
+    val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.outlineVariant else color
     drawWithContent {
         drawContent()
         val layoutInfo = state.layoutInfo
@@ -1881,12 +2127,12 @@ fun Modifier.verticalScrollbar(state: LazyListState, width: Dp = 6.dp, color: Co
             val scrollOffset = state.firstVisibleItemIndex * (averageItemHeight + 12.dp.toPx()) + state.firstVisibleItemScrollOffset
             val scrollbarHeight = ((viewportHeight / totalContentHeight) * viewportHeight).coerceIn(32.dp.toPx(), viewportHeight)
             val scrollProgress = (scrollOffset / (totalContentHeight - viewportHeight).coerceAtLeast(1f)).coerceIn(0f, 1f)
-            drawRoundRect(color = color.copy(alpha = 0.5f), topLeft = Offset(size.width - width.toPx() - 2.dp.toPx(), (viewportHeight - scrollbarHeight) * scrollProgress), size = Size(width.toPx(), scrollbarHeight), cornerRadius = CornerRadius(width.toPx() / 2))
+            drawRoundRect(color = resolvedColor.copy(alpha = 0.6f), topLeft = Offset(size.width - width.toPx() - 2.dp.toPx(), (viewportHeight - scrollbarHeight) * scrollProgress), size = Size(width.toPx(), scrollbarHeight), cornerRadius = CornerRadius(width.toPx() / 2))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ScheduledNotificationSheet(
     onDismiss: () -> Unit,
@@ -1907,15 +2153,18 @@ fun ScheduledNotificationSheet(
         initialMinute = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) + 5
     )
 
-    // 全屏展开状态
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { true }
     )
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        shape = BottomSheetDefaults.ExpandedShape,
+        sheetMaxWidth = 640.dp,
     ) {
         Column(
             modifier = Modifier
@@ -1926,29 +2175,25 @@ fun ScheduledNotificationSheet(
         ) {
             Text(
                 text = "选择推送时间",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center
             )
 
-            // 切换动画核心：AnimatedContent
             AnimatedContent(
                 targetState = showCustomTimePicker,
                 transitionSpec = {
-                    // 淡入淡出 + 轻微滑动效果
-                    (fadeIn(animationSpec = tween(300)) + slideInVertically(
+                    (fadeIn(animationSpec = effectsFloatSpec) + slideInVertically(
                         initialOffsetY = { it / 4 },
-                        animationSpec = tween(300)
-                    )) togetherWith (fadeOut(animationSpec = tween(200)) + slideOutVertically(
+                        animationSpec = spatialOffsetSpec
+                    )) togetherWith (fadeOut(animationSpec = effectsFloatSpec) + slideOutVertically(
                         targetOffsetY = { -it / 4 },
-                        animationSpec = tween(200)
+                        animationSpec = spatialOffsetSpec
                     )) using SizeTransform(clip = false)
                 },
                 label = "timePickerSwitch"
             ) { customMode ->
                 if (!customMode) {
-                    // 快速选择模式
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -1978,8 +2223,8 @@ fun ScheduledNotificationSheet(
                                             val triggerAt = System.currentTimeMillis() + minutes * 60 * 1000
                                             onSchedule(triggerAt)
                                         },
-                                        modifier = Modifier.weight(1f).height(44.dp),
-                                        shape = RoundedCornerShape(16.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        shapes = ButtonDefaults.shapes()
                                     ) {
                                         Text(label)
                                     }
@@ -1992,8 +2237,8 @@ fun ScheduledNotificationSheet(
 
                         FilledTonalButton(
                             onClick = { performHaptic(); showCustomTimePicker = true },
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
-                            shape = RoundedCornerShape(16.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes()
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -2001,7 +2246,6 @@ fun ScheduledNotificationSheet(
                         }
                     }
                 } else {
-                    // 自定义时间模式
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -2013,8 +2257,8 @@ fun ScheduledNotificationSheet(
                         ) {
                             OutlinedButton(
                                 onClick = { performHaptic(); showCustomTimePicker = false },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(16.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shapes = ButtonDefaults.shapes()
                             ) {
                                 Text("返回")
                             }
@@ -2033,8 +2277,8 @@ fun ScheduledNotificationSheet(
                                     }
                                     onSchedule(target.timeInMillis)
                                 },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(16.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shapes = ButtonDefaults.shapes()
                             ) {
                                 Text("确认")
                             }

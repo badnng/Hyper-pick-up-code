@@ -149,7 +149,7 @@ fun Md3eBlockedWordsEditor(
                             modifier = Modifier.size(16.dp),
                         )
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.medium,
                 )
             },
         )
@@ -179,7 +179,7 @@ fun Md3eBlockedWordsEditor(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { addWord() }),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Text(
                 text = "包含以下词语的短信或通知将直接忽略，不会上传或执行离线识别。",

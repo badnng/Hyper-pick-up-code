@@ -290,6 +290,15 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- 移除 onnxruntime-qnn 自带的 TelemetryInitializer ContentProvider：
+             其 initOrder=100 会在 Application.onCreate() 之前就加载 libonnxruntime.so 并探测 ro.hardware.chipname，
+             导致 x86_64 大屏模拟器（Berberis ARM64 转译）在冷启动阶段直接 SIGSEGV 闪退，
+             且该 Provider 仅用于可选遥测上报，移除不影响正常 ONNX/QNN 推理初始化。 -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
     </application>
 
 </manifest>

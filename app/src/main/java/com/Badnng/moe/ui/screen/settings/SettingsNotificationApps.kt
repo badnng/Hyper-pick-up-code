@@ -51,14 +51,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.InputField
-import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.glass.Close
+import top.yukonga.miuix.kmp.icon.glass.Search
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -165,21 +167,38 @@ private fun MiuixNotificationAppsList(
         )
     ) {
         item {
-            SearchBar(
-                modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
-                inputField = {
-                    InputField(
-                        query = searchText,
-                        onQueryChange = onSearchTextChange,
-                        onSearch = { onSearchExpandedChange(false) },
-                        expanded = searchExpanded,
-                        onExpandedChange = onSearchExpandedChange,
-                        label = "搜索应用名称或包名"
+            GlassTextField(
+                value = searchText,
+                onValueChange = onSearchTextChange,
+                label = "搜索应用名称或包名",
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+                leadingIcon = {
+                    MiuixIcon(
+                        imageVector = MiuixIcons.Glass.Search,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
                     )
                 },
-                expanded = searchExpanded,
-                onExpandedChange = onSearchExpandedChange
-            ) {}
+                trailingIcon = if (searchText.isNotEmpty()) {
+                    {
+                        MiuixIconButton(onClick = { onSearchTextChange("") }) {
+                            MiuixIcon(
+                                imageVector = MiuixIcons.Glass.Close,
+                                contentDescription = "清除搜索",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
         }
         item {
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
@@ -370,7 +389,7 @@ private fun Md3eAppToggleItem(
     val icon = rememberApplicationIcon(context, packageName)
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Row(

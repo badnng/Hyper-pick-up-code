@@ -128,7 +128,10 @@ import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.icon.extended.Hide
 import top.yukonga.miuix.kmp.icon.extended.Show
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
@@ -610,22 +613,18 @@ private fun MiuixRecognitionSettingsSections(
     add {
         SmallTitle("识别方式")
         MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-            OverlayDropdownPreference(
+            val recognitionModes = listOf(
+                OnlineRecognitionPreferences.MODE_OFFLINE,
+                OnlineRecognitionPreferences.MODE_ONLINE,
+            )
+            GlassDropdownPreference(
                 title = "识别方式",
-                entries = listOf(DropdownEntry(
-                    items = listOf(
-                        DropdownItem(
-                            text = "离线识别",
-                            selected = recognitionMode == OnlineRecognitionPreferences.MODE_OFFLINE,
-                            onClick = { onModeSelected(OnlineRecognitionPreferences.MODE_OFFLINE) },
-                        ),
-                        DropdownItem(
-                            text = "在线识别",
-                            selected = recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE,
-                            onClick = { onModeSelected(OnlineRecognitionPreferences.MODE_ONLINE) },
-                        ),
-                    )
-                )),
+                items = listOf("离线识别", "在线识别"),
+                selectedIndex = recognitionModes.indexOf(recognitionMode).coerceAtLeast(0),
+                backdrop = LocalPageBackdrop.current,
+                onSelectedIndexChange = { index ->
+                    onModeSelected(recognitionModes[index])
+                },
             )
         }
     }
@@ -710,17 +709,14 @@ private fun MiuixRecognitionSettingsSections(
                     onSelected = onProviderSelected,
                 )
                 if (provider == OnlineRecognitionProvider.CUSTOM) {
-                    OverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = "请求模式",
-                        entries = listOf(DropdownEntry(
-                            items = CustomRequestMode.entries.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = customRequestMode == item,
-                                    onClick = { onCustomRequestModeSelected(item) },
-                                )
-                            }
-                        )),
+                        items = CustomRequestMode.entries.map { it.displayName },
+                        selectedIndex = CustomRequestMode.entries.indexOf(customRequestMode).coerceAtLeast(0),
+                        backdrop = LocalPageBackdrop.current,
+                        onSelectedIndexChange = { index ->
+                            onCustomRequestModeSelected(CustomRequestMode.entries[index])
+                        },
                     )
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -750,30 +746,24 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
-                    OverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = "模型",
-                        entries = listOf(DropdownEntry(
-                            items = availableModels.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = model.id == item.id,
-                                    onClick = { onModelSelected(item) },
-                                )
-                            }
-                        )),
+                        items = availableModels.map { it.displayName },
+                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                        backdrop = LocalPageBackdrop.current,
+                        onSelectedIndexChange = { index ->
+                            onModelSelected(availableModels[index])
+                        },
                     )
                 } else {
-                    OverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = "模型",
-                        entries = listOf(DropdownEntry(
-                            items = availableModels.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = model.id == item.id,
-                                    onClick = { onModelSelected(item) },
-                                )
-                            }
-                        )),
+                        items = availableModels.map { it.displayName },
+                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                        backdrop = LocalPageBackdrop.current,
+                        onSelectedIndexChange = { index ->
+                            onModelSelected(availableModels[index])
+                        },
                     )
                 }
             }
@@ -894,30 +884,29 @@ private fun MiuixProviderDropdown(
     onSelected: (OnlineRecognitionProvider) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
-        OverlayDropdownPreference(
+        MiuixGlassRichDropdownPreference(
             title = "供应商",
-            entries = listOf(
-                DropdownEntry(
-                    items = OnlineRecognitionProvider.entries.map { item ->
-                        DropdownItem(
-                            text = item.displayName,
-                            selected = provider == item,
-                            onClick = { onSelected(item) },
-                            icon = { _ ->
-                                Box(
-                                    modifier = Modifier.size(width = 38.dp, height = 28.dp),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    OnlineRecognitionProviderIcon(
-                                        provider = item,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
-                            },
-                        )
+            options = OnlineRecognitionProvider.entries.map { item ->
+                MiuixGlassDropdownOption(
+                    text = item.displayName,
+                    leadingContent = {
+                        Box(
+                            modifier = Modifier.size(width = 38.dp, height = 28.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            OnlineRecognitionProviderIcon(
+                                provider = item,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     },
-                ),
-            ),
+                )
+            },
+            selectedIndex = OnlineRecognitionProvider.entries.indexOf(provider).coerceAtLeast(0),
+            onSelectedIndexChange = { index ->
+                onSelected(OnlineRecognitionProvider.entries[index])
+            },
+            backdrop = LocalPageBackdrop.current,
             showValue = false,
         )
         Row(
@@ -1086,7 +1075,7 @@ private fun Md3eRecognitionSettings(
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = RoundedCornerShape(15.dp),
+                            shape = MaterialTheme.shapes.large,
                         )
                         Text(
                             text = CUSTOM_PROVIDER_WARNING,
@@ -1225,7 +1214,7 @@ private fun Md3eRecognitionSettings(
                     supportingText = {
                         Text("密钥由 Android Keystore 加密，仅保存在当前设备")
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1317,8 +1306,8 @@ internal fun ProviderUsageGuide(
     } else {
         Surface(
             onClick = toggleExpanded,
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
             border = BorderStroke(
                 1.dp,
@@ -1663,7 +1652,7 @@ private fun SettingsCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -1823,7 +1812,7 @@ private fun Md3eDropdownAnchor(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         color = Color.Transparent,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {

@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -38,14 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.privacy.PrivacyConsent
-import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
-import top.yukonga.miuix.kmp.basic.Button as MiuixButton
-import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 @Composable
 fun PrivacyConsentBottomSheet(
@@ -77,61 +79,28 @@ fun PrivacyConsentBottomSheet(
         return
     }
 
-    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-
     var showSheet by remember { mutableStateOf(show) }
     var confirmAfterDismiss by remember { mutableStateOf(false) }
-    var dragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
-    val blurProgress = remember { androidx.compose.animation.core.Animatable(0f) }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { blurProgress.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { BlurState.hide() }
-    }
     androidx.compose.runtime.LaunchedEffect(show) {
         if (show) {
             showSheet = true
             confirmAfterDismiss = false
-            BlurState.show()
-            dragProgress = -1f
-            blurProgress.snapTo(0f)
-            blurProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 300f,
-                ),
-            )
+        } else {
+            showSheet = false
         }
     }
-    androidx.compose.runtime.LaunchedEffect(showSheet) {
-        if (!showSheet) {
-            blurProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 300f,
-                ),
-            )
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(dragProgress) {
-        if (dragProgress in 0f..1f) {
-            blurProgress.snapTo(dragProgress)
-        }
-    }
-    WindowBottomSheet(
+
+    GlassBottomSheet(
         show = showSheet,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
         title = title,
-        enableWindowDim = false,
         allowDismiss = true,
         enableNestedScroll = true,
         onDismissRequest = { showSheet = false },
         onDismissFinished = {
-            BlurState.hide()
             if (confirmAfterDismiss) {
                 confirmAfterDismiss = false
                 onConfirm()
@@ -139,24 +108,13 @@ fun PrivacyConsentBottomSheet(
                 onDismiss()
             }
         },
-    ) {
-        NonPredictiveBackInterceptor()
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
-        if (showSheet) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coordinates ->
-                        val sheetTop = coordinates.positionInWindow().y
-                        dragProgress = 1f - (sheetTop / screenHeightPx).coerceIn(0f, 1f)
-                    },
-            )
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(contentHeight)
+                .padding(contentPadding)
                 .navigationBarsPadding()
                 .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -178,29 +136,32 @@ fun PrivacyConsentBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MiuixTextButton(
-                    text = "不同意",
+                GlassDialogButton(
                     onClick = {
                         if (dismiss != null) dismiss() else showSheet = false
                     },
+                    role = GlassDialogButtonRole.Normal,
                     modifier = Modifier.weight(1f),
-                )
-                MiuixButton(
+                ) {
+                    MiuixText("不同意", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
                     onClick = {
                         confirmAfterDismiss = true
                         if (dismiss != null) dismiss() else showSheet = false
                     },
                     enabled = document.isAvailable,
+                    role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.weight(1f),
                 ) {
-                    MiuixText(confirmLabel)
+                    MiuixText(confirmLabel, style = MiuixTheme.textStyles.button)
                 }
             }
         }
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3PrivacyConsentBottomSheet(
     show: Boolean,
@@ -218,7 +179,8 @@ private fun Md3PrivacyConsentBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
+        shape = BottomSheetDefaults.ExpandedShape,
+        sheetMaxWidth = 640.dp,
     ) {
         Column(
             modifier = Modifier
@@ -251,16 +213,16 @@ private fun Md3PrivacyConsentBottomSheet(
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text("不同意")
                 }
                 Button(
                     onClick = onConfirm,
                     enabled = documentAvailable,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(confirmLabel)
                 }
@@ -269,7 +231,7 @@ private fun Md3PrivacyConsentBottomSheet(
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PrivacyPolicyBottomSheet(
     show: Boolean,
@@ -299,7 +261,8 @@ fun PrivacyPolicyBottomSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
+            shape = BottomSheetDefaults.ExpandedShape,
+            sheetMaxWidth = 640.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -337,8 +300,8 @@ fun PrivacyPolicyBottomSheet(
                     ) {
                         OutlinedButton(
                             onClick = onRevoke,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
                             ),
@@ -347,8 +310,8 @@ fun PrivacyPolicyBottomSheet(
                         }
                         Button(
                             onClick = onDismiss,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Text("关闭")
                         }
@@ -360,15 +323,15 @@ fun PrivacyPolicyBottomSheet(
                     ) {
                         OutlinedButton(
                             onClick = onDismiss,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Text("关闭")
                         }
                         Button(
                             onClick = onAccept,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Text("同意")
                         }
@@ -389,78 +352,30 @@ private fun MiuixPrivacyPolicyBottomSheet(
     onAccept: () -> Unit,
     onRevoke: () -> Unit,
 ) {
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
     var showSheet by remember { mutableStateOf(show) }
-    var dragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
-    val blurProgress = remember { androidx.compose.animation.core.Animatable(0f) }
-
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { blurProgress.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { BlurState.hide() }
-    }
     androidx.compose.runtime.LaunchedEffect(show) {
-        if (show) {
-            showSheet = true
-            BlurState.show()
-            dragProgress = -1f
-            blurProgress.snapTo(0f)
-            blurProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 300f,
-                ),
-            )
-        }
+        showSheet = show
     }
-    androidx.compose.runtime.LaunchedEffect(showSheet) {
-        if (!showSheet) {
-            blurProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 300f,
-                ),
-            )
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(dragProgress) {
-        if (dragProgress in 0f..1f) blurProgress.snapTo(dragProgress)
-    }
-    WindowBottomSheet(
+
+    GlassBottomSheet(
         show = showSheet,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
         title = "用户协议与隐私说明",
-        enableWindowDim = false,
         allowDismiss = true,
         enableNestedScroll = true,
         onDismissRequest = { showSheet = false },
         onDismissFinished = {
-            BlurState.hide()
             onDismiss()
         },
-    ) {
-        NonPredictiveBackInterceptor()
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
-        if (showSheet) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coordinates ->
-                        val sheetTop = coordinates.positionInWindow().y
-                        dragProgress = 1f - (sheetTop / screenHeightPx).coerceIn(0f, 1f)
-                    },
-            )
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(contentHeight)
+                .padding(contentPadding)
                 .navigationBarsPadding()
                 .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -487,21 +402,21 @@ private fun MiuixPrivacyPolicyBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MiuixButton(
+                    GlassDialogButton(
                         onClick = onRevoke,
+                        role = GlassDialogButtonRole.Destructive,
                         modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColors(),
                     ) {
-                        MiuixText("撤销同意", color = MiuixTheme.colorScheme.error)
+                        MiuixText("撤销同意", style = MiuixTheme.textStyles.button)
                     }
-                    MiuixButton(
+                    GlassDialogButton(
                         onClick = {
                             if (dismiss != null) dismiss() else showSheet = false
                         },
+                        role = GlassDialogButtonRole.Primary,
                         modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        MiuixText("关闭")
+                        MiuixText("关闭", style = MiuixTheme.textStyles.button)
                     }
                 }
             } else {
@@ -509,21 +424,21 @@ private fun MiuixPrivacyPolicyBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MiuixButton(
+                    GlassDialogButton(
                         onClick = {
                             if (dismiss != null) dismiss() else showSheet = false
                         },
+                        role = GlassDialogButtonRole.Normal,
                         modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColors(),
                     ) {
-                        MiuixText("关闭")
+                        MiuixText("关闭", style = MiuixTheme.textStyles.button)
                     }
-                    MiuixButton(
+                    GlassDialogButton(
                         onClick = onAccept,
+                        role = GlassDialogButtonRole.Primary,
                         modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        MiuixText("同意")
+                        MiuixText("同意", style = MiuixTheme.textStyles.button)
                     }
                 }
             }

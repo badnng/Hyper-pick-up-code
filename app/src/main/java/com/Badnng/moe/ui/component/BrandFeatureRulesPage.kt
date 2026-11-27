@@ -346,7 +346,7 @@ private fun BrandInlineCard(
     } else {
         Surface(
             modifier = cardModifier,
-            shape = RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(
@@ -386,7 +386,7 @@ private fun BrandInlineCard(
                                         modifier = Modifier.size(16.dp),
                                     )
                                 },
-                                shape = RoundedCornerShape(15.dp),
+                                shape = MaterialTheme.shapes.large,
                             )
                         }
                     }
@@ -410,7 +410,7 @@ private fun BrandInlineCard(
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { tryAdd() }),
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.large,
                 )
                 if (error != null) {
                     Text(

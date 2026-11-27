@@ -31,13 +31,23 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,9 +61,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
@@ -72,6 +84,14 @@ import top.yukonga.miuix.kmp.icon.extended.Home
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.UploadCloud
+import top.yukonga.miuix.kmp.icon.glass.Add as GlassAdd
+import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
+import top.yukonga.miuix.kmp.icon.glass.Edit as GlassEdit
+import top.yukonga.miuix.kmp.icon.glass.HomeFill
+import top.yukonga.miuix.kmp.icon.glass.Info as GlassInfo
+import top.yukonga.miuix.kmp.icon.glass.Scan as GlassScan
+import top.yukonga.miuix.kmp.icon.glass.SettingsFill
+import top.yukonga.miuix.kmp.icon.glass.Share as GlassShare
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -114,10 +134,16 @@ import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.data.db.OrderDatabase
 import com.Badnng.moe.ui.LocalAppUi
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MIUIX_FLOATING_NAV_BAR_STYLE_KEY
 import com.Badnng.moe.ui.miuix.MiuixFloatingNavigationBarStyle
+import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
 import com.Badnng.moe.ui.miuix.miuixScrollModifiers
+import com.Badnng.moe.ui.miuix.liquid.IosLiquidGlassCircleButton
 import com.Badnng.moe.ui.miuix.liquid.IosLiquidGlassNavigationBar
+import com.Badnng.moe.ui.miuix.liquid.iosLiquidGlassPopupVisuals
+import com.Badnng.moe.ui.screen.openPddIdentityEntry
+import com.Badnng.moe.ui.screen.openTaobaoIdentityEntry
 import com.Badnng.moe.ui.screen.rememberSaveablePagerState
 import com.Badnng.moe.ui.screen.settings.AboutSettingsContent
 import com.Badnng.moe.ui.screen.settings.SettingsPage
@@ -127,6 +153,7 @@ import com.Badnng.moe.ui.component.SimpleRuleCenterPage
 import com.Badnng.moe.viewmodel.OrderViewModel
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -148,20 +175,33 @@ import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDefaults
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationItem
-import top.yukonga.miuix.kmp.basic.NavigationRail
-import top.yukonga.miuix.kmp.basic.NavigationRailItem
-import top.yukonga.miuix.kmp.basic.NavigationRailState
-import top.yukonga.miuix.kmp.basic.NavigationRailValue
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.rememberNavigationRailState
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassNavigationRail
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailState
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
+import top.yukonga.miuix.kmp.glass.GlassPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.utils.MiuixIndication
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
+import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
@@ -332,22 +372,31 @@ fun MiuixHomeScreen(
     // 大屏横屏侧栏模式下恢复主内容 + 二级页并排：固定侧栏展开时为三段式，
     // 折叠时为两段式；小屏/平板竖屏/悬浮底栏仍由 NavDisplay 全屏呈现。
     val supportsSupportingPane = supportsNavigationRail
-    val navigationRailState = rememberNavigationRailState(
-        initialValue = if (compactNavigationRail) {
-            NavigationRailValue.Collapsed
-        } else {
-            NavigationRailValue.Expanded
-        },
+    val navigationRailState = rememberGlassNavigationRailState(
+        initialExpanded = true,
     )
-    LaunchedEffect(supportsNavigationRail, compactNavigationRail) {
-        when {
-            !supportsNavigationRail -> navigationRailState.collapse()
-            compactNavigationRail -> navigationRailState.collapse()
-            else -> navigationRailState.expand()
-        }
-    }
 
     val backStack = rememberNavBackStack<HomeRoute>(HomeRoute.Main)
+    val hasDetailPane = supportsSupportingPane && backStack.size > 1
+    var expandedBeforeDetailPane by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(hasDetailPane) {
+        if (hasDetailPane) {
+            if (expandedBeforeDetailPane == null) {
+                expandedBeforeDetailPane = navigationRailState.expanded
+            }
+            navigationRailState.expanded = false
+        } else {
+            expandedBeforeDetailPane?.let { previous ->
+                navigationRailState.expanded = previous
+            }
+            expandedBeforeDetailPane = null
+        }
+    }
+    LaunchedEffect(hasDetailPane, navigationRailState.expanded) {
+        if (hasDetailPane && navigationRailState.expanded) {
+            navigationRailState.expanded = false
+        }
+    }
     // 主页卡片 → 识别详情的一镜到底转场；只在小屏（非三段式）模式下接入。
     val cardMorph = rememberCardMorphController()
     // 订单组卡片的展开态提升到这里：列表里的卡片与叠加层里的镜像卡片必须读同一份，
@@ -455,6 +504,7 @@ fun MiuixHomeScreen(
             allowAppExit = backStack.size == 1,
             navigationRailState = navigationRailState,
             compactNavigationRail = latestCompactNavigationRail,
+            lockNavigationRailCollapsed = hasDetailPane,
             externalPagerState = latestPagerState,
             isFolded = latestIsFolded,
             forceLargeScreen = isFoldableExpanded,
@@ -493,6 +543,7 @@ fun MiuixHomeScreen(
     // 组详情页既可能由 NavDisplay 入口绘制、也可能正由叠加层绘制，两处的子订单卡片都要能登记几何；
     // 只包在 mainContent 里的话，详情页拿到的就是 null（子卡片点不出动画）。
     // supportsSupportingPane 为 true 时 cardMorphSource 本身就是 null，语义与之前完全一致（大屏不做一镜到底）。
+    MiuixPageBackdropBox {
     CompositionLocalProvider(
         LocalCardMorphSource provides cardMorphSource,
         LocalCardMorphActiveKeys provides cardMorph.sessions.mapTo(mutableSetOf()) { it.key },
@@ -712,6 +763,7 @@ fun MiuixHomeScreen(
         } // Box：NavDisplay + 卡片转场叠加层
     }
     } // CompositionLocalProvider(LocalCardMorphSource)
+    } // MiuixPageBackdropBox
 }
 
 private data class MiuixHomeDetailTarget(
@@ -742,6 +794,8 @@ private fun MiuixOrderDetailContent(
     }
 }
 
+private val LocalMiuixSupportingPaneTargetMainWidth = androidx.compose.runtime.compositionLocalOf { Dp.Unspecified }
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MiuixSupportingPaneLayout(
@@ -765,6 +819,11 @@ private fun MiuixSupportingPaneLayout(
         // 再点卡片也看不出任何变化（用户看到的「第二次进不去」）。
         // 现在宽度始终朝 detailPaneWidth + 1.dp 收敛，不存在「打开但 0 宽」这一态。
         val paneOpen = detailTarget != null
+        val targetMainWidth = if (paneOpen) {
+            (maxWidth - detailPaneWidth - 1.dp).coerceAtLeast(0.dp)
+        } else {
+            maxWidth
+        }
         val paneWidth by animateDpAsState(
             targetValue = if (paneOpen) detailPaneWidth + 1.dp else 0.dp,
             animationSpec = motionScheme.defaultSpatialSpec<Dp>(),
@@ -776,7 +835,11 @@ private fun MiuixSupportingPaneLayout(
                     .weight(1f)
                     .fillMaxHeight(),
             ) {
-                mainContent()
+                CompositionLocalProvider(
+                    LocalMiuixSupportingPaneTargetMainWidth provides targetMainWidth,
+                ) {
+                    mainContent()
+                }
             }
             // 宽度收完后真正退出组合，避免面板内容长期与 SaveableStateProvider 共存。
             if (paneWidth > 0.dp) {
@@ -954,8 +1017,9 @@ private fun MiuixMainContent(
     floatingNavBarStyle: MiuixFloatingNavigationBarStyle,
     navAlignment: String = "center",
     allowAppExit: Boolean,
-    navigationRailState: NavigationRailState,
+    navigationRailState: GlassNavigationRailState,
     compactNavigationRail: Boolean,
+    lockNavigationRailCollapsed: Boolean = false,
     externalPagerState: androidx.compose.foundation.pager.PagerState? = null,
     isFolded: Boolean,
     forceLargeScreen: Boolean = false,
@@ -1056,7 +1120,8 @@ private fun MiuixMainContent(
         (!isPortrait || forceLargeScreen)
     val useNavigationRail = isLargeScreen && !useFloatingNavBar
     val isIosLikeFloatingBar = floatingNavBarStyle == MiuixFloatingNavigationBarStyle.IosLike
-    val effectiveNavAlignment = if (isIosLikeFloatingBar && !isLargeScreen) {
+    val isGlassFloatingBar = floatingNavBarStyle == MiuixFloatingNavigationBarStyle.Glass
+    val effectiveNavAlignment = if ((isIosLikeFloatingBar || isGlassFloatingBar) && !isLargeScreen) {
         "center"
     } else {
         currentNavAlignment
@@ -1151,6 +1216,14 @@ private fun MiuixMainContent(
             }
             bottomSpacing + MiuixHomeBottomLayoutDefaults.IosLikeBarHeight
         }
+        isGlassFloatingBar -> {
+            val bottomSpacing = when {
+                safeBottomInset <= 16.dp -> 20.dp
+                safeBottomInset >= 28.dp -> safeBottomInset
+                else -> 12.dp + safeBottomInset
+            }
+            bottomSpacing + GlassNavigationBarDefaults.Height
+        }
         else -> {
             (safeBottomInset - floatingBarVerticalOffset).coerceAtLeast(0.dp) +
                 FloatingNavigationBarDefaults.IconSize +
@@ -1200,45 +1273,27 @@ private fun MiuixMainContent(
     // 模糊效果
     val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
     val blurEnabled = backdrop != null
-    val animatedMenuAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (rulesMenuShow) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
-        label = "rulesMenuScrimAlpha",
-    )
-    val sheetProgress = com.Badnng.moe.ui.component.BlurState.progress.floatValue
-    // 卡片一镜到底复用同一层背景采样：铺开过程中露出的背景与 BottomSheet 一致。
-    // 但遮罩本身只由 BottomSheet / 长按菜单驱动，转场自己画的那份不能再叠一层。
-    val homeOverlayProgress = maxOf(sheetProgress, animatedMenuAlpha)
-    // BottomSheet / 长按菜单已经占用了同一块模糊遮罩，此时不发起卡片转场，避免双重模糊。
-    cardMorph.enabled = homeOverlayProgress <= 0.01f
-    // NavigationRailState 由主页外层持有，窗口尺寸变化时仍使用同一个展开状态源。
+    val pageBackdrop = LocalPageBackdrop.current
+    val rulesMenuMounted = remember { mutableStateOf(false) }
+    LaunchedEffect(rulesMenuShow) {
+        if (rulesMenuShow) {
+            rulesMenuMounted.value = true
+        } else if (rulesMenuMounted.value) {
+            kotlinx.coroutines.delay(360)
+            rulesMenuMounted.value = false
+        }
+    }
+    val homeOverlayProgress = 0f
+    // 长按菜单或弹窗展示期间暂不发起卡片转场。
+    cardMorph.enabled = !rulesMenuShow && !com.Badnng.moe.ui.component.BlurState.isAnySheetVisible.value
+    // GlassNavigationRailState 由主页外层持有：展开为悬浮圆角玻璃侧边栏，收起为顶部居中玻璃胶囊（无完全隐藏态）。
     val navigationRailAvailable = useNavigationRail &&
         !isEditMode &&
         !isManaging
-    val navigationRailExpanded = navigationRailAvailable && navigationRailState.isExpanded
-    LaunchedEffect(navigationRailAvailable, compactNavigationRail) {
-        if (!navigationRailAvailable && compactNavigationRail) {
-            navigationRailState.collapse()
-        }
-    }
-    val onExpandNavigationRail: (() -> Unit)? = if (
-        navigationRailAvailable && !navigationRailState.isExpanded
-    ) {
-        {
-            performHaptic()
-            navigationRailState.expand()
-        }
-    } else {
-        null
-    }
-    BackHandler(
-        enabled = compactNavigationRail && navigationRailExpanded,
-    ) {
-        navigationRailState.collapse()
-    }
+    // 新版 GlassNavigationRail 自带侧栏/顶部胶囊切换按钮，不再在顶栏额外放置侧栏展开按钮。
+    val onExpandNavigationRail: (() -> Unit)? = null
     val navigateToTopLevelPage: (Int) -> Unit = { page ->
         performHaptic()
-        if (compactNavigationRail) navigationRailState.collapse()
         if (page != committedTopLevelPage) {
             committedTopLevelPage = page
             onTopLevelPageChanged(page)
@@ -1282,7 +1337,6 @@ private fun MiuixMainContent(
     LaunchedEffect(intentToProcess) {
         if (intentToProcess?.getBooleanExtra("show_update_download", false) == true) {
             committedTopLevelPage = 3
-            if (compactNavigationRail) navigationRailState.collapse()
             onTopLevelPageChanged(3)
             pagerState.scrollToPage(3)
             (context as? com.Badnng.moe.activity.MainActivity)?.intentToProcess = null
@@ -1313,15 +1367,6 @@ private fun MiuixMainContent(
                     },
                 ),
         ) {
-        if (navigationRailAvailable && !compactNavigationRail) {
-            MiuixHomeNavigationRail(
-                state = navigationRailState,
-                currentPage = navigationSelectedPage,
-                onPageSelected = navigateToTopLevelPage,
-                modifier = Modifier.fillMaxHeight(),
-            )
-        }
-
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -1336,13 +1381,46 @@ private fun MiuixMainContent(
                     },
                 ),
         ) {
-        // Scaffold 内容层（layerBackdrop 只应用到内容，不包含底栏）
+        // Scaffold 内容层（layerBackdrop 放在最外层且先于侧栏缩进，保证侧栏与顶部胶囊完整采样背景）
+        val railContentStartInsetModifier = remember(navigationRailAvailable, navigationRailState) {
+            if (navigationRailAvailable) {
+                Modifier.layout { measurable, constraints ->
+                    val insetPx = ((GlassNavigationRailDefaults.Margin + GlassNavigationRailDefaults.ExpandedWidth) *
+                        navigationRailState.progress).roundToPx().coerceIn(0, constraints.maxWidth)
+                    val contentWidth = (constraints.maxWidth - insetPx).coerceAtLeast(0)
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            minWidth = contentWidth,
+                            maxWidth = contentWidth,
+                        ),
+                    )
+                    layout(constraints.maxWidth, placeable.height) {
+                        placeable.placeRelative(insetPx, 0)
+                    }
+                }
+            } else {
+                Modifier
+            }
+        }
+        val railTitleAlpha = remember(navigationRailAvailable, navigationRailState) {
+            if (navigationRailAvailable) {
+                { navigationRailState.progress }
+            } else {
+                { 1f }
+            }
+        }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
         ) { _ ->
             Box(modifier = if (backdrop != null) Modifier.fillMaxSize().layerBackdrop(backdrop) else Modifier.fillMaxSize()) {
                 // 列表那一份：组卡片从这里拿到自己的展开态。
-                CompositionLocalProvider(LocalCardMorphExpandedGroups provides expandedGroupIds.value) {
+                CompositionLocalProvider(
+                    LocalCardMorphExpandedGroups provides expandedGroupIds.value,
+                    com.Badnng.moe.ui.miuix.LocalMiuixNavigationRailActive provides navigationRailAvailable,
+                    com.Badnng.moe.ui.miuix.LocalMiuixTopBarTitleAlpha provides railTitleAlpha,
+                    com.Badnng.moe.ui.miuix.LocalMiuixRailStartInsetModifier provides railContentStartInsetModifier,
+                    com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart provides Dp.Unspecified,
+                ) {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
@@ -1353,41 +1431,48 @@ private fun MiuixMainContent(
                 ) { page ->
                     androidx.compose.runtime.key(page) {
                         when (page) {
-                            0 -> MiuixCaptureScreen(
-                                bottomLayoutInfo = bottomLayoutInfo,
-                                onExpandNavigationRail = onExpandNavigationRail,
-                                onScrollStateChange = { isScrollingDown = it },
-                                onEditModeChange = { isEditMode = it },
-                                onAddClick = { showBottomSheet = true },
-                                navAlignment = effectiveNavAlignment,
-                                useFloatingNavBar = useFloatingNavBar,
-                                reserveToolbarSpace = !isLargeScreen,
-                                onQrDialogVisibilityChange = { isQrDialogVisible = it },
-                                onNavigateToOrderDetail = onNavigateToOrderDetail,
-                                onNavigateToGroupDetail = onNavigateToGroupDetail,
-                                // 「添加 + 身份码」悬浮工具栏贴在底部，转场时和底栏一起淡出。
-                                bottomFade = cardMorph::homeBottomAlpha,
-                                // 组卡片展开态：列表与叠加层共用一份（见 LocalCardMorphExpandedGroups）。
-                                expandedGroupIds = expandedGroupIds.value,
-                                onExpandedGroupsChange = { expandedGroupIds.value = it },
-                            )
-                            1 -> MiuixRulesScreen(
-                                bottomLayoutInfo = bottomLayoutInfo,
-                                onExpandNavigationRail = onExpandNavigationRail,
-                                onNavigateToSubPage = onNavigateToRuleSubPage,
-                                onShowMenu = { position, rename, delete, export ->
-                                    rulesMenuPosition = position
-                                    rulesMenuRename = rename
-                                    rulesMenuDelete = delete
-                                    rulesMenuExport = export
-                                    rulesMenuShow = true
-                                }
-                            )
-                            2 -> MiuixSettingsScreen(
-                                bottomLayoutInfo = bottomLayoutInfo,
-                                onExpandNavigationRail = onExpandNavigationRail,
-                                onNavigateToSubPage = onNavigateToSettingsSubPage
-                            )
+                            0 -> Box(modifier = Modifier.fillMaxSize().then(railContentStartInsetModifier)) {
+                                MiuixCaptureScreen(
+                                    bottomLayoutInfo = bottomLayoutInfo,
+                                    onExpandNavigationRail = onExpandNavigationRail,
+                                    onScrollStateChange = { isScrollingDown = it },
+                                    onEditModeChange = { isEditMode = it },
+                                    onAddClick = { showBottomSheet = true },
+                                    navAlignment = effectiveNavAlignment,
+                                    useFloatingNavBar = useFloatingNavBar,
+                                    reserveToolbarSpace = !isLargeScreen && !(useFloatingNavBar && !isFolded && (isGlassFloatingBar || isIosLikeFloatingBar)),
+                                    hideQuickActionToolbar = true,
+                                    onQrDialogVisibilityChange = { isQrDialogVisible = it },
+                                    onNavigateToOrderDetail = onNavigateToOrderDetail,
+                                    onNavigateToGroupDetail = onNavigateToGroupDetail,
+                                    // 「添加 + 身份码」悬浮工具栏贴在底部，转场时和底栏一起淡出。
+                                    bottomFade = cardMorph::homeBottomAlpha,
+                                    // 组卡片展开态：列表与叠加层共用一份（见 LocalCardMorphExpandedGroups）。
+                                    expandedGroupIds = expandedGroupIds.value,
+                                    onExpandedGroupsChange = { expandedGroupIds.value = it },
+                                )
+                            }
+                            1 -> Box(modifier = Modifier.fillMaxSize().then(railContentStartInsetModifier)) {
+                                MiuixRulesScreen(
+                                    bottomLayoutInfo = bottomLayoutInfo,
+                                    onExpandNavigationRail = onExpandNavigationRail,
+                                    onNavigateToSubPage = onNavigateToRuleSubPage,
+                                    onShowMenu = { position, rename, delete, export ->
+                                        rulesMenuPosition = position
+                                        rulesMenuRename = rename
+                                        rulesMenuDelete = delete
+                                        rulesMenuExport = export
+                                        rulesMenuShow = true
+                                    }
+                                )
+                            }
+                            2 -> Box(modifier = Modifier.fillMaxSize().then(railContentStartInsetModifier)) {
+                                MiuixSettingsScreen(
+                                    bottomLayoutInfo = bottomLayoutInfo,
+                                    onExpandNavigationRail = onExpandNavigationRail,
+                                    onNavigateToSubPage = onNavigateToSettingsSubPage
+                                )
+                            }
                             3 -> AboutSettingsContent(
                                 performHaptic = performHaptic,
                                 bottomPadding = bottomLayoutInfo.pageContentBottomPadding,
@@ -1483,15 +1568,379 @@ private fun MiuixMainContent(
             }
         }
 
-        // 悬浮底栏
+        val keepFloatingBarOnScroll = isGlassFloatingBar || isIosLikeFloatingBar
+        val isDefaultFloatingBar = useFloatingNavBar && !isFolded && !keepFloatingBarOnScroll
+        val attachQuickActionToBottomBar = useFloatingNavBar && !isFolded && keepFloatingBarOnScroll
+        val showFloatingBottomNav = !isEditMode &&
+            !isManaging &&
+            !isQrDialogVisible &&
+            (!isScrollingDown || keepFloatingBarOnScroll) &&
+            !isImeVisible &&
+            useFloatingNavBar &&
+            !isFolded
+        val showStandaloneQuickActionButton = !attachQuickActionToBottomBar &&
+            navigationSelectedPage == 0 &&
+            !isEditMode &&
+            !isManaging &&
+            !isQrDialogVisible &&
+            !isImeVisible &&
+            (!isDefaultFloatingBar || !isScrollingDown)
+
+        // 高光玻璃与 iOS-like 悬浮底栏共用右侧独立圆形 + 按钮、液态形变三项菜单与触摸变灰反馈
+        var quickActionExpanded by remember { mutableStateOf(false) }
+        val quickActionMounted = remember { mutableStateOf(false) }
+        val quickActionAnchor = rememberGlassPopupAnchor()
+        val quickActionButtonBounds = remember { mutableStateOf(Rect.Zero) }
+        var quickActionPopupHeightDp by remember { mutableStateOf(164.dp) }
+        val quickActionPageBackdrop = LocalPageBackdrop.current
+        val quickActionButtonSize = if (isIosLikeFloatingBar) 64.dp else GlassNavigationBarDefaults.Height
+        val quickActionPressedColor = GlassPopupDefaults.itemPressedColor()
+        val quickActionButtonInteractionSource = remember { MutableInteractionSource() }
+        val quickActionOverlayInteractionSource = remember { MutableInteractionSource() }
+        val quickActionButtonPressed by quickActionButtonInteractionSource.collectIsPressedAsState()
+        val quickActionOverlayPressed by quickActionOverlayInteractionSource.collectIsPressedAsState()
+        var quickActionTapPulse by remember { mutableStateOf(0) }
+        val quickActionPressed = quickActionButtonPressed || quickActionOverlayPressed
+        val quickActionPressScaleAnim = remember { Animatable(1f) }
+        LaunchedEffect(quickActionPressed, quickActionTapPulse) {
+            if (quickActionPressed) {
+                quickActionPressScaleAnim.animateTo(
+                    targetValue = 0.88f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+                )
+            } else if (quickActionTapPulse > 0 || quickActionPressScaleAnim.value < 0.999f) {
+                // 轻点松手过快时，先补完一段极短的下沉脉冲再弹性回弹，确保轻点与长按都有明显下沉手感
+                if (quickActionPressScaleAnim.value > 0.92f) {
+                    quickActionPressScaleAnim.animateTo(
+                        targetValue = 0.90f,
+                        animationSpec = tween(durationMillis = 55),
+                    )
+                }
+                quickActionPressScaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+                )
+            }
+        }
+        val quickActionPressScale = quickActionPressScaleAnim.value
+        val quickActionIndication = remember(quickActionPressedColor) {
+            MiuixIndication(
+                color = quickActionPressedColor.copy(alpha = 1f),
+                pressAlpha = quickActionPressedColor.alpha,
+            )
+        }
+        val quickActionRotation by animateFloatAsState(
+            targetValue = if (quickActionExpanded) 45f else 0f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+            label = "quickActionIconRotation",
+        )
+        val isQuickActionAvailable = if (attachQuickActionToBottomBar) {
+            navigationSelectedPage == 0 && showFloatingBottomNav
+        } else {
+            showStandaloneQuickActionButton
+        }
+        LaunchedEffect(isQuickActionAvailable) {
+            if (!isQuickActionAvailable) {
+                quickActionExpanded = false
+            }
+        }
+        LaunchedEffect(quickActionExpanded) {
+            if (quickActionExpanded) {
+                quickActionMounted.value = true
+            } else if (quickActionMounted.value) {
+                delay(480)
+                quickActionMounted.value = false
+            }
+        }
+        val quickActionTrailingButton: (@Composable () -> Unit)? = if (navigationSelectedPage == 0) {
+            {
+                // 独立透明锚点层与圆形 GlassIconButton 作为兄弟节点并列：
+                // GlassTransformPopup 展开时只会隐藏带 glassPopupAnchor 的透明锚点层，
+                // 真实的圆形 GlassIconButton 留在底栏右侧不消失，且 + 旋转 45° 变为 ×。
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        quickActionButtonBounds.value = coordinates.boundsInWindow()
+                    },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassPopupAnchor(
+                                quickActionAnchor,
+                                cornerRadius = quickActionButtonSize / 2,
+                            ),
+                    )
+                    if (isIosLikeFloatingBar) {
+                        IosLiquidGlassCircleButton(
+                            onClick = {
+                                performHaptic()
+                                quickActionTapPulse += 1
+                                quickActionExpanded = !quickActionExpanded
+                            },
+                            backdrop = backdrop,
+                            isBlurActive = blurEnabled,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = quickActionPressScale
+                                scaleY = quickActionPressScale
+                            },
+                            size = quickActionButtonSize,
+                            interactionSource = quickActionButtonInteractionSource,
+                            indication = quickActionIndication,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Glass.GlassAdd,
+                                contentDescription = "快捷添加与身份码",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .graphicsLayer { rotationZ = quickActionRotation },
+                            )
+                        }
+                    } else {
+                        GlassIconButton(
+                            onClick = {},
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = quickActionPressScale
+                                scaleY = quickActionPressScale
+                            },
+                            inheritTopBarMaterial = false,
+                            backdrop = backdrop,
+                            material = GlassNavigationBarDefaults.material(),
+                            stroke = GlassNavigationBarDefaults.stroke(),
+                            size = quickActionButtonSize,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = quickActionButtonInteractionSource,
+                                        indication = quickActionIndication,
+                                    ) {
+                                        performHaptic()
+                                        quickActionTapPulse += 1
+                                        quickActionExpanded = !quickActionExpanded
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Glass.GlassAdd,
+                                    contentDescription = "快捷添加与身份码",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .graphicsLayer { rotationZ = quickActionRotation },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        // 悬浮底栏：高光玻璃（GlassNavigationBar 自带显隐动画与手势线避让，不套 AnimatedVisibility 或 navigationBarsPadding）
+        if (useFloatingNavBar && !isFolded && isGlassFloatingBar) {
+            val glassNavigationItems = remember {
+                listOf(
+                    GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = "主页"),
+                    GlassNavigationItem(icon = MiuixIcons.Glass.GlassEdit, label = "规则"),
+                    GlassNavigationItem(icon = MiuixIcons.Glass.SettingsFill, label = "设置"),
+                    GlassNavigationItem(icon = MiuixIcons.Glass.GlassInfo, label = "关于"),
+                )
+            }
+            val glassBarModifier = (if (isLargeScreen) {
+                Modifier.widthIn(max = MiuixHomeBottomLayoutDefaults.IosLikeLargeScreenMaxWidth)
+            } else {
+                Modifier
+            })
+                .padding(horizontal = 16.dp)
+                .onGloballyPositioned { coordinates ->
+                    if (showFloatingBottomNav) {
+                        updateNavigationBarMeasurement(coordinates)
+                    }
+                }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = cardMorph.homeBottomAlpha() }
+                    .offset(x = if (isLargeScreen) animatedFloatingBarOffsetX else 0.dp),
+                contentAlignment = BiasAlignment(
+                    if (isLargeScreen) animatedBottomBarBias else 0f,
+                    1f,
+                ),
+            ) {
+                GlassNavigationBar(
+                    items = glassNavigationItems,
+                    selectedIndex = navigationSelectedPage,
+                    onSelect = { page ->
+                        navigateToTopLevelPage(page)
+                    },
+                    backdrop = backdrop,
+                    visible = showFloatingBottomNav,
+                    modifier = glassBarModifier,
+                    trailingAction = quickActionTrailingButton,
+                )
+            }
+        }
+
+        // 高光玻璃与 iOS-like 底栏共用的快捷展开菜单（挂在根宿主 Scaffold 上）
+        // 默认悬浮底栏与关闭悬浮底栏时：在原红框/右下角位置独立悬浮同一个圆形 + 按钮
         NavigationOverlayVisibility(
-            visible = !isEditMode &&
-                !isManaging &&
-                !isQrDialogVisible &&
-                !isScrollingDown &&
-                !isImeVisible &&
-                useFloatingNavBar &&
-                !isFolded,
+            visible = showStandaloneQuickActionButton && quickActionTrailingButton != null,
+            hideImmediately = isQrDialogVisible,
+            modifier = Modifier.graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
+        ) {
+            val standaloneTargetBias = when {
+                isDefaultFloatingBar && effectiveNavAlignment == "left" -> -1f
+                else -> 1f
+            }
+            val standaloneBias by animateFloatAsState(
+                targetValue = standaloneTargetBias,
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
+                label = "standaloneQuickActionBias",
+            )
+            val horizontalPad = if (isDefaultFloatingBar) 24.dp else 16.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = horizontalPad,
+                        end = horizontalPad,
+                        bottom = bottomLayoutInfo.toolbarBottomPadding,
+                    ),
+                contentAlignment = BiasAlignment(standaloneBias, 1f),
+            ) {
+                quickActionTrailingButton?.invoke()
+            }
+        }
+
+        if (quickActionMounted.value) {
+            PopupLayout(
+                visible = quickActionMounted,
+                enableWindowDim = false,
+                enableBackHandler = false,
+                enterTransition = EnterTransition.None,
+                exitTransition = ExitTransition.None,
+                renderInRootScaffold = true,
+            ) {
+                var popupShow by remember { mutableStateOf(false) }
+                val popupHostOrigin = remember { mutableStateOf(Offset.Zero) }
+                LaunchedEffect(quickActionExpanded) {
+                    popupShow = quickActionExpanded
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { coordinates ->
+                            popupHostOrigin.value = coordinates.positionInWindow()
+                        },
+                ) {
+                    GlassTransformPopup(
+                        show = popupShow,
+                        onDismissRequest = { quickActionExpanded = false },
+                        anchor = quickActionAnchor,
+                        backdrop = quickActionPageBackdrop,
+                        anchorContent = {},
+                        // 与当前底栏样式保持同款材质与描边：
+                        // iOS-like 使用 4.dp 液态玻璃模糊 + surfaceContainer(0.4f) + 重力感应高光描边；
+                        // 高光玻璃使用 GlassNavigationBarDefaults 同款 puredThinGlass 材质与描边。
+                        visuals = if (isIosLikeFloatingBar) {
+                            iosLiquidGlassPopupVisuals(isBlurActive = blurEnabled)
+                        } else {
+                            GlassPopupDefaults.visuals(
+                                material = GlassNavigationBarDefaults.material(),
+                                stroke = GlassNavigationBarDefaults.stroke(),
+                            )
+                        },
+                        // GlassTransformPopup 内部使用 rect.translate(0f, gap.toPx())，
+                        // 负值才表示向上抬升：抬高 按钮高度 + 12.dp，使菜单底边稳稳悬停在底栏上方 12.dp 处。
+                        gap = if (attachQuickActionToBottomBar) {
+                            -(quickActionButtonSize + 12.dp)
+                        } else {
+                            -(quickActionPopupHeightDp + 12.dp)
+                        },
+                        onMeasured = { size ->
+                            if (size.height > 0f) {
+                                quickActionPopupHeightDp = with(density) { size.height.toDp() }
+                            }
+                        },
+                        sizing = GlassPopupSizing(minWidth = 176.dp),
+                        horizontalAlignment = if (isDefaultFloatingBar && effectiveNavAlignment == "left") {
+                            Alignment.Start
+                        } else {
+                            Alignment.End
+                        },
+                    ) {
+                        MiuixGlassQuickActionItem(
+                            text = "添加订单",
+                            icon = MiuixIcons.Glass.GlassAdd,
+                            onClick = {
+                                performHaptic()
+                                quickActionExpanded = false
+                                showBottomSheet = true
+                            },
+                        )
+                        MiuixGlassQuickActionItem(
+                            text = "淘宝身份码",
+                            icon = MiuixIcons.Glass.GlassScan,
+                            badgeColor = Color(0xFFFF8A00),
+                            onClick = {
+                                performHaptic()
+                                quickActionExpanded = false
+                                openTaobaoIdentityEntry(context)
+                            },
+                        )
+                        MiuixGlassQuickActionItem(
+                            text = "拼多多身份码",
+                            icon = MiuixIcons.Glass.GlassScan,
+                            badgeColor = Color(0xFFE53935),
+                            onClick = {
+                                performHaptic()
+                                quickActionExpanded = false
+                                openPddIdentityEntry(context)
+                            },
+                        )
+                    }
+                    // 位于 GlassTransformPopup 之上的透明热区，精准覆盖底栏右侧的 +/× 按钮：
+                    // 避免收起动画期间 GlassPopupSurface 的全屏遮罩吞掉对 + 号的连续点击，
+                    // 并保留与底栏圆形按钮一致的触摸变灰反馈。
+                    val buttonBounds = quickActionButtonBounds.value
+                    if (!buttonBounds.isEmpty) {
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    val origin = popupHostOrigin.value
+                                    IntOffset(
+                                        (buttonBounds.left - origin.x).roundToInt(),
+                                        (buttonBounds.top - origin.y).roundToInt(),
+                                    )
+                                }
+                                .size(quickActionButtonSize)
+                                .graphicsLayer {
+                                    scaleX = quickActionPressScale
+                                    scaleY = quickActionPressScale
+                                }
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = quickActionOverlayInteractionSource,
+                                    indication = quickActionIndication,
+                                ) {
+                                    performHaptic()
+                                    quickActionTapPulse += 1
+                                    quickActionExpanded = !quickActionExpanded
+                                },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 悬浮底栏（默认 / iOS-like）
+        NavigationOverlayVisibility(
+            visible = showFloatingBottomNav && !isGlassFloatingBar,
             hideImmediately = isQrDialogVisible,
             // 同上（悬浮 / iOS 两种样式共用这一处）：一镜到底铺开时先淡出，避免被容器底边切一半，
             // 退出时等收回动画走完再淡回来。
@@ -1530,26 +1979,32 @@ private fun MiuixMainContent(
                         isBlurActive = blurEnabled,
                         isDark = isInDarkTheme,
                         modifier = iosBarModifier.onGloballyPositioned(updateNavigationBarMeasurement),
+                        trailingAction = quickActionTrailingButton,
                     )
                 }
             } else {
                 val floatingBarColor = if (blurEnabled) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
                 val isDark = isInDarkTheme
-                val floatingHighlight = remember(isDark) {
-                    if (isDark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
+                val floatingBarShape = remember { RoundedCornerShape(FloatingToolbarDefaults.CornerRadius) }
+                val floatingEdgeStroke = remember(isDark) {
+                    if (isDark) GlassEdgeStrokes.MiddleDark else GlassEdgeStrokes.MiddleLight
                 }
                 val floatingBarModifier = if (blurEnabled && backdrop != null) {
-                    Modifier.textureBlur(
-                        backdrop = backdrop,
-                        shape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius),
-                        blurRadius = 25f,
-                        colors = BlurDefaults.blurColors(
-                            blendColors = listOf(
-                                BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f)),
+                    Modifier
+                        .textureBlur(
+                            backdrop = backdrop,
+                            shape = floatingBarShape,
+                            blurRadius = 25f,
+                            colors = BlurDefaults.blurColors(
+                                blendColors = listOf(
+                                    BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f)),
+                                ),
                             ),
-                        ),
-                        highlight = floatingHighlight,
-                    )
+                        )
+                        .edgeStroke(
+                            shape = floatingBarShape,
+                            stroke = floatingEdgeStroke,
+                        )
                 } else {
                     Modifier
                 }
@@ -1626,137 +2081,88 @@ private fun MiuixMainContent(
 
         } // Row
 
-        // 窄大屏窗口使用叠加式 NavigationRail，避免展开/收起时改变 Pager 的可用宽度。
-        AnimatedVisibility(
-            visible = compactNavigationRail && navigationRailExpanded,
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { navigationRailState.collapse() },
-            )
-        }
-        if (compactNavigationRail && navigationRailAvailable) {
+        // 新版大屏悬浮玻璃侧边栏：展开为圆角玻璃侧栏，收起变形为顶部居中玻璃胶囊（采样内容层 backdrop，无遮罩、无隐藏态）。
+        if (navigationRailAvailable) {
+            val targetMainWidth = LocalMiuixSupportingPaneTargetMainWidth.current
+            val railWidthModifier = if (targetMainWidth != Dp.Unspecified) {
+                Modifier.layout { measurable, constraints ->
+                    val targetWidthPx = targetMainWidth.roundToPx().coerceAtLeast(0)
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            minWidth = targetWidthPx,
+                            maxWidth = targetWidthPx,
+                        ),
+                    )
+                    layout(constraints.maxWidth, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            } else {
+                Modifier
+            }
             MiuixHomeNavigationRail(
                 state = navigationRailState,
                 currentPage = navigationSelectedPage,
                 onPageSelected = navigateToTopLevelPage,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight(),
+                backdrop = backdrop,
+                showToggle = !lockNavigationRailCollapsed,
+                modifier = railWidthModifier,
             )
         }
 
-        // 主页模态层统一覆盖完整 Row，确保 BottomSheet 打开时底栏/侧边栏仍存在但不会漏在模糊上方。
-        com.Badnng.moe.ui.miuix.MiuixModalScrim(
-            backdrop = homeOverlayBackdrop,
-            progress = homeOverlayProgress,
-        )
-
-        // 规则长按菜单位于统一模糊层之上。
-        val animatedMenuCardAlpha by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (rulesMenuShow) 1f else 0f,
-            animationSpec = androidx.compose.animation.core.tween(durationMillis = 250, delayMillis = 50)
-        )
-        val animatedMenuCardScale by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (rulesMenuShow) 1f else 0.9f,
-            animationSpec = androidx.compose.animation.core.tween(durationMillis = 250, delayMillis = 50)
-        )
-        if (animatedMenuAlpha > 0f) {
-            val density = LocalDensity.current
-            Box(modifier = Modifier.fillMaxSize()) {
-                // 点击遮罩关闭菜单
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { rulesMenuShow = false }
-                )
-                val configuration = LocalConfiguration.current
-                val screenWidthPx = rootWidthPx
-                    .takeIf { it > 0 }
-                    ?.toFloat()
-                    ?: with(density) { configuration.screenWidthDp.dp.toPx() }
-                val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-                val cardMaxHeightPx = with(density) { 160.dp.toPx() }
-                val localMenuPosition = rulesMenuPosition - rootPositionInWindow
-
-                var cardWidthMeasured by remember { mutableIntStateOf(0) }
-                val cardXDp = with(density) {
-                    localMenuPosition.x
-                        .coerceIn(0f, (screenWidthPx - cardWidthMeasured).coerceAtLeast(0f))
-                        .toDp()
-                }
-                val cardYDp = with(density) {
-                    val rawY = localMenuPosition.y
-                    if (rawY + cardMaxHeightPx > screenHeightPx) {
-                        (localMenuPosition.y - cardMaxHeightPx).coerceAtLeast(0f).toDp()
-                    } else {
-                        rawY.toDp()
-                    }
-                }
-                top.yukonga.miuix.kmp.basic.Card(
-                    modifier = Modifier
-                        .offset(x = cardXDp, y = cardYDp)
-                        .onGloballyPositioned { cardWidthMeasured = it.size.width }
-                        .widthIn(max = 280.dp)
-                        .graphicsLayer {
-                            alpha = animatedMenuCardAlpha
-                            scaleX = animatedMenuCardScale
-                            scaleY = animatedMenuCardScale
-                        }
-                        .squircleBorder(
-                            1.dp,
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.3f),
-                            16.dp,
+        // 规则长按菜单（GlassPopup，挂在根宿主 Scaffold 上采样 LocalPageBackdrop）
+        if (rulesMenuMounted.value) {
+            PopupLayout(
+                visible = rulesMenuMounted,
+                enableWindowDim = false,
+                enableBackHandler = false,
+                enterTransition = EnterTransition.None,
+                exitTransition = ExitTransition.None,
+                renderInRootScaffold = true,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    GlassPopup(
+                        show = rulesMenuShow,
+                        onDismissRequest = { rulesMenuShow = false },
+                        anchorBounds = androidx.compose.ui.geometry.Rect(
+                            offset = rulesMenuPosition,
+                            size = androidx.compose.ui.geometry.Size(1f, 1f),
                         ),
-                    colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
-                        MiuixTheme.colorScheme.surface.copy(alpha = 0.95f)
-                    )
-                ) {
-                    val menuItems = buildList {
-                        if (rulesMenuRename != null) add("rename")
-                        if (rulesMenuExport != null) add("export")
-                        if (rulesMenuDelete != null) add("delete")
-                    }
-                    Column {
-                        menuItems.forEach { item ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        performHaptic()
-                                        when (item) {
-                                            "rename" -> rulesMenuRename?.invoke()
-                                            "export" -> rulesMenuExport?.invoke()
-                                            "delete" -> rulesMenuDelete?.invoke()
-                                        }
-                                        rulesMenuShow = false
-                                    }
-                            ) {
-                                val (icon, label, color) = when (item) {
-                                    "rename" -> Triple(MiuixIcons.Regular.Edit, "重命名", MiuixTheme.colorScheme.onSurface)
-                                    "export" -> Triple(MiuixIcons.Regular.UploadCloud, "导出规则", MiuixTheme.colorScheme.onSurface)
-                                    "delete" -> Triple(MiuixIcons.Regular.Delete, "删除", MiuixTheme.colorScheme.error)
-                                    else -> Triple(MiuixIcons.Regular.Edit, "", Color.Unspecified)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    top.yukonga.miuix.kmp.basic.Icon(icon, null, tint = color)
-                                    Spacer(Modifier.width(12.dp))
-                                    top.yukonga.miuix.kmp.basic.Text(label, color = color)
-                                }
-                            }
+                        backdrop = pageBackdrop,
+                    ) {
+                        if (rulesMenuRename != null) {
+                            GlassPopupItem(
+                                text = "重命名",
+                                icon = MiuixIcons.Glass.GlassEdit,
+                                onClick = {
+                                    performHaptic()
+                                    rulesMenuRename?.invoke()
+                                    rulesMenuShow = false
+                                },
+                            )
+                        }
+                        if (rulesMenuExport != null) {
+                            GlassPopupItem(
+                                text = "导出规则",
+                                icon = MiuixIcons.Glass.GlassShare,
+                                onClick = {
+                                    performHaptic()
+                                    rulesMenuExport?.invoke()
+                                    rulesMenuShow = false
+                                },
+                            )
+                        }
+                        if (rulesMenuDelete != null) {
+                            GlassPopupItem(
+                                text = "删除",
+                                icon = MiuixIcons.Glass.GlassDelete,
+                                contentColor = MiuixTheme.colorScheme.error,
+                                onClick = {
+                                    performHaptic()
+                                    rulesMenuDelete?.invoke()
+                                    rulesMenuShow = false
+                                },
+                            )
                         }
                     }
                 }
@@ -1807,52 +2213,39 @@ private data class MiuixBottomBarMeasurement(
 
 @Composable
 private fun MiuixHomeNavigationRail(
-    state: NavigationRailState,
+    state: GlassNavigationRailState,
     currentPage: Int,
     onPageSelected: (Int) -> Unit,
+    backdrop: LayerBackdrop?,
+    showToggle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    NavigationRail(
-        state = state,
-        modifier = modifier,
-        color = MiuixTheme.colorScheme.surface,
-        showDivider = state.isExpanded,
-        minWidth = 0.dp,
-        expandContentDescription = "展开侧边导航",
-        collapseContentDescription = "收起侧边导航",
-    ) {
-        NavigationRailItem(
-            selected = currentPage == 0,
-            onClick = { onPageSelected(0) },
-            icon = MiuixIcons.Regular.Home,
-            label = "主页",
-        )
-        NavigationRailItem(
-            selected = currentPage == 1,
-            onClick = { onPageSelected(1) },
-            icon = MiuixIcons.Regular.Edit,
-            label = "规则",
-        )
-        NavigationRailItem(
-            selected = currentPage == 2,
-            onClick = { onPageSelected(2) },
-            icon = MiuixIcons.Regular.Settings,
-            label = "设置",
-        )
-        NavigationRailItem(
-            selected = currentPage == 3,
-            onClick = { onPageSelected(3) },
-            icon = MiuixIcons.Regular.Info,
-            label = "关于",
+    val railItems = remember {
+        listOf(
+            GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = "主页"),
+            GlassNavigationItem(icon = MiuixIcons.Glass.GlassEdit, label = "规则"),
+            GlassNavigationItem(icon = MiuixIcons.Glass.SettingsFill, label = "设置"),
+            GlassNavigationItem(icon = MiuixIcons.Glass.GlassInfo, label = "关于"),
         )
     }
+    GlassNavigationRail(
+        items = railItems,
+        selectedIndex = currentPage,
+        onSelect = onPageSelected,
+        backdrop = backdrop,
+        modifier = modifier,
+        state = state,
+        showToggle = showToggle,
+        expandContentDescription = "展开侧边导航",
+        collapseContentDescription = "切换顶部导航",
+    )
 }
 
 @Composable
 internal fun MiuixNavigationRailExpandButton(
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick) {
+    com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton(onClick = onClick) {
         Icon(
             imageVector = MiuixIcons.Basic.Sidebar,
             contentDescription = "展开侧边导航",
@@ -1934,20 +2327,10 @@ private fun MiuixSettingsSubPageDirect(
             supportingPane = supportingPane,
         )
     } else {
-        // 独立采样整个页面（包含状态栏与 TopAppBar），供 BottomSheet 遮罩使用。
-        // 与顶栏自身的 backdrop 分开，避免 layerBackdrop / textureBlur 递归渲染。
-        val sheetBackdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
+        // 顶栏采样层只录正文内容，BottomSheet 由根 MiuixPageBackdropBox + GlassBottomSheet 自带遮罩处理。
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (sheetBackdrop != null) {
-                            Modifier.layerBackdrop(sheetBackdrop)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                modifier = Modifier.fillMaxSize(),
                 topBar = {
                     com.Badnng.moe.ui.miuix.MiuixBlurredBar(
                         backdrop = backdrop,
@@ -2023,12 +2406,72 @@ private fun MiuixSettingsSubPageDirect(
                     }
                 }
             }
-
-            val sheetProgress = com.Badnng.moe.ui.component.BlurState.progress.floatValue
-            com.Badnng.moe.ui.miuix.MiuixModalScrim(
-                backdrop = sheetBackdrop,
-                progress = sheetProgress,
-            )
         }
+    }
+}
+
+@Composable
+private fun MiuixGlassQuickActionItem(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    badgeColor: Color? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val itemShape = remember { RoundedCornerShape(GlassPopupDefaults.ItemPressRadius) }
+    val pressedColor = GlassPopupDefaults.itemPressedColor()
+    val itemIndication = remember(pressedColor) {
+        MiuixIndication(
+            color = pressedColor.copy(alpha = 1f),
+            pressAlpha = pressedColor.alpha,
+        )
+    }
+    val contentColor = MiuixTheme.colorScheme.onSurfaceContainer
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = GlassPopupDefaults.ItemMinHeight)
+            .padding(horizontal = GlassPopupDefaults.ItemPressInset)
+            .clip(itemShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = itemIndication,
+                onClick = onClick,
+            )
+            .padding(
+                horizontal = GlassPopupDefaults.ItemPaddingHorizontal - GlassPopupDefaults.ItemPressInset,
+                vertical = GlassPopupDefaults.ItemPaddingVertical,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = GlassPopupDefaults.ItemIconGap)
+                .size(GlassPopupDefaults.ItemIconSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (badgeColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .align(Alignment.BottomEnd)
+                        .background(badgeColor, CircleShape),
+                )
+            }
+        }
+        Text(
+            text = text,
+            fontSize = MiuixTheme.textStyles.body1.fontSize,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

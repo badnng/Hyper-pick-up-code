@@ -6,7 +6,7 @@ junitVersion = "1.1.5"
 espressoCore = "3.5.1"
 lifecycleRuntimeKtx = "2.9.1"
 activityCompose = "1.10.1"
-kotlin = "2.4.0"
+kotlin = "2.4.21"
 composeBom = "2025.05.01"
 material3 = "1.5.0-alpha19"
 room = "2.7.0-alpha11"
@@ -17,7 +17,7 @@ coroutines = "1.10.1"
 navigationCompose = "2.8.9"
 window = "1.3.0"
 appcompat = "1.6.1"
-navigationEvent = "1.1.2"
+navigationEvent = "1.2.0"
 ksp = "2.3.9"
 zxing = "3.5.3"
 material = "1.12.0"
@@ -26,6 +26,7 @@ opencv = "4.12.0"
 glance = "1.2.0"
 # 与现有 Room 2.7 alpha 兼容，不由小组件依赖顺带升级数据库运行时。
 work = "2.10.1"
+miuix = "0.9.5-rc01"
 
 [libraries]
 androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
@@ -66,6 +67,14 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" 
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
 opencv-android = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
+miuix-material = { group = "top.yukonga.miuix.kmp", name = "miuix-material-android", version.ref = "miuix" }
+miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", version.ref = "miuix" }
+miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-android", version.ref = "miuix" }
+miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference-android", version.ref = "miuix" }
+miuix-glass = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-android", version.ref = "miuix" }
+miuix-glass-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-icons-android", version.ref = "miuix" }
+miuix-nav = { group = "top.yukonga.miuix.kmp", name = "miuix-nav", version.ref = "miuix" }
+miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-android", version.ref = "miuix" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

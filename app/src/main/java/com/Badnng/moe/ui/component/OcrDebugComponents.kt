@@ -155,7 +155,7 @@ fun Md3eOcrDebugSection(
         )
         when {
             state.errorMessage != null -> Surface(
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ) {
@@ -165,8 +165,8 @@ fun Md3eOcrDebugSection(
                 val visibleBlocks = visibleOcrDebugBlocks(state.result, hideLowConfidence)
                 Md3eTimingRow(state.result)
                 Surface(
-                    shape = RoundedCornerShape(15.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -277,7 +277,7 @@ private fun Md3eTimingRow(result: PaddleOcrHelper.DiagnosticResult) {
 
 @Composable
 private fun Md3eTimingItem(label: String, timeMs: Long, modifier: Modifier) {
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(15.dp)) {
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
         Column(modifier = Modifier.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("${timeMs}ms", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -308,8 +308,8 @@ private fun MiuixTimingItem(label: String, timeMs: Long, modifier: Modifier) {
 private fun Md3eResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBlock) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${index + 1}.", modifier = Modifier.width(34.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -317,7 +317,12 @@ private fun Md3eResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBlock
             Spacer(Modifier.width(8.dp))
             Text(
                 formatConfidence(block.confidence),
-                color = confidenceColor(block.confidence, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.error),
+                color = confidenceColor(
+                    confidence = block.confidence,
+                    high = MaterialTheme.colorScheme.primary,
+                    low = MaterialTheme.colorScheme.error,
+                    medium = MaterialTheme.colorScheme.tertiary,
+                ),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -355,8 +360,13 @@ private fun MiuixResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBloc
 private fun formatConfidence(confidence: Float): String =
     String.format(Locale.US, "%.2f%%", confidence.coerceIn(0f, 1f) * 100f)
 
-private fun confidenceColor(confidence: Float, high: Color, low: Color): Color = when {
+private fun confidenceColor(
+    confidence: Float,
+    high: Color,
+    low: Color,
+    medium: Color = Color(0xFFF57C00),
+): Color = when {
     confidence >= 0.93f -> high
     confidence < 0.5f -> low
-    else -> Color(0xFFF57C00)
+    else -> medium
 }

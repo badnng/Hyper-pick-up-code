@@ -164,7 +164,7 @@ fun Md3eCustomPickupLocationsEditor(
                             modifier = Modifier.size(16.dp),
                         )
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.medium,
                 )
             },
         )
@@ -194,7 +194,7 @@ fun Md3eCustomPickupLocationsEditor(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { addLocation() }),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Text(
                 text = "添加取件地点关键词，识别文本中包含这些关键词时直接将其作为取件地点。点击标签可删除。",

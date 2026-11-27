@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -145,6 +147,7 @@ fun SimpleRuleCenterPage.title(pack: SimpleRulePack): String = when (this) {
     is SimpleRuleCenterPage.BrandFeatureBrand -> brandName
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SimpleRuleCenterContent(
     state: SimpleRuleCenterState,
@@ -283,7 +286,21 @@ fun SimpleRuleCenterContent(
 
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (isMiuix) top.yukonga.miuix.kmp.basic.Text("正在读取规则…") else Text("正在读取规则…")
+            if (isMiuix) {
+                top.yukonga.miuix.kmp.basic.Text("正在读取规则…")
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContainedLoadingIndicator()
+                    Text(
+                        "正在读取规则…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         return
     }
@@ -311,27 +328,33 @@ fun SimpleRuleCenterContent(
             }
         }
         if (isMiuix) {
-            top.yukonga.miuix.kmp.overlay.OverlayDialog(
+            top.yukonga.miuix.kmp.glass.GlassDialog(
                 title = "追加内置识别规则",
                 summary = "把内置的快递、餐食、饮品取件码模板追加到当前规则，短信、通知、划词都能用；你已建的品牌和模板会原样保留，不会被覆盖。",
-                show = true,
+                show = showBuiltInRestoreConfirm,
+                backdrop = com.Badnng.moe.ui.miuix.LocalPageBackdrop.current,
                 onDismissRequest = { showBuiltInRestoreConfirm = false },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MiuixTextButton(
-                        text = "取消",
-                        onClick = { showBuiltInRestoreConfirm = false },
+                    top.yukonga.miuix.kmp.glass.GlassDialogButton(
+                        onClick = {
+                            performHaptic()
+                            showBuiltInRestoreConfirm = false
+                        },
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Normal,
                         modifier = Modifier.weight(1f),
-                    )
-                    MiuixButton(
-                        onClick = confirmRestore,
-                        modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColors(),
                     ) {
-                        MiuixText("恢复", color = MaterialTheme.colorScheme.error)
+                        MiuixText("取消", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
+                    }
+                    top.yukonga.miuix.kmp.glass.GlassDialogButton(
+                        onClick = confirmRestore,
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Destructive,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MiuixText("恢复", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
                     }
                 }
             }
@@ -957,7 +980,7 @@ private fun CustomIconsPage(
                         } else {
                             Modifier
                                 .size(58.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(MaterialTheme.shapes.large)
                                 .background(ruleMutedColor(false))
                                 .clickable { performHaptic(); pickingIndex = index; picker.launch("image/*") }
                         },
@@ -1046,7 +1069,7 @@ private fun RuleTextField(
             modifier = modifier.fillMaxWidth(),
             singleLine = singleLine,
             minLines = minLines,
-            shape = RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.medium,
         )
     }
 }
@@ -1056,7 +1079,12 @@ private fun RuleSectionTitle(text: String, isMiuix: Boolean) {
     if (isMiuix) {
         top.yukonga.miuix.kmp.basic.SmallTitle(text = text)
     } else {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ruleSecondaryTextColor(false), modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall,
+            color = ruleSecondaryTextColor(false),
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -1064,14 +1092,14 @@ private fun RuleSectionTitle(text: String, isMiuix: Boolean) {
 private fun EmptyRuleHint(text: String, isMiuix: Boolean) {
     RuleSurface(isMiuix, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
         if (isMiuix) top.yukonga.miuix.kmp.basic.Text(text, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1, color = ruleSecondaryTextColor(true), modifier = Modifier.fillMaxWidth().padding(20.dp))
-        else Text(text, color = ruleSecondaryTextColor(false), modifier = Modifier.fillMaxWidth().padding(20.dp))
+        else Text(text, style = MaterialTheme.typography.bodyMedium, color = ruleSecondaryTextColor(false), modifier = Modifier.fillMaxWidth().padding(20.dp))
     }
 }
 
 @Composable
 private fun RuleHelp(text: String, isMiuix: Boolean, modifier: Modifier = Modifier) {
     if (isMiuix) top.yukonga.miuix.kmp.basic.Text(text, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = ruleSecondaryTextColor(true), modifier = modifier)
-    else Text(text, fontSize = 13.sp, lineHeight = 19.sp, color = ruleSecondaryTextColor(false), modifier = modifier)
+    else Text(text, style = MaterialTheme.typography.bodySmall, color = ruleSecondaryTextColor(false), modifier = modifier)
 }
 
 @Composable
@@ -1097,8 +1125,8 @@ private fun RuleSurface(isMiuix: Boolean, modifier: Modifier = Modifier, content
     } else {
         androidx.compose.material3.Surface(
             modifier = modifier,
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             content = content,
         )
     }
@@ -1128,6 +1156,7 @@ private fun SimpleRulePack.updateBrand(brand: SimpleBrandRule): SimpleRulePack =
  * 底部输入框 + 尾部添加按钮（回车 / 完成键同样添加），label 带数量统计。
  * 识别时先判定页面类型（餐食/快递），再用对应类型词汇定位裁剪二次识别。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WordCategoryPage(
     type: WordType,
@@ -1205,7 +1234,21 @@ private fun WordCategoryPage(
 
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("正在读取词汇…")
+            if (isMiuix) {
+                Text("正在读取词汇…")
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContainedLoadingIndicator()
+                    Text(
+                        "正在读取词汇…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         return
     }
@@ -1288,7 +1331,7 @@ private fun WordCategoryPage(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = { addWord() }),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = MaterialTheme.shapes.medium,
                             )
                         }
                         Text(
@@ -1333,7 +1376,7 @@ private fun Md3eWordChip(
                 modifier = Modifier.size(16.dp),
             )
         },
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.medium,
     )
 }
 

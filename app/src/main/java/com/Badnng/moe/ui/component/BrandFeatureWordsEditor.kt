@@ -77,7 +77,7 @@ fun BrandFeatureWordsEditor(
                             onClick = { onRemove(word.word) },
                             label = { Text(label, Modifier.widthIn(max = 240.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             trailingIcon = { Icon(Icons.Default.Close, "删除特征词 ${word.word}", Modifier.size(16.dp)) },
-                            shape = RoundedCornerShape(15.dp),
+                            shape = MaterialTheme.shapes.medium,
                         )
                     }
                 }
@@ -105,7 +105,7 @@ fun BrandFeatureWordsEditor(
                 enabled = enabled, label = { Text("添加特征词") }, modifier = inputModifier, singleLine = true,
                 trailingIcon = { IconButton(onClick = add, enabled = enabled) { Icon(Icons.Default.Add, "添加特征词") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { add() }), shape = RoundedCornerShape(15.dp),
+                keyboardActions = KeyboardActions(onDone = { add() }), shape = MaterialTheme.shapes.medium,
             )
             Text("点加号或键盘完成添加，点击标签删除，修改即时保存。", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
