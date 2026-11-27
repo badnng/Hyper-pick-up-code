@@ -264,7 +264,7 @@ fun SimpleRuleCenterContent(
             result.onSuccess {
                 wordPack = it
                 state.reset()
-                Toast.makeText(context, "已导入词汇规则", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "规则已导入", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
             }
@@ -275,8 +275,8 @@ fun SimpleRuleCenterContent(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val latestPack = wordRepo.load()
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(wordRepo.exportJson(latestPack)) }
+                    val json = wordRepo.exportJson()
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
                         ?: error("无法写入文件")
                 }
             }.onSuccess { Toast.makeText(context, "规则已导出", Toast.LENGTH_SHORT).show() }
@@ -411,8 +411,7 @@ fun SimpleRuleCenterContent(
                         { performHaptic(); openPage(SimpleRuleCenterPage.CustomIcons) },
                         null,
                     )
-                    val customLocationsText = prefs.getString("custom_pickup_locations", "") ?: ""
-                    val customLocationsCount = customLocationsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.size
+                    val customLocationsCount = rememberCustomPickupLocationsEditorState().locations.size
                     appUi.settingsGroupItem(
                         "自定义取件地点",
                         if (customLocationsCount == 0) "未设置" else "$customLocationsCount 个关键词",
@@ -435,14 +434,14 @@ fun SimpleRuleCenterContent(
                 appUi.settingsGroup(if (isMiuix) Modifier else Modifier.padding(horizontal = 12.dp)) {
                     appUi.settingsGroupItem(
                         "导入规则",
-                        "导入词汇规则包（含品牌特征词）",
+                        "兼容旧版词汇规则包，支持导入自定义取件地点和屏蔽词",
                         GroupPosition.First,
                         { performHaptic(); importLauncher.launch(arrayOf("application/json", "text/plain")) },
                         if (isMiuix) null else ({ Icon(Icons.Default.FileUpload, contentDescription = null) }),
                     )
                     appUi.settingsGroupItem(
                         "导出规则",
-                        "导出定位词、品牌表与品牌特征词",
+                        "包含定位词、品牌表、品牌特征词、自定义取件地点和屏蔽词",
                         GroupPosition.Middle,
                         { performHaptic(); exportLauncher.launch("澎湃记词汇规则-v${PickupWordRulePack.SCHEMA_VERSION}.json") },
                         if (isMiuix) null else ({ Icon(Icons.Default.FileDownload, contentDescription = null) }),

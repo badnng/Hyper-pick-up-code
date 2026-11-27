@@ -6,6 +6,7 @@
 package com.Badnng.moe.ui.component
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +100,10 @@ class BlockedWordsEditorState internal constructor(context: Context) {
             words.filterNot { it == word },
         )
     }
+
+    internal fun reload() {
+        words = RecognitionBlockedWordsPreferences.load(appContext)
+    }
 }
 
 enum class AddBlockedWordResult {
@@ -109,8 +115,18 @@ enum class AddBlockedWordResult {
 
 @Composable
 fun rememberBlockedWordsEditorState(): BlockedWordsEditorState {
-    val context = LocalContext.current
-    return remember(context) { BlockedWordsEditorState(context) }
+    val context = LocalContext.current.applicationContext
+    val state = remember(context) { BlockedWordsEditorState(context) }
+    DisposableEffect(state) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == RecognitionBlockedWordsPreferences.PREF_KEY) state.reload()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        state.reload()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return state
 }
 
 @Composable

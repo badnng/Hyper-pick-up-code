@@ -362,16 +362,31 @@ object SimpleRuleTemplateCompiler {
 class SimpleRuleRepository(private val context: Context) {
     private val rulesDir = File(context.filesDir, "rules").apply { mkdirs() }
     private val ruleFile = File(rulesDir, "simple_rules_v4.json")
-    private val migrationMarker = File(rulesDir, ".simple_rules_v4_migrated")
+    private val legacyMigrationMarker = File(rulesDir, ".simple_rules_v4_migrated")
 
     suspend fun load(): SimpleRulePack = withContext(Dispatchers.IO) {
-        migrateOnce()
-        if (!ruleFile.exists()) saveBlocking(BuiltInPack.fallback(context))
-        runCatching { SimpleRulePack.fromJson(JSONObject(ruleFile.readText()), validate = false) }
-            .getOrElse {
-                Log.e(TAG, "规则包损坏，回退为空规则包", it)
-                SimpleRulePack.empty().also(::saveBlocking)
+        synchronized(FILE_LOCK) {
+            val stored = if (ruleFile.exists()) {
+                runCatching {
+                    val json = JSONObject(ruleFile.readText())
+                    SimpleRulePack.fromJson(json, validate = false) to json.optBoolean(DEFAULTS_INITIALIZED)
+                }.onFailure { Log.e(TAG, "规则包损坏，将加载内置规则", it) }.getOrNull()
+            } else {
+                null
             }
+            val (current, defaultsInitialized) = stored ?: (null to false)
+            val result = if (current != null && (current.brands.isNotEmpty() || defaultsInitialized)) {
+                current
+            } else {
+                val builtIn = BuiltInPack.load(context)
+                if (builtIn.brands.isEmpty()) return@synchronized current ?: builtIn
+                val initialized = current?.copy(brands = builtIn.brands) ?: builtIn
+                initialized.also(::saveBlocking)
+            }
+            // 旧标记是纯数字，保留在规则目录中会导致备份时的 JSON 校验失败。
+            if (legacyMigrationMarker.isFile) legacyMigrationMarker.delete()
+            result
+        }
     }
 
     suspend fun save(pack: SimpleRulePack) = withContext(Dispatchers.IO) {
@@ -436,7 +451,8 @@ class SimpleRuleRepository(private val context: Context) {
 
     private fun saveBlocking(pack: SimpleRulePack) = synchronized(FILE_LOCK) {
         val temp = File(rulesDir, "simple_rules_v4.json.tmp")
-        temp.writeText(pack.toJson().toString(2))
+        // 旧版会写入未初始化的空规则包。新版本保存的空规则包可以是用户主动清空的结果。
+        temp.writeText(pack.toJson().put(DEFAULTS_INITIALIZED, true).toString(2))
         try {
             java.nio.file.Files.move(
                 temp.toPath(),
@@ -454,23 +470,9 @@ class SimpleRuleRepository(private val context: Context) {
         Unit
     }
 
-    private fun migrateOnce() {
-        if (migrationMarker.exists()) return
-        listOf(
-            "rules.json",
-            "local_custom_rules.json",
-            "online_cache.json",
-            "online_cache_meta.json",
-            "online_sources.json",
-            "config.json",
-        ).forEach { File(rulesDir, it).delete() }
-        File(rulesDir, "local_custom").deleteRecursively()
-        saveBlocking(SimpleRulePack.empty())
-        migrationMarker.writeText(SimpleRulePack.SCHEMA_VERSION.toString())
-    }
-
     private companion object {
         const val TAG = "SimpleRuleRepository"
+        const val DEFAULTS_INITIALIZED = "built_in_defaults_initialized"
         val FILE_LOCK = Any()
     }
 }
@@ -487,10 +489,6 @@ object BuiltInPack {
         Log.e(TAG, "内置规则包读取失败，回退为空包", it)
         SimpleRulePack.empty()
     }
-
-    /** 首次运行播种：内置包为空时退回空包，避免写出一份 0 品牌的规则文件。 */
-    fun fallback(context: Context): SimpleRulePack =
-        load(context).takeIf { it.brands.isNotEmpty() } ?: SimpleRulePack.empty()
 }
 
 /**

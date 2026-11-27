@@ -21,6 +21,12 @@ object RecognitionPromptPolicy {
 
 object RecognitionPickupLocationPolicy {
     const val SETTINGS_KEY = "custom_pickup_locations"
+    const val MAX_LOCATIONS = 50
+
+    fun keywords(configuredLocations: String): List<String> = configuredLocations.split(',')
+        .map(String::trim)
+        .filter(String::isNotBlank)
+        .distinct()
 
     fun resolve(text: String, configuredLocations: String, recognizedLocation: String?): String? {
         val normalizedText = text.filterNot(Char::isWhitespace)

@@ -2,6 +2,9 @@ package com.Badnng.moe.rules
 
 import android.content.Context
 import android.util.Log
+import com.Badnng.moe.recognition.RecognitionBlockedWordsPolicy
+import com.Badnng.moe.recognition.RecognitionBlockedWordsPreferences
+import com.Badnng.moe.recognition.RecognitionPickupLocationPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -182,6 +185,14 @@ enum class WordType(val displayName: String) {
 private fun JSONArray?.stringListArray(): List<String> = if (this == null) emptyList() else
     (0 until length()).mapNotNull { optString(it).trim().takeIf(String::isNotBlank) }
 
+private fun JSONObject.optionalStringList(key: String): List<String>? {
+    if (!has(key)) return null
+    val array = optJSONArray(key) ?: throw IllegalArgumentException("$key 必须是字符串数组")
+    return List(array.length()) { index ->
+        array.opt(index) as? String ?: throw IllegalArgumentException("$key 必须是字符串数组")
+    }
+}
+
 /** 词汇规则存取（独立于 SimpleRulePack 的文件）。 */
 class PickupWordRuleRepository(private val context: Context) {
     private val rulesDir = File(context.filesDir, "rules").apply { mkdirs() }
@@ -192,18 +203,7 @@ class PickupWordRuleRepository(private val context: Context) {
 
     suspend fun load(): PickupWordRulePack = withContext(Dispatchers.IO) {
         // 各二级页和识别路由持有不同实例，读取磁盘以立即使用其他入口保存的规则。
-        synchronized(FILE_LOCK) {
-            runCatching {
-                if (!ruleFile.exists()) {
-                    PickupWordRulePack.empty().also { saveBlocking(it) }
-                } else {
-                    PickupWordRulePack.fromJson(JSONObject(ruleFile.readText()))
-                }
-            }.getOrElse {
-                Log.e(TAG, "词汇规则包损坏，回退默认", it)
-                PickupWordRulePack.empty().also(::saveBlocking)
-            }.also { cache = it }
-        }.also { pack ->
+        synchronized(FILE_LOCK) { loadBlocking() }.also { pack ->
             Log.d(
                 "RecognitionMonitor",
                 "词汇规则加载: 餐食=${pack.foodKeywords.size} 快递=${pack.expressKeywords.size} 辅助=${pack.auxiliaryKeywords.size}",
@@ -212,9 +212,7 @@ class PickupWordRuleRepository(private val context: Context) {
     }
 
     suspend fun save(pack: PickupWordRulePack) = withContext(Dispatchers.IO) {
-        val draft = pack.copy(updatedAt = System.currentTimeMillis())
-        saveBlocking(draft)
-        cache = draft
+        saveBlocking(pack.copy(updatedAt = System.currentTimeMillis()))
     }
 
     /** 只更新品牌特征词，保留其他页面保存的定位词和品牌表。 */
@@ -223,10 +221,7 @@ class PickupWordRuleRepository(private val context: Context) {
             val current = if (ruleFile.exists()) {
                 PickupWordRulePack.fromJson(JSONObject(ruleFile.readText()))
             } else PickupWordRulePack.empty()
-            current.copy(brandFeatures = rules, updatedAt = System.currentTimeMillis()).also {
-                saveBlocking(it)
-                cache = it
-            }
+            current.copy(brandFeatures = rules, updatedAt = System.currentTimeMillis()).also { saveBlocking(it) }
         }
     }
 
@@ -234,21 +229,88 @@ class PickupWordRuleRepository(private val context: Context) {
 
     suspend fun importJson(text: String): Result<PickupWordRulePack> = withContext(Dispatchers.IO) {
         runCatching {
-            val imported = PickupWordRulePack.fromJson(JSONObject(text))
-            saveBlocking(imported)
-            cache = imported
+            val json = JSONObject(text)
+            val imported = PickupWordRulePack.fromJson(json)
+            // 旧规则包缺少这些字段时保留本机设置，空数组则清空对应列表。
+            val settingsChanges = buildMap {
+                json.optionalStringList(RecognitionPickupLocationPolicy.SETTINGS_KEY)?.let { locations ->
+                    require(locations.none { ',' in it }) { "单条自定义取件地点不能包含英文逗号" }
+                    val keywords = RecognitionPickupLocationPolicy.keywords(locations.joinToString(","))
+                    put(RecognitionPickupLocationPolicy.SETTINGS_KEY, keywords.joinToString(","))
+                }
+                json.optionalStringList(RecognitionBlockedWordsPreferences.PREF_KEY)?.let { words ->
+                    val normalized = RecognitionBlockedWordsPolicy.normalize(words)
+                    put(RecognitionBlockedWordsPreferences.PREF_KEY, RecognitionBlockedWordsPreferences.encode(normalized))
+                }
+            }
+            saveBlocking(imported, settingsChanges)
             imported
         }
     }
 
-    fun exportJson(pack: PickupWordRulePack): String = pack.toJson().toString(2)
+    suspend fun exportJson(): String = withContext(Dispatchers.IO) {
+        synchronized(FILE_LOCK) {
+            val json = loadBlocking().toJson()
+            val settings = recognitionSettings().all
+            val storedLocations = settings[RecognitionPickupLocationPolicy.SETTINGS_KEY] as? String
+            val storedBlockedWords = settings[RecognitionBlockedWordsPreferences.PREF_KEY] as? String
+            val locations = RecognitionPickupLocationPolicy.keywords(storedLocations.orEmpty())
+            val blockedWords = RecognitionBlockedWordsPreferences.decode(storedBlockedWords)
+            json.put(RecognitionPickupLocationPolicy.SETTINGS_KEY, JSONArray(locations))
+            json.put(RecognitionBlockedWordsPreferences.PREF_KEY, JSONArray(blockedWords))
+            json.toString(2)
+        }
+    }
 
-    private fun saveBlocking(pack: PickupWordRulePack) = synchronized(FILE_LOCK) {
+    private fun recognitionSettings() = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private fun loadBlocking(): PickupWordRulePack = runCatching {
+        if (ruleFile.exists()) {
+            PickupWordRulePack.fromJson(JSONObject(ruleFile.readText()))
+        } else {
+            PickupWordRulePack.empty().also { saveBlocking(it) }
+        }
+    }.getOrElse {
+        Log.e(TAG, "词汇规则包损坏，回退默认", it)
+        PickupWordRulePack.empty().also { saveBlocking(it) }
+    }.also { cache = it }
+
+    private fun saveImportedSettings(values: Map<String, String?>, finishRuleWrite: () -> Unit) {
+        val settings = recognitionSettings()
+        val editor = settings.edit()
+        val rollback = settings.edit()
+        values.forEach { (key, value) ->
+            editor.putString(key, value)
+            rollback.putString(key, settings.getString(key, null))
+        }
+        try {
+            check(editor.commit()) { "写入自定义识别设置失败" }
+            finishRuleWrite()
+        } catch (error: Throwable) {
+            runCatching { check(rollback.commit()) { "原设置恢复失败" } }.onFailure(error::addSuppressed)
+            throw error
+        }
+    }
+
+    private fun saveBlocking(
+        pack: PickupWordRulePack,
+        settingsChanges: Map<String, String?> = emptyMap(),
+    ) = synchronized(FILE_LOCK) {
         val file = android.util.AtomicFile(ruleFile)
+        val bytes = pack.toJson().toString(2).toByteArray(Charsets.UTF_8)
         val stream = file.startWrite()
         try {
-            stream.write(pack.toJson().toString(2).toByteArray(Charsets.UTF_8))
-            file.finishWrite(stream)
+            stream.write(bytes)
+            if (settingsChanges.isEmpty()) {
+                file.finishWrite(stream)
+            } else {
+                saveImportedSettings(settingsChanges) {
+                    file.finishWrite(stream)
+                    // AtomicFile 部分错误只写日志，确认文件已替换再提交导入结果。
+                    check(file.readFully().contentEquals(bytes)) { "写入词汇规则失败" }
+                }
+            }
+            cache = pack
             _changes.value += 1
         } catch (error: Throwable) {
             file.failWrite(stream)
