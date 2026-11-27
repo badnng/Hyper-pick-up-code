@@ -27,6 +27,7 @@ internal object OobeActivityTransition {
         source: View,
         useHyperOsTransition: Boolean,
         hyperOsBlurEnabled: Boolean,
+        shouldKeepSourceHidden: () -> Boolean,
         onReady: (Bundle?) -> Unit,
     ) {
         if (!useHyperOsTransition) {
@@ -45,6 +46,7 @@ internal object OobeActivityTransition {
                     bitmap = bitmap,
                     handler = handler,
                     foregroundColor = if (hyperOsBlurEnabled) 0x00FFFFFF else 0x99000000.toInt(),
+                    shouldKeepSourceHidden = shouldKeepSourceHidden,
                 )
             } else {
                 null
@@ -70,16 +72,22 @@ internal object OobeActivityTransition {
         bitmap: Bitmap,
         handler: Handler,
         foregroundColor: Int,
+        shouldKeepSourceHidden: () -> Boolean,
     ): ActivityOptions? {
         val location = IntArray(2)
         source.getLocationInWindow(location)
         val sourceContainer = source.tag as? View ?: source
-        val onExitStarted = Runnable { sourceContainer.visibility = View.INVISIBLE }
+        val onExitStarted = Runnable {
+            if (shouldKeepSourceHidden()) {
+                sourceContainer.visibility = View.INVISIBLE
+            }
+        }
         val onExitFinished = Runnable {
-            // 转场快照在返回动画结束前仍会绘制箭头；此处提前恢复真实 View
-            // 会形成两枚箭头叠加。真实箭头统一交由 Activity result 回调恢复。
-            source.visibility = View.INVISIBLE
-            sourceContainer.visibility = View.INVISIBLE
+            // 进入转场结束时目标页仍在前台，保持隐藏以避免返回动画开始时出现双箭头叠加；
+            // 若在返回欢迎页后才回调（如返回转场结束或快速退出），则恢复真实箭头可见性。
+            val visibility = if (shouldKeepSourceHidden()) View.INVISIBLE else View.VISIBLE
+            source.visibility = visibility
+            sourceContainer.visibility = visibility
         }
         val commonParameterTypes = arrayOf<Class<*>>(
             View::class.java,

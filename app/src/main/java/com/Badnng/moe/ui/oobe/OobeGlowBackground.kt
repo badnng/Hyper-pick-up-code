@@ -10,6 +10,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.Image
@@ -56,13 +57,7 @@ internal fun OobeGlowBackground(
         if (backend == OobeVisualBackend.StaticFallback) {
             null
         } else {
-            runCatching {
-                val source = context.resources.openRawResource(com.Badnng.moe.R.raw.oobe_glow)
-                    .bufferedReader()
-                    .use { it.readText() }
-                RuntimeShader(source)
-                source
-            }.getOrNull()
+            OobeGlowShaderCache.load(context)
         }
     }
 
@@ -182,7 +177,13 @@ private class OobeGlowRenderLayout(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        controller.setWindowVisible(windowVisibility == VISIBLE)
         controller.start()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        controller.setWindowVisible(visibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
@@ -195,23 +196,46 @@ private class OobeGlowRenderLayout(
     }
 }
 
+private object OobeGlowShaderCache {
+    @Volatile
+    private var cachedSource: String? = null
+
+    fun load(context: Context): String? =
+        cachedSource ?: synchronized(this) {
+            cachedSource ?: runCatching {
+                context.applicationContext.resources
+                    .openRawResource(com.Badnng.moe.R.raw.oobe_glow)
+                    .bufferedReader()
+                    .use { it.readText() }
+            }.getOrNull()?.also { cachedSource = it }
+        }
+}
+
 private class OobeGlowController(
     private val target: View,
     private val shaderSource: String,
     private var darkTheme: Boolean,
     private var deviceType: DeviceType,
     private val onFailure: () -> Unit,
-) : Runnable {
+) : Choreographer.FrameCallback {
     private var painter: OobeGlowPainter? = null
     private var time = 0f
     private var timeDirection = 1f
-    private var lastGlobalTime = 0L
+    private var lastFrameTimeNanos = 0L
+    private var firstFrameRendered = false
+    private var lastWidth = 0f
+    private var lastHeight = 0f
+    private var windowVisible = true
+    private var frameScheduled = false
     private var openingCircleVisible = true
     private var circleYOffset = 0.1f
     private var failureReported = false
 
     fun start() {
-        if (painter != null) return
+        if (painter != null) {
+            scheduleNextFrameIfNeeded()
+            return
+        }
         runCatching {
             OobeGlowPainter(shaderSource).also {
                 it.setTheme(darkTheme, deviceType)
@@ -220,22 +244,55 @@ private class OobeGlowController(
             }
         }.onSuccess {
             painter = it
-            lastGlobalTime = System.nanoTime()
+            lastFrameTimeNanos = 0L
+            firstFrameRendered = false
+            lastWidth = 0f
+            lastHeight = 0f
             time = 0f
-            target.post(this)
+            timeDirection = 1f
+            scheduleNextFrameIfNeeded()
         }.onFailure {
             reportFailure()
         }
     }
 
-    override fun run() {
+    fun setWindowVisible(visible: Boolean) {
+        if (windowVisible == visible) return
+        windowVisible = visible
+        if (visible) {
+            lastFrameTimeNanos = 0L
+            scheduleNextFrameIfNeeded()
+        } else {
+            cancelScheduledFrame()
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        frameScheduled = false
         val currentPainter = painter ?: return
+        if (!windowVisible) return
+        val width = target.width.toFloat()
+        val height = target.height.toFloat()
+        if (width <= 0f || height <= 0f) {
+            scheduleNextFrameIfNeeded()
+            return
+        }
         runCatching {
-            tickPingPong()
+            if (!firstFrameRendered) {
+                // 首帧以 uTime = 0 触发 GPU 着色器管线编译预热，避免冷启动首帧耗时导致光圈跳帧。
+                firstFrameRendered = true
+                lastFrameTimeNanos = 0L
+            } else {
+                tickPingPong(frameTimeNanos)
+            }
+            if (width != lastWidth || height != lastHeight) {
+                lastWidth = width
+                lastHeight = height
+                currentPainter.setResolution(width, height)
+            }
             currentPainter.setAnimTime(time)
-            currentPainter.setResolution(target.width.toFloat(), target.height.toFloat())
             target.setRenderEffect(currentPainter.createRenderEffect())
-            target.postDelayed(this, FRAME_DELAY_MILLIS)
+            scheduleNextFrameIfNeeded()
         }.onFailure {
             reportFailure()
         }
@@ -258,21 +315,39 @@ private class OobeGlowController(
     }
 
     fun stop() {
-        target.removeCallbacks(this)
+        cancelScheduledFrame()
         painter = null
+        firstFrameRendered = false
+        lastFrameTimeNanos = 0L
         target.setRenderEffect(null)
     }
 
-    private fun tickPingPong() {
-        val globalTime = System.nanoTime()
-        val deltaTime = ((globalTime - lastGlobalTime) * 1.0E-9).toFloat()
+    private fun scheduleNextFrameIfNeeded() {
+        if (painter == null || !windowVisible || frameScheduled) return
+        frameScheduled = true
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun cancelScheduledFrame() {
+        if (!frameScheduled) return
+        frameScheduled = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    private fun tickPingPong(frameTimeNanos: Long) {
+        if (lastFrameTimeNanos == 0L) {
+            lastFrameTimeNanos = frameTimeNanos
+            return
+        }
+        val rawDelta = ((frameTimeNanos - lastFrameTimeNanos) * 1.0E-9).toFloat()
+        val deltaTime = rawDelta.coerceIn(0f, MAX_FRAME_DELTA_SECONDS)
         time += deltaTime * timeDirection
         if (timeDirection > 0f && time >= 120f) {
             timeDirection = -1f
         } else if (timeDirection < 0f && time <= 2f) {
             timeDirection = 1f
         }
-        lastGlobalTime = globalTime
+        lastFrameTimeNanos = frameTimeNanos
     }
 
     private fun reportFailure() {
@@ -284,7 +359,7 @@ private class OobeGlowController(
     }
 
     private companion object {
-        const val FRAME_DELAY_MILLIS = 16L
+        const val MAX_FRAME_DELTA_SECONDS = 1f / 30f
     }
 }
 
@@ -449,6 +524,7 @@ private class OobeGlowPainter(source: String) {
 internal fun Modifier.oobeCircularReveal(
     progress: () -> Float,
     center: () -> Offset,
+    initialRadiusPx: () -> Float = { 0f },
 ): Modifier = this.then(
     Modifier.drawWithContent {
         val origin = center()
@@ -458,7 +534,9 @@ internal fun Modifier.oobeCircularReveal(
             hypot(origin.x, size.height - origin.y),
             hypot(size.width - origin.x, size.height - origin.y),
         )
-        val radius = maxRadius * progress().coerceIn(0f, 1f)
+        val startRadius = initialRadiusPx().coerceIn(0f, maxRadius)
+        val fraction = progress().coerceIn(0f, 1f)
+        val radius = startRadius + (maxRadius - startRadius) * fraction
         val path = Path().apply {
             addOval(Rect(origin - Offset(radius, radius), origin + Offset(radius, radius)))
         }

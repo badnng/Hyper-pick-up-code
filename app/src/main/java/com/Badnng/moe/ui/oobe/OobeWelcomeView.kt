@@ -37,6 +37,12 @@ internal class OobeWelcomeView(
     private val nextButton = ImageButton(context)
     private val nextArrow = ImageView(context)
     private val runningAnimators = mutableListOf<Animator>()
+    private val scheduleIntroSecondFrame = Runnable {
+        if (isAttachedToWindow) {
+            postOnAnimation(startIntroRunnable)
+        }
+    }
+    private val startIntroRunnable = Runnable(::startIntroAnimation)
 
     private var backend = OobeVisualBackend.AndroidFallback
     private var darkTheme = false
@@ -156,7 +162,6 @@ internal class OobeWelcomeView(
             showFinalState()
         } else {
             showInitialState()
-            post(::startIntroAnimation)
         }
     }
 
@@ -177,6 +182,10 @@ internal class OobeWelcomeView(
         this.onCircleYOffsetChanged = onCircleYOffsetChanged
         this.darkTheme = darkTheme
         startEnabled = enabled
+        if (enabled) {
+            nextLayout.visibility = VISIBLE
+            nextButton.visibility = VISIBLE
+        }
         updateStartEnabled()
         if (backendChanged || themeChanged) {
             clearBlur()
@@ -197,10 +206,17 @@ internal class OobeWelcomeView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         applyBlurIfNeeded()
-        post(::startIntroAnimation)
+        if (!introStarted && !introFinished) {
+            removeCallbacks(scheduleIntroSecondFrame)
+            removeCallbacks(startIntroRunnable)
+            // 等待冷启动首帧布局与背景着色器管线预热完成后再启动入场动画，避免开头掉帧。
+            postOnAnimation(scheduleIntroSecondFrame)
+        }
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(scheduleIntroSecondFrame)
+        removeCallbacks(startIntroRunnable)
         runningAnimators.forEach(Animator::cancel)
         runningAnimators.clear()
         clearBlur()
