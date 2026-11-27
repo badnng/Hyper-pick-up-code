@@ -130,7 +130,7 @@ private enum class OnboardingStep {
 
 private val LocalOobeBackend = staticCompositionLocalOf { OobeVisualBackend.AndroidFallback }
 private val LocalOobeDarkTheme = staticCompositionLocalOf { false }
-private const val FEATURES_ACK_COUNTDOWN_SECONDS = 15
+private const val FEATURES_ACK_COUNTDOWN_SECONDS = 3
 private const val FEATURES_ACK_COUNTDOWN_MILLIS = FEATURES_ACK_COUNTDOWN_SECONDS * 1000L
 private const val OOBE_ONLINE_RECOGNITION_DESCRIPTION =
     "使用在线多模态模型。截图、分享图片、通知文字、短信内容或所选文字会发送给您选择的供应商，请在下方完成供应商和 API 密钥配置。"
@@ -177,7 +177,7 @@ fun OnboardingScreen(
     var isIgnoringBattery by remember { mutableStateOf(false) }
     var hasUsageStatsPermission by remember { mutableStateOf(checkUsageStatsPermission(context)) }
     var shizukuReady by remember { mutableStateOf(false) }
-    var featuresAckCountdown by rememberSaveable { mutableIntStateOf(15) }
+    var featuresAckCountdown by rememberSaveable { mutableIntStateOf(FEATURES_ACK_COUNTDOWN_SECONDS) }
     var featuresAckDeadlineMillis by rememberSaveable { mutableLongStateOf(0L) }
     var privacyAccepted by remember { mutableStateOf(PrivacyConsent.isAccepted(prefs)) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
