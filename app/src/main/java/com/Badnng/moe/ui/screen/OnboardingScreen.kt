@@ -142,6 +142,7 @@ fun OnboardingScreen(
     startAtComplete: Boolean = false,
     welcomeEnabled: Boolean = true,
     onWelcomeStart: ((View) -> Unit)? = null,
+    onWelcomeIntroFinished: () -> Unit = {},
     onFinalStepRequested: (() -> Unit)? = null,
     onExit: () -> Unit = {},
 ) {
@@ -164,6 +165,7 @@ fun OnboardingScreen(
     var revealActive by remember { mutableStateOf(false) }
     val revealProgress = remember { Animatable(1f) }
     var startButtonCenter by remember { mutableStateOf(Offset.Unspecified) }
+    var startButtonRadiusPx by remember { mutableFloatStateOf(0f) }
     val coroutineScope = rememberCoroutineScope()
     val darkTheme = isSystemInDarkTheme()
 
@@ -246,6 +248,10 @@ fun OnboardingScreen(
             onWelcomeStart(source)
             return
         }
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Permissions)
+            return
+        }
         transitionLocked = true
         revealActive = true
         coroutineScope.launch {
@@ -253,8 +259,29 @@ fun OnboardingScreen(
             currentStep = OnboardingStep.Permissions
             revealProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(520, easing = OobeCubicOutEasing),
+                animationSpec = tween(460, easing = OobeCubicOutEasing),
             )
+            revealActive = false
+            transitionLocked = false
+        }
+    }
+
+    fun collapseToWelcome() {
+        if (transitionLocked) return
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Welcome)
+            return
+        }
+        performHaptic()
+        transitionLocked = true
+        revealActive = true
+        coroutineScope.launch {
+            revealProgress.snapTo(1f)
+            revealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(380, easing = OobeCubicOutEasing),
+            )
+            currentStep = OnboardingStep.Welcome
             revealActive = false
             transitionLocked = false
         }
@@ -278,7 +305,7 @@ fun OnboardingScreen(
             OnboardingStep.Welcome -> Unit
             OnboardingStep.Permissions -> {
                 if (showWelcome) {
-                    navigateTo(OnboardingStep.Welcome)
+                    collapseToWelcome()
                 } else {
                     performHaptic()
                     onExit()
@@ -310,7 +337,7 @@ fun OnboardingScreen(
                             backendState = backendState,
                             onStart = { _ -> },
                             enabled = false,
-                            onStartButtonCenter = {},
+                            onStartButtonBounds = { _, _ -> },
                             modifier = Modifier.zIndex(0f),
                             playIntro = false,
                         )
@@ -332,6 +359,7 @@ fun OnboardingScreen(
                                                 Offset.Zero
                                             }
                                         },
+                                        initialRadiusPx = { startButtonRadiusPx },
                                     )
                                 } else {
                                     Modifier
@@ -339,7 +367,10 @@ fun OnboardingScreen(
                             ),
                         label = "oobe_step_transition",
                         transitionSpec = {
-                            if (initialState == OnboardingStep.Welcome && targetState == OnboardingStep.Permissions) {
+                            if (
+                                (initialState == OnboardingStep.Welcome && targetState == OnboardingStep.Permissions) ||
+                                (initialState == OnboardingStep.Permissions && targetState == OnboardingStep.Welcome && revealActive)
+                            ) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else if (targetState.ordinal > initialState.ordinal) {
                                 slideInHorizontally(
@@ -361,10 +392,16 @@ fun OnboardingScreen(
                                 backendState = backendState,
                                 onStart = ::startOobe,
                                 enabled = !transitionLocked && welcomeEnabled,
-                                onStartButtonCenter = { startButtonCenter = it },
+                                onStartButtonBounds = { center, radius ->
+                                    startButtonCenter = center
+                                    startButtonRadiusPx = radius
+                                },
                                 playIntro = backendState.value != OobeVisualBackend.StaticFallback &&
                                     !welcomeIntroPlayed,
-                                onIntroFinished = { welcomeIntroPlayed = true },
+                                onIntroFinished = {
+                                    welcomeIntroPlayed = true
+                                    onWelcomeIntroFinished()
+                                },
                             )
                             OnboardingStep.Permissions -> OobePageScaffold(
                                 title = "权限设置",
@@ -374,7 +411,7 @@ fun OnboardingScreen(
                                 primaryEnabled = hasNotificationPermission && !transitionLocked,
                                 onBack = {
                                     if (showWelcome) {
-                                        navigateTo(OnboardingStep.Welcome)
+                                        collapseToWelcome()
                                     } else {
                                         performHaptic()
                                         onExit()
@@ -523,7 +560,7 @@ private fun OobeWelcomePage(
     backendState: MutableState<OobeVisualBackend>,
     onStart: (View) -> Unit,
     enabled: Boolean,
-    onStartButtonCenter: (Offset) -> Unit,
+    onStartButtonBounds: (Offset, Float) -> Unit,
     modifier: Modifier = Modifier,
     playIntro: Boolean = true,
     onIntroFinished: () -> Unit = {},
@@ -533,6 +570,12 @@ private fun OobeWelcomePage(
     val introRequested = remember { playIntro }
     val motionEnabled = introRequested && backend != OobeVisualBackend.StaticFallback
     var circleYOffset by remember { mutableFloatStateOf(0.1f) }
+
+    LaunchedEffect(motionEnabled) {
+        if (!motionEnabled) {
+            onIntroFinished()
+        }
+    }
 
     OobeGlowBackground(
         backendState = backendState,
@@ -554,11 +597,12 @@ private fun OobeWelcomePage(
                         onStart = { source ->
                             val location = IntArray(2)
                             source.getLocationInWindow(location)
-                            onStartButtonCenter(
+                            onStartButtonBounds(
                                 Offset(
                                     location[0] + source.width / 2f,
                                     location[1] + source.height / 2f,
                                 ),
+                                minOf(source.width, source.height) / 2f,
                             )
                             onStart(source)
                         },

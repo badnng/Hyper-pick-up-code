@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
     private var isFromNotification = false
     private lateinit var settingsPrefs: SharedPreferences
     private var showOnboarding by mutableStateOf(false)
+    private var homeWarmupAllowed by mutableStateOf(false)
+    private var startupMaintenanceScheduled = false
     private var hideOnboardingForHome by mutableStateOf(false)
     private var onboardingLaunchInProgress by mutableStateOf(false)
     private var onboardingSourceView: View? = null
@@ -146,25 +148,6 @@ class MainActivity : ComponentActivity() {
         }
         settingsPrefs.registerOnSharedPreferenceChangeListener(settingsListener)
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            // 初始化规则引擎
-            RecognitionRuleEngine.initialize(applicationContext)
-            Log.d("RuleEngine", "规则引擎初始化完成")
-
-            // 启动在线规则自动更新
-            com.Badnng.moe.rules.RuleAutoUpdateManager.start(applicationContext)
-
-            StorageCleanupHelper.runStartupCleanup(applicationContext)
-            runCatching {
-                val db = OrderDatabase.getDatabase(applicationContext)
-                DailyExpressGroupingHelper.regroupPendingExpressByDay(
-                    orderDao = db.orderDao(),
-                    groupDao = db.orderGroupDao(),
-                    context = applicationContext
-                )
-            }
-        }
-
         // 检查是否从通知进入
         isFromNotification = intent?.getBooleanExtra("from_notification", false) == true
 
@@ -184,7 +167,8 @@ class MainActivity : ComponentActivity() {
             !settingsPrefs.getBoolean("onboarding_completed", false) ||
                 settingsPrefs.getBoolean("show_onboarding_on_next_launch", false)
         showOnboarding = shouldShowOnboarding
-        if (shouldShowOnboarding) OobeHomeReadiness.reset()
+        homeWarmupAllowed = !shouldShowOnboarding
+        if (shouldShowOnboarding) OobeHomeReadiness.reset() else scheduleStartupMaintenance()
 
         lifecycleScope.launch {
             OobeHomeReadiness.welcomeSourceReleaseRequested.collectLatest { requested ->
@@ -220,6 +204,19 @@ class MainActivity : ComponentActivity() {
                     if (PrivacyConsent.hasPolicyUpdate(settingsPrefs)) {
                         showPolicyConsent = true
                     }
+                }
+            }
+
+            LaunchedEffect(showOnboarding) {
+                if (showOnboarding && !homeWarmupAllowed) {
+                    delay(2400L)
+                    homeWarmupAllowed = true
+                }
+            }
+
+            LaunchedEffect(homeWarmupAllowed) {
+                if (homeWarmupAllowed) {
+                    scheduleStartupMaintenance()
                 }
             }
 
@@ -271,11 +268,6 @@ class MainActivity : ComponentActivity() {
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .onGloballyPositioned { coordinates ->
-                                if (coordinates.size.width > 0 && coordinates.size.height > 0) {
-                                    homeLaidOut = true
-                                }
-                            }
                             .then(
                                 if (showOnboarding) {
                                     Modifier.clearAndSetSemantics { }
@@ -285,10 +277,24 @@ class MainActivity : ComponentActivity() {
                             ),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        // 小组件要求回到主页：为两套 UI 统一重建主页局部导航状态，
-                        // 不改各自的详情栈、Pager 或大屏布局逻辑。
-                        key(widgetHomeGeneration) {
-                            HomeScreen(intentToProcess = intentToProcess)
+                        // 首次冷启动展示 OOBE 欢迎动画时，等入场动画结束后再组合主页，
+                        // 避免主页视图树与数据库初始化和欢迎动画争抢主线程与 GPU。
+                        if (!showOnboarding || homeWarmupAllowed) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { coordinates ->
+                                        if (coordinates.size.width > 0 && coordinates.size.height > 0) {
+                                            homeLaidOut = true
+                                        }
+                                    },
+                            ) {
+                                // 小组件要求回到主页：为两套 UI 统一重建主页局部导航状态，
+                                // 不改各自的详情栈、Pager 或大屏布局逻辑。
+                                key(widgetHomeGeneration) {
+                                    HomeScreen(intentToProcess = intentToProcess)
+                                }
+                            }
                         }
                     }
 
@@ -345,12 +351,25 @@ class MainActivity : ComponentActivity() {
                                 .alpha(if (hideOnboardingForHome) 0f else 1f),
                         ) {
                             if (!hideOnboardingForHome) {
+                                val useHyperOsOobeTransition = remember(applicationContext) {
+                                    MiuixVisualEffectsPolicy.allowsOobeArrowTransition(applicationContext)
+                                }
+                                val useInProcessArrowTransition = remember(applicationContext) {
+                                    !MiuixVisualEffectsPolicy.isHyperOsDevice()
+                                }
                                 OnboardingScreen(
                                     onComplete = {
                                         completeOnboarding()
                                     },
                                     welcomeEnabled = !onboardingLaunchInProgress,
-                                    onWelcomeStart = ::launchOnboardingContent,
+                                    onWelcomeStart = if (useHyperOsOobeTransition || !useInProcessArrowTransition) {
+                                        ::launchOnboardingContent
+                                    } else {
+                                        null
+                                    },
+                                    onWelcomeIntroFinished = {
+                                        homeWarmupAllowed = true
+                                    },
                                 )
                             }
                         }
@@ -371,8 +390,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun scheduleStartupMaintenance() {
+        if (startupMaintenanceScheduled) return
+        startupMaintenanceScheduled = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            // 初始化规则引擎
+            RecognitionRuleEngine.initialize(applicationContext)
+            Log.d("RuleEngine", "规则引擎初始化完成")
+
+            // 启动在线规则自动更新
+            com.Badnng.moe.rules.RuleAutoUpdateManager.start(applicationContext)
+
+            StorageCleanupHelper.runStartupCleanup(applicationContext)
+            runCatching {
+                val db = OrderDatabase.getDatabase(applicationContext)
+                DailyExpressGroupingHelper.regroupPendingExpressByDay(
+                    orderDao = db.orderDao(),
+                    groupDao = db.orderGroupDao(),
+                    context = applicationContext
+                )
+            }
+        }
+    }
+
     private fun launchOnboardingContent(source: View) {
         if (onboardingLaunchInProgress || isFinishing || isDestroyed) return
+        homeWarmupAllowed = true
         onboardingLaunchInProgress = true
         onboardingSourceView = source
         val backend = OobeVisualBackendResolver.resolve(applicationContext)
@@ -382,6 +425,9 @@ class MainActivity : ComponentActivity() {
             useHyperOsTransition = MiuixVisualEffectsPolicy
                 .allowsOobeArrowTransition(applicationContext),
             hyperOsBlurEnabled = backend == OobeVisualBackend.HyperOsEnhanced,
+            shouldKeepSourceHidden = {
+                onboardingLaunchInProgress || hideOnboardingForHome || !showOnboarding
+            },
         ) { options ->
             if (isFinishing || isDestroyed) {
                 restoreOnboardingLaunchState()

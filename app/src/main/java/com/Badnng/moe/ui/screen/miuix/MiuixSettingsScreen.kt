@@ -49,7 +49,6 @@ fun MiuixSettingsScreen(
             MiuixBlurredBar(
                 backdrop = backdrop,
                 blurEnabled = blurEnabled,
-                progressive = navigationRailActive,
                 collapseProgress = { topAppBarScrollBehavior.state.collapsedFraction },
             ) {
                 if (navigationRailActive) {
