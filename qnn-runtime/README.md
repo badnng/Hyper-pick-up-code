@@ -1,7 +1,6 @@
-# QNN Runtime 产物说明（PP-OCRv6 tiny det / V68–V81）
+# QNN Runtime 产物说明（PP-OCRv6 Tiny det）
 
-编译工具链：**QAIRT SDK 2.50.0.260828**（`D:\qairt\qairt\2.50.0.260828`）
-目标模型：**PP-OCRv6 tiny det**，固定输入 `[1,3,2688,1216]`，输出 `fetch_name_0 [1,1,2688,1216]`
+PP-OCRv6 Tiny det 的固定输入为 `x [1,3,2688,1216]`，输出为 `fetch_name_0 [1,1,2688,1216]`，均为 float32。所有运行库统一使用 QAIRT SDK **2.51.0.260929**。V68–V81 的模型由 QAIRT 2.50 编译，V85 的模型由 QAIRT 2.51 编译。
 
 ---
 
@@ -9,40 +8,49 @@
 
 ```
 qnn-runtime/
-├── General/                      # 所有架构共用（放 app 私有目录同一层）
-│   ├── libQnnHtp.so              # 3,978,976 B
-│   └── libQnnSystem.so           # 4,068,024 B
+├── General/                      # QAIRT 2.51 通用主机侧库
+│   ├── libQnnHtp.so
+│   └── libQnnSystem.so
 ├── V68/  det_ctx.onnx  libQnnHtpV68Skel.so  libQnnHtpV68Stub.so
 ├── V69/  det_ctx.onnx  libQnnHtpV69Skel.so  libQnnHtpV69Stub.so
 ├── V73/  det_ctx.onnx  libQnnHtpV73Skel.so  libQnnHtpV73Stub.so
 ├── V75/  det_ctx.onnx  libQnnHtpV75Skel.so  libQnnHtpV75Stub.so
 ├── V79/  det_ctx.onnx  libQnnHtpV79Skel.so  libQnnHtpV79Stub.so
-└── V81/  det_ctx.onnx  libQnnHtpV81Skel.so  libQnnHtpV81Stub.so
+├── V81/  det_ctx.onnx  libQnnHtpV81Skel.so  libQnnHtpV81Stub.so
+└── V85/  det_ctx.onnx  libQnnHtpV85Skel.so  libQnnHtpV85Stub.so
 ```
 
-设备端落地时，把 `General/` 两个 + 该机型的 `V<arch>/` 两个 `.so` **平铺到同一个目录**
-（`filesDir/npu_libs/arm64-v8a/`），共 **4 个 `.so`**；`det_ctx.onnx` 另行分发。
+设备端在 `filesDir/npu_libs/arm64-v8a/` 平铺四个 `.so`。主机侧库从 `General/` 根目录取，Stub 与 Skel 从本机 `V<arch>/` 取。`libQnnHtp.so` 为 4,158,224 B，`libQnnSystem.so` 为 4,125,232 B。
+
+模型按 HTP 架构分发，存入 `filesDir/models/npu/ctx/<arch>/det_ctx.onnx`。骁龙 8 Elite Gen 6（SM8950）和骁龙 8 Elite Extreme Gen 6（SM8975）共用 `V85/det_ctx.onnx`。
+
+运行库来自高通 SDK 的 `lib/aarch64-android/` 和 `lib/hexagon-v<arch>/unsigned/`，原样供澎湃记运行时加载，适用 SDK 中的 Qualcomm AI Stack License。各模型的算子、计算量和基准见 [V85 模型对比](../docs/npu-v85-models.md)。[高通 SoC 支持表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) [QAIRT SDK 下载页](https://softwarecenter.qualcomm.com/catalog/item/Qualcomm_AI_Runtime_Community?osArch=Any&osType=All&version=2.51.0.260929)
 
 ---
 
-## 2. 各架构 ctx 与体积
+## 2. 各架构的 ctx 与体积
 
 | 架构 | 代表 SoC | soc_id | det_ctx.onnx | Skel | Stub |
 |---|---|---|---|---|---|
-| V68 | SM8350 / SA8295 | 39 | 4,365,238 B | 10,981,860 B | 783,992 B |
-| V69 | SM8450 | 36 | 4,365,238 B | 12,383,460 B | 783,992 B |
-| V73 | SM8550 | 43 | 3,869,622 B | 12,375,248 B | 791,424 B |
-| V75 | SM8650 | 57 | 3,869,622 B | 12,358,868 B | 791,424 B |
-| V79 | SM8750 | 69 | 3,709,878 B | 12,559,528 B | 791,424 B |
-| V81 | SM8850 | 87 | 3,963,830 B | 13,546,372 B | 816,184 B |
+| V68 | SM8350 / SA8295 | 39 | 4,365,238 B | 12,984,164 B | 795,168 B |
+| V69 | SM8450 | 36 | 4,365,238 B | 13,027,556 B | 795,168 B |
+| V73 | SM8550 | 43 | 3,869,622 B | 13,018,320 B | 802,632 B |
+| V75 | SM8650 | 57 | 3,869,622 B | 12,997,844 B | 802,632 B |
+| V79 | SM8750 | 69 | 3,709,878 B | 13,215,784 B | 802,632 B |
+| V81 | SM8850 | 87 | 3,963,830 B | 14,198,532 B | 827,056 B |
+| V85 | SM8950 | 113 | 4,342,140 B | 14,049,836 B | 875,568 B |
 
-每个 ctx 的 `dspArch` 均经 `qnn-context-binary-utility` 逐个校验，与实际目标架构一致。
+QAIRT 2.51 的 `qnn-context-binary-utility` 已成功解析七份现有 ctx，并确认各自的 `dspArch`。外层 ONNX 结构及固定 float32 输入输出也已校验。
 
 ---
 
 ## 3. 版本绑定（关键约束）
 
-**ctx 的 blob 版本必须 ≤ 运行库版本。** 本次实测：
+高通说明 QNN context 可由生成时使用的 QAIRT 版本和更新版本读取。本仓库的 V68–V81 模型沿用 QAIRT 2.50 产物，全部设备下载配套的 QAIRT 2.51 运行库。2.51 的桌面工具已验证模型可解析，整图 HTP 执行仍需在对应设备上验证。[高通兼容性说明](https://workbench.aihub.qualcomm.com/docs/hub/api.html#qualcomm-ai-engine-direct-options)
+
+升级后的应用会按新长度校验运行库。已有合格模型可复用，旧版运行库可从设置中的 NPU 开关重新下载。仍校验 2.50 文件大小的旧 APK，在 `Dev` 下载源切换后需要升级应用才能首次下载或重新下载运行库。
+
+### 历史真机记录
 
 | 组合 | 结果 |
 |---|---|
@@ -50,9 +58,7 @@ qnn-runtime/
 | ctx 2.50 (blob 4.0.5) + 运行库 **2.50** | ✓ `backend=NPU strict=true` |
 | ctx 2.42 (blob 3.3.4) + 运行库 2.42 | ✓ `backend=NPU strict=true` |
 
-错误码 `5000` = `QNN_MIN_ERROR_CONTEXT`（`QnnCommon.h:81`）。
-**因此本目录的运行库与 ctx 一并升级到 2.50，必须配套使用**，不可与旧版 2.42 库混搭。
-（旧 2.42 成套库已备份在 `D:\Hypernotesuper\qnn-runtime-2.42-backup\`。）
+错误码 `5000` 对应 `QNN_MIN_ERROR_CONTEXT`（`QnnCommon.h:81`）。
 
 ---
 
@@ -75,9 +81,9 @@ qnn-runtime/
 
 ---
 
-## 5. 端到端真机验证（小米 houji / SM8650 / HTP v75）
+## 5. QAIRT 2.50 历史真机验证（小米 houji / SM8650 / HTP v75）
 
-用本目录的 2.50 四件套 + `V75/det_ctx.onnx` 替换 demo 的对应文件后启动：
+使用当时的 2.50 运行库和 `V75/det_ctx.onnx` 启动 demo 后的记录如下。
 
 ```
 NpuSupport: ADSP_LIBRARY_PATH -> /data/user/0/com.paddle.ocr.demo/files/npu_libs/arm64-v8a
@@ -92,7 +98,7 @@ ORTSessionManager: 会话就绪 backend=NPU strict=true detShape=1, 3, 2688, 121
 
 ---
 
-## 6. EPContext 外壳结构
+## 6. V68–V81 EPContext 外壳结构
 
 `det_ctx.onnx` 是标准 ORT **EPContext** 模型，结构逐字段复刻真机产物：
 
@@ -125,7 +131,7 @@ Skel 由 **DSP 进程**（`cdsprpcd`）按路径打开，不经过 app 链接器
 
 ---
 
-## 8. 复现命令
+## 8. V68–V81 复现命令
 
 ```powershell
 # 1) onnx -> DLC（保持 float32，勿加 --float_bitwidth 16）
@@ -150,3 +156,33 @@ python wrap_epctx.py
 
 关键坑：`soc_id` **会覆盖** `dsp_arch`，两者必须属于同一架构，否则产物 `dspArch` 与预期不符
 （例如 v68 配 SM8550=43 会得到 v73）。转换脚本与校验脚本见 `D:\qairt\build\`。
+
+## 9. V85 复现命令
+
+在 Windows x64 的 QAIRT 2.51 Python 环境中运行。`$sdk` 指向解压后的 SDK 根目录，`$work` 是工作区外的临时目录，命令从仓库根目录执行。共享模型以 SM8950（SoC ID `113`）为编译目标。[高通主机离线编译指南](https://github.com/qualcomm/qai-appbuilder/blob/main/tools/skills/qai-runner-skill/references/host_context_binary_gen.md)
+
+```powershell
+. "$sdk/bin/envsetup.ps1"
+$bin = Join-Path $sdk 'bin/x86_64-windows-msvc'
+$lib = Join-Path $sdk 'lib/x86_64-windows-msvc'
+$source = 'app/src/main/assets/models/ppocrv6_tiny/det/inference.onnx'
+$dlc = Join-Path $work 'det_fp32.dlc'
+python "$bin/qairt-converter" --input_network $source --output_path $dlc `
+  --export_format DLC_DEFAULT --source_model_input_shape x '1,3,2688,1216'
+
+$htpConfig = Join-Path $work 'htp-v85.json'
+$backendConfig = Join-Path $work 'backend-v85.json'
+@{ devices = @(@{ soc_model = 113 }) } |
+    ConvertTo-Json -Depth 4 | Set-Content $htpConfig -Encoding ascii
+@{ backend_extensions = @{
+    shared_library_path = Join-Path $lib 'QnnHtpNetRunExtensions.dll'
+    config_file_path = $htpConfig
+} } | ConvertTo-Json -Depth 4 | Set-Content $backendConfig -Encoding ascii
+
+& "$bin/qnn-context-binary-generator.exe" --backend "$lib/QnnHtp.dll" `
+  --dlc_path $dlc --binary_file SM8950 --config_file $backendConfig --output_dir $work
+& "$bin/qnn-context-binary-utility.exe" --context_binary "$work/SM8950.bin" `
+  --json_file "$work/SM8950.json"
+```
+
+高通编译器按 `soc_model` 推导 `dspArch=85`。用 utility 生成的 JSON 核对 SoC ID、图名 `det_fp32` 和张量信息，再用 ONNX Runtime 包装工具的 `generate_wrapper_onnx_file` 内嵌 context。外层为 IR 13、标准 opset 14 和 `com.microsoft` opset 1，`embed_mode=1`、`source=QNNExecutionProvider`、`main_context=1`、`partition_name=det_fp32`、`max_size=0`，输入输出保持 float32。校验外层 ONNX 和内嵌字节后，存到 `V85/det_ctx.onnx`。[ONNX Runtime 包装工具](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/python/tools/qnn/gen_qnn_ctx_onnx_model.py)

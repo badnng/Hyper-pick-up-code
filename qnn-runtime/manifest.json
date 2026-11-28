@@ -1,0 +1,97 @@
+{
+  "version": "2.51.0.260929",
+  "files": {
+    "General/libQnnHtp.so": {
+      "md5": "a27dcf4bc69f7c36980281920b455058",
+      "size": 4158224
+    },
+    "General/libQnnSystem.so": {
+      "md5": "9f7dff416cc0c999933d56fd65d51ee1",
+      "size": 4125232
+    },
+    "V68/det_ctx.onnx": {
+      "md5": "a09a9240afb8f015f133ddb47e4a075e",
+      "size": 4365238
+    },
+    "V68/libQnnHtpV68Skel.so": {
+      "md5": "d9257cca23de738a5185feefc7447470",
+      "size": 12984164
+    },
+    "V68/libQnnHtpV68Stub.so": {
+      "md5": "ef9ee93063092fca4a8f751eb4280859",
+      "size": 795168
+    },
+    "V69/det_ctx.onnx": {
+      "md5": "b465f75d28b3e24bcc07f00d2d49f158",
+      "size": 4365238
+    },
+    "V69/libQnnHtpV69Skel.so": {
+      "md5": "92d7a7f230e1f196af9b5dfb4d76ecf6",
+      "size": 13027556
+    },
+    "V69/libQnnHtpV69Stub.so": {
+      "md5": "2ce88592b7bac7b324dd2da3229efeaf",
+      "size": 795168
+    },
+    "V73/det_ctx.onnx": {
+      "md5": "9fdc84d27317b8b58886e97aeb690752",
+      "size": 3869622
+    },
+    "V73/libQnnHtpV73Skel.so": {
+      "md5": "42b945fd6bf34a1b87127b3de6db71a2",
+      "size": 13018320
+    },
+    "V73/libQnnHtpV73Stub.so": {
+      "md5": "7c5be8960e9c3e719c671016306b57e6",
+      "size": 802632
+    },
+    "V75/det_ctx.onnx": {
+      "md5": "5440e3f06107e0c47b1e7f738928d618",
+      "size": 3869622
+    },
+    "V75/libQnnHtpV75Skel.so": {
+      "md5": "871008d668f1e92849a0a4484d69711b",
+      "size": 12997844
+    },
+    "V75/libQnnHtpV75Stub.so": {
+      "md5": "46d103c1314a6549525934288de233c8",
+      "size": 802632
+    },
+    "V79/det_ctx.onnx": {
+      "md5": "f913cdc1f62fcd7293ac97731438b9d6",
+      "size": 3709878
+    },
+    "V79/libQnnHtpV79Skel.so": {
+      "md5": "c536ff78ae1b25a6309ab9199dd36066",
+      "size": 13215784
+    },
+    "V79/libQnnHtpV79Stub.so": {
+      "md5": "929df5b3b71e3698b6d0e2adf0a82e05",
+      "size": 802632
+    },
+    "V81/det_ctx.onnx": {
+      "md5": "d5716c26bac81b83598ae8b71a78ff7a",
+      "size": 3963830
+    },
+    "V81/libQnnHtpV81Skel.so": {
+      "md5": "77879a97a71e79b4e1e6b28d8db7886d",
+      "size": 14198532
+    },
+    "V81/libQnnHtpV81Stub.so": {
+      "md5": "f65c39ca922e351b3cdc451c1a9857a7",
+      "size": 827056
+    },
+    "V85/det_ctx.onnx": {
+      "md5": "6b1a0d702b8b8d487a45c1d5e3e34ff7",
+      "size": 4342140
+    },
+    "V85/libQnnHtpV85Skel.so": {
+      "md5": "5bd0b47409cb435ae3fc5944449c1bb5",
+      "size": 14049836
+    },
+    "V85/libQnnHtpV85Stub.so": {
+      "md5": "3d8e245a92babd82bd668d24bf96f2a5",
+      "size": 875568
+    }
+  }
+}
