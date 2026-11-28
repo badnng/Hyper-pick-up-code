@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import urllib.error
 
 import build_metadata
@@ -174,22 +174,107 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("&lt;b&gt;用户 &amp; 提交&lt;/b&gt;", text)
         self.assertLess(len(text.encode("utf-16-le")) // 2, 1024)
 
-    def test_large_apk_uses_local_file_without_loading_it_into_memory(self):
-        with patch.dict(os.environ, {"TELEGRAM_CHAT_ID": "@test"}):
-            apk = MagicMock()
-            apk.resolve.return_value.as_uri.return_value = "file:///tmp/ci%20build.apk"
-            for size in (1, 50_000_000, 50_000_001, 2_000_000_000):
+    def test_parse_chat_id_handles_numeric_and_username_targets(self):
+        self.assertEqual(telegram_ci.parse_chat_id("-1001234567890"), -1001234567890)
+        self.assertEqual(telegram_ci.parse_chat_id(" 123456 "), 123456)
+        self.assertEqual(telegram_ci.parse_chat_id(" @test_channel "), "@test_channel")
+        with self.assertRaises(ValueError):
+            telegram_ci.parse_chat_id("   ")
+
+    def test_mtproto_upload_streams_file_without_loading_into_memory(self):
+        class FakeButton:
+            @staticmethod
+            def url(text, url):
+                return (text, url)
+
+        for size in (1, 50_000_000, 50_000_001, 2_000_000_000):
+            with self.subTest(size=size):
+                apk = MagicMock()
                 apk.stat.return_value.st_size = size
-                fields = telegram_ci.request_payload(self.info, apk, "https://github.com/artifact")
-                self.assertEqual(fields["document"], "file:///tmp/ci%20build.apk")
-                self.assertEqual(fields["parse_mode"], "HTML")
-                self.assertIn("https://github.com/artifact", fields["reply_markup"])
-                self.assertLess(len(json.dumps(fields)), 10000)
-            apk.read_bytes.assert_not_called()
-            for size in (0, 2_000_000_001):
+                apk.resolve.return_value = Path("/tmp/ci build.apk")
+                client = MagicMock()
+                client.start = AsyncMock()
+                client.send_file = AsyncMock()
+                client.disconnect = AsyncMock()
+                client_cls = MagicMock(return_value=client)
+                session_cls = MagicMock(return_value="mem-session")
+                with patch.object(telegram_ci, "_import_telethon", return_value=(client_cls, session_cls, FakeButton)):
+                    telegram_ci.publish_mtproto(
+                        "bot-token", "12345", "b" * 32, "-1001234567890",
+                        self.info, apk, "https://github.com/artifact",
+                    )
+                session_cls.assert_called_once_with()
+                client_cls.assert_called_once_with("mem-session", 12345, "b" * 32)
+                client.start.assert_awaited_once_with(bot_token="bot-token")
+                client.send_file.assert_awaited_once()
+                args, kwargs = client.send_file.call_args
+                self.assertEqual(args[0], -1001234567890)
+                self.assertEqual(kwargs["file"], str(Path("/tmp/ci build.apk")))
+                self.assertEqual(kwargs["caption"], telegram_ci.caption(self.info))
+                self.assertEqual(kwargs["parse_mode"], "html")
+                self.assertTrue(kwargs["force_document"])
+                self.assertEqual(kwargs["buttons"], [[
+                    ("下载 Actions 产物", "https://github.com/artifact"),
+                    ("构建详情", self.info["runUrl"]),
+                ]])
+                client.disconnect.assert_awaited_once()
+                apk.read_bytes.assert_not_called()
+
+        apk = MagicMock()
+        for size in (0, 2_000_000_001):
+            with self.subTest(invalid_size=size):
                 apk.stat.return_value.st_size = size
                 with self.assertRaisesRegex(ValueError, "2000 MB"):
-                    telegram_ci.request_payload(self.info, apk, "https://github.com/artifact")
+                    telegram_ci.publish_mtproto(
+                        "bot-token", "12345", "b" * 32, "@test",
+                        self.info, apk, "https://github.com/artifact",
+                    )
+
+    def test_mtproto_disconnects_and_redacts_secrets_on_failure(self):
+        class FakeButton:
+            @staticmethod
+            def url(text, url):
+                return (text, url)
+
+        token = "DO_NOT_LOG_THIS_TOKEN"
+        api_hash = "c" * 32
+        apk = MagicMock()
+        apk.stat.return_value.st_size = 1024
+        apk.resolve.return_value = Path("/tmp/app.apk")
+        client = MagicMock()
+        client.start = AsyncMock()
+        client.send_file = AsyncMock(side_effect=RuntimeError(f"boom {token} {api_hash}"))
+        client.disconnect = AsyncMock()
+        client_cls = MagicMock(return_value=client)
+        session_cls = MagicMock(return_value="mem-session")
+        with patch.object(telegram_ci, "_import_telethon", return_value=(client_cls, session_cls, FakeButton)):
+            with self.assertRaises(RuntimeError) as captured:
+                telegram_ci.publish_mtproto(
+                    token, "12345", api_hash, "@test",
+                    self.info, apk, "https://github.com/artifact",
+                )
+        self.assertNotIn(token, str(captured.exception))
+        self.assertNotIn(api_hash, str(captured.exception))
+        self.assertIn("RuntimeError", str(captured.exception))
+        client.disconnect.assert_awaited_once()
+
+    def test_mtproto_main_dispatches_without_cloud_api(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "@test",
+            "TELEGRAM_API_ID": "12345", "TELEGRAM_API_HASH": "b" * 32,
+            "ARTIFACT_URL": "https://github.com/artifact",
+        }, clear=True), patch.object(telegram_ci, "publish_mtproto") as mtproto, \
+                patch.object(telegram_ci, "publish_cloud") as cloud:
+            directory = Path(temporary)
+            (directory / "app.apk").write_bytes(b"fake APK")
+            (directory / "build-info.json").write_text(json.dumps({**self.info, "apk": "app.apk"}), encoding="utf-8")
+            telegram_ci.main(directory)
+            cloud.assert_not_called()
+            mtproto.assert_called_once()
+            args = mtproto.call_args.args
+            self.assertEqual(args[:4], ("test-token", "12345", "b" * 32, "@test"))
+            self.assertEqual(args[5], directory / "app.apk")
+            self.assertEqual(args[6], "https://github.com/artifact")
 
     def test_http_error_does_not_expose_token(self):
         token = "DO_NOT_LOG_THIS_TOKEN"
@@ -198,19 +283,18 @@ class TelegramTests(unittest.TestCase):
         opener.open.side_effect = error
         with patch.object(telegram_ci.urllib.request, "build_opener", return_value=opener):
             with self.assertRaises(RuntimeError) as captured:
-                telegram_ci.api_call(token, "sendDocument", {"document": "file:///tmp/build.apk"})
+                telegram_ci.api_call(token, "sendMessage", {"text": "hello"})
         self.assertNotIn(token, str(captured.exception))
         self.assertIn("403", str(captured.exception))
 
-    def test_api_posts_only_json_to_loopback(self):
+    def test_api_posts_json_to_cloud_endpoint(self):
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"ok":true,"result":{"message_id":1}}')
-        with patch.object(telegram_ci.urllib.request, "build_opener", return_value=opener) as build_opener:
-            result = telegram_ci.api_call("test-token", "sendDocument", {"document": "file:///tmp/a.apk"})
+        with patch.object(telegram_ci.urllib.request, "build_opener", return_value=opener):
+            result = telegram_ci.api_call("test-token", "sendMessage", {"text": "hello"})
         request = opener.open.call_args.args[0]
-        self.assertEqual(request.full_url, "http://127.0.0.1:8081/bottest-token/sendDocument")
-        self.assertEqual(json.loads(request.data)["document"], "file:///tmp/a.apk")
-        self.assertEqual(build_opener.call_args.args[0].proxies, {})
+        self.assertEqual(request.full_url, "https://api.telegram.org/bottest-token/sendMessage")
+        self.assertEqual(json.loads(request.data)["text"], "hello")
         self.assertEqual(result["message_id"], 1)
 
     def test_hosted_api_uploads_actual_multipart_document(self):
@@ -260,17 +344,17 @@ class TelegramTests(unittest.TestCase):
                     telegram_ci.publish_cloud("test-token", self.info, apk, "https://github.com/artifact")
                 api.assert_not_called()
 
-    def test_cloud_main_needs_no_application_credentials_binary_or_runner(self):
+    def test_cloud_main_needs_no_application_credentials(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
             "TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "@test",
             "ARTIFACT_URL": "https://github.com/artifact",
         }, clear=True), patch.object(telegram_ci, "api_call") as api, \
-                patch.object(telegram_ci, "local_server") as server:
+                patch.object(telegram_ci, "publish_mtproto") as mtproto:
             directory = Path(temporary)
             (directory / "app.apk").write_bytes(b"fake APK")
             (directory / "build-info.json").write_text(json.dumps({**self.info, "apk": "app.apk"}), encoding="utf-8")
             telegram_ci.main(directory)
-            server.assert_not_called()
+            mtproto.assert_not_called()
             api.assert_called_once()
             self.assertEqual(api.call_args.args[1], "sendDocument")
             self.assertEqual(api.call_args.kwargs["endpoint"], telegram_ci.CLOUD_API)
@@ -284,85 +368,6 @@ class TelegramTests(unittest.TestCase):
                 with self.assertRaises(telegram_ci.TelegramAPIError):
                     telegram_ci.publish_cloud("test-token", self.info, apk, "https://github.com/artifact")
                 api.assert_called_once()
-
-    def test_cloud_logout_tolerates_only_already_logged_out_or_cooldown(self):
-        for code in (401, 429, 403, 500, 0):
-            with self.subTest(code=code), patch.object(telegram_ci, "api_call", side_effect=telegram_ci.TelegramAPIError("logOut", code)):
-                if code in (401, 429):
-                    telegram_ci.logout_cloud("test-token")
-                else:
-                    with self.assertRaises(telegram_ci.TelegramAPIError):
-                        telegram_ci.logout_cloud("test-token")
-
-    def test_local_server_logs_out_even_if_upload_fails_without_reposting(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        for failed in (True, False):
-            with self.subTest(failed=failed):
-                def call(token, method, *args, **kwargs):
-                    if failed and method == "sendDocument":
-                        raise telegram_ci.TelegramAPIError(method, 0)
-                    return True
-
-                with patch.object(telegram_ci, "local_server") as server, patch.object(telegram_ci, "logout_cloud"), \
-                        patch.object(telegram_ci, "wait_ready"), patch.object(telegram_ci, "api_call", side_effect=call) as api:
-                    server.return_value.__enter__.return_value = process
-                    if failed:
-                        with self.assertRaises(telegram_ci.TelegramAPIError):
-                            telegram_ci.publish(Path("server"), "test-token", {"document": "file:///tmp/a.apk"})
-                    else:
-                        telegram_ci.publish(Path("server"), "test-token", {"document": "file:///tmp/a.apk"})
-                    self.assertEqual([item.args[1] for item in api.call_args_list], ["sendDocument", "logOut"])
-
-    def test_native_process_is_stopped_and_session_directory_removed_on_failure(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            "RUNNER_TEMP": temporary, "TELEGRAM_BOT_TOKEN": "secret-token", "TELEGRAM_API_HASH": "b" * 32,
-        }), patch.object(telegram_ci.subprocess, "Popen", return_value=process) as start:
-            with self.assertRaisesRegex(RuntimeError, "upload failed"):
-                with telegram_ci.local_server(Path("server")):
-                    self.assertEqual(len(list(Path(temporary).iterdir())), 1)
-                    raise RuntimeError("upload failed")
-            self.assertEqual(list(Path(temporary).iterdir()), [])
-        process.terminate.assert_called_once()
-        process.wait.assert_called_once()
-        self.assertIn("--local", start.call_args.args[0])
-        self.assertIn("--http-ip-address=127.0.0.1", start.call_args.args[0])
-        self.assertNotIn("TELEGRAM_BOT_TOKEN", start.call_args.kwargs["env"])
-
-    def test_readiness_checks_authentication_and_detects_process_exit(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        with patch.object(telegram_ci, "api_call", side_effect=[telegram_ci.TelegramAPIError("getMe", 0), {"id": 1}]) as api, \
-                patch.object(telegram_ci.time, "sleep"):
-            telegram_ci.wait_ready("test-token", process)
-            self.assertEqual(api.call_count, 2)
-        process.poll.return_value = 1
-        with self.assertRaisesRegex(RuntimeError, "exited"):
-            telegram_ci.wait_ready("test-token", process)
-
-    def test_readiness_does_not_retry_before_telegram_cooldown(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        with patch.object(telegram_ci, "api_call", side_effect=telegram_ci.TelegramAPIError("getMe", 429, 600)) as api, \
-                patch.object(telegram_ci.time, "sleep") as sleep:
-            with self.assertRaisesRegex(RuntimeError, "timed out"):
-                telegram_ci.wait_ready("test-token", process, timeout=10)
-            api.assert_called_once()
-            sleep.assert_not_called()
-
-    def test_stalled_server_is_killed_after_graceful_shutdown_timeout(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        process.wait.side_effect = [subprocess.TimeoutExpired("server", 30), 0]
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"RUNNER_TEMP": temporary}), \
-                patch.object(telegram_ci.subprocess, "Popen", return_value=process):
-            with telegram_ci.local_server(Path("server")):
-                pass
-            self.assertEqual(list(Path(temporary).iterdir()), [])
-        process.terminate.assert_called_once()
-        process.kill.assert_called_once()
 
     def test_configuration_falls_back_when_application_credentials_are_incomplete(self):
         base = {"TELEGRAM_BOT_TOKEN": "secret-token", "TELEGRAM_CHAT_ID": "@test"}
@@ -383,13 +388,13 @@ class TelegramTests(unittest.TestCase):
                         telegram_ci.validate_config()
 
     def test_config_check_exports_mode_without_credentials(self):
-        for mode in ("cloud", "local"):
+        for mode in ("cloud", "mtproto"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "outputs"
                 output.write_text("previous=value\n", encoding="utf-8")
                 config = {"TELEGRAM_BOT_TOKEN": "secret-token", "TELEGRAM_CHAT_ID": "@test",
                           "GITHUB_OUTPUT": str(output)}
-                if mode == "local":
+                if mode == "mtproto":
                     config.update(TELEGRAM_API_ID="12345", TELEGRAM_API_HASH="b" * 32)
                 with patch.dict(os.environ, config, clear=True), patch("sys.stdout", new_callable=io.StringIO) as stdout:
                     self.assertEqual(telegram_ci.check_config(), mode)
@@ -401,7 +406,7 @@ class TelegramTests(unittest.TestCase):
         config = {"TELEGRAM_BOT_TOKEN": "secret-token", "TELEGRAM_CHAT_ID": "@test",
                   "TELEGRAM_API_ID": "12345", "TELEGRAM_API_HASH": "b" * 32}
         with patch.dict(os.environ, config, clear=True):
-            self.assertEqual(telegram_ci.validate_config(), "local")
+            self.assertEqual(telegram_ci.validate_config(), "mtproto")
             for name in ("TELEGRAM_API_ID", "TELEGRAM_API_HASH"):
                 with patch.dict(os.environ, {name: "secret-invalid-value"}):
                     with self.assertRaises(ValueError) as captured:

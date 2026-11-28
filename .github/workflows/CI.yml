@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      DISTRIBUTION_BUILD: ${{ github.repository == 'badnng/Hyper-pick-up-code' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev') }}
+      DISTRIBUTION_BUILD: ${{ github.repository == 'badnng/Hyper-pick-up-code' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/Dev') }}
     outputs:
       artifact_name: ${{ steps.package.outputs.artifact_name }}
       artifact_url: ${{ steps.upload.outputs.artifact-url }}
@@ -34,7 +34,7 @@ jobs:
         uses: ./.github/actions/build-android-release
         with:
           signing-mode: ${{ env.DISTRIBUTION_BUILD == 'true' && 'release' || 'unsigned' }}
-          cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/master' && github.ref != 'refs/heads/dev') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/master' && github.ref != 'refs/heads/Dev') }}
           keystore-base64: ${{ env.DISTRIBUTION_BUILD == 'true' && secrets.KEYSTORE_BASE64 || '' }}
           key-alias: ${{ env.DISTRIBUTION_BUILD == 'true' && secrets.KEY_ALIAS || '' }}
           key-password: ${{ env.DISTRIBUTION_BUILD == 'true' && secrets.KEY_PASSWORD || '' }}
@@ -70,17 +70,9 @@ jobs:
       vars.TELEGRAM_ENABLED == 'true' &&
       github.repository == 'badnng/Hyper-pick-up-code' &&
       github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/Dev')
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    # 同一机器人在多个临时服务器之间切换前必须结束上一次发送。
-    concurrency:
-      group: telegram-ci-channel
-      cancel-in-progress: false
-      queue: max
-    env:
-      # 官方 Bot API 10.3 源码；仅缓存编译后的程序，不缓存机器人会话。
-      TELEGRAM_BOT_API_COMMIT: e3e9dd8e5b3d7ab8537cd5a10dc31d5ffa8f82d1
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,33 +92,16 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: ${{ runner.temp }}/ci-dist
 
-      - name: Restore official Bot API binary
-        id: bot-api-cache
-        if: steps.telegram-config.outputs.api_mode == 'local'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/telegram-bot-api-bin
-          key: telegram-bot-api-ubuntu24.04-${{ runner.arch }}-${{ env.TELEGRAM_BOT_API_COMMIT }}-v1
+      - name: Install MTProto upload client
+        if: steps.telegram-config.outputs.api_mode == 'mtproto'
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir "telethon>=1.36,<2" "cryptg>=0.4,<1"
 
-      - name: Build official Bot API server
-        if: steps.telegram-config.outputs.api_mode == 'local' && steps.bot-api-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 40
-        run: bash .github/scripts/build_telegram_bot_api.sh
-
-      - name: Cache official Bot API binary
-        if: steps.telegram-config.outputs.api_mode == 'local' && steps.bot-api-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/telegram-bot-api-bin
-          key: ${{ steps.bot-api-cache.outputs.cache-primary-key }}
-
-      - name: Send APK or download link through selected Bot API
-        timeout-minutes: 25
+      - name: Send APK or download link to Telegram
+        timeout-minutes: 10
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          TELEGRAM_BOT_API_BINARY: ${{ runner.temp }}/telegram-bot-api-bin/telegram-bot-api
           ARTIFACT_URL: ${{ needs.build.outputs.artifact_url }}
         run: python3 -B .github/scripts/telegram_ci.py "$RUNNER_TEMP/ci-dist"
