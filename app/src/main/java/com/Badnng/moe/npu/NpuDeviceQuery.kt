@@ -3,7 +3,6 @@ package com.Badnng.moe.npu
 import android.os.Build
 import android.util.Log
 import java.io.File
-import java.util.Locale
 
 /**
  * 设备 NPU(Hexagon HTP)架构的直查 API —— 直接问设备,不查映射表。
@@ -175,17 +174,14 @@ object NpuDeviceQuery {
             sysProp(key)?.let { props[key] = it }
         }
 
-        val manufacturer = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
-        val hardware = (Build.HARDWARE ?: "").lowercase(Locale.ROOT)
-        val board = (Build.BOARD ?: "").lowercase(Locale.ROOT)
-        val isQualcomm = listOf(manufacturer, hardware, board, platform ?: "")
-            .any { it.contains("qcom") || it.contains("qualcomm") } ||
+        val identity = NpuDeviceIdentity(socModel, platform, Build.SOC_MANUFACTURER, Build.HARDWARE, Build.BOARD)
+        val isQualcomm = identity.isQualcomm ||
             socFiles["family"]?.contains("Snapdragon", ignoreCase = true) == true
 
         // ⑤ 结论:优先设备自报,其次白名单兜底
         //
         // ⚠️ 本结论是「设备自报」,**不构成决策依据**。要决定"下载/加载哪个架构"
-        // 请一律走 [NpuSupport.resolveHtpArch](白名单优先)。
+        // 请一律走 [NpuSupport.resolveHtpArch](白名单口径)。
         //
         // 真机实测(小米 23046RP50C / SM8475 / taro):`/vendor/lib/rfsa/adsp` 里
         // **同时存在** `libSnpeHtpV68Skel.so` 与 `libSnpeHtpV69Skel.so`,而目录列举顺序
@@ -193,7 +189,7 @@ object NpuDeviceQuery {
         // ([NpuSupport.detect] 白名单 = v69)冲突,表现为"文件已下载却永远提示未下载"的死循环。
         // 因此**多套 Skel 并存时优先选与白名单一致的那个**,只有白名单也查不到
         // (表外机型)时才退回目录顺序。
-        val whitelistArch = NpuSupport.htpArchForSoc(socModel, platform)
+        val whitelistArch = if (identity.isQualcomm) NpuSupport.htpArchForSoc(socModel, platform) else null
         val deviceArches = evidence.filter { it.authoritative }.map { it.arch }.distinct()
         val deviceArch = when {
             deviceArches.isEmpty() -> null

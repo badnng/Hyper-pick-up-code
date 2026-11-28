@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.npu.NpuLibLoader
 import com.Badnng.moe.npu.NpuModelDownloader
+import com.Badnng.moe.npu.NpuSupport
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
@@ -67,7 +68,7 @@ import top.yukonga.miuix.kmp.utils.MiuixIndication
  *
  * @param show 是否显示
  * @param isMiuix 是否使用 Miuix 样式
- * @param arch HTP 架构号
+ * @param arch 白名单内的 HTP 架构号
  * @param progress 下载进度列表
  * @param isDownloading 是否正在下载
  * @param onDownload 点击下载按钮
@@ -77,12 +78,15 @@ import top.yukonga.miuix.kmp.utils.MiuixIndication
 fun NpuDownloadSheet(
     show: Boolean,
     isMiuix: Boolean,
-    arch: Int,
+    arch: Int?,
     progress: List<NpuModelDownloader.FileProgress>,
     isDownloading: Boolean,
+    isUpdate: Boolean = false,
+    remoteVersion: String? = null,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    if (arch == null) return
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
@@ -98,6 +102,8 @@ fun NpuDownloadSheet(
             arch = arch,
             progress = progress,
             isDownloading = isDownloading,
+            isUpdate = isUpdate,
+            remoteVersion = remoteVersion,
             onDownload = onDownload,
             onDismiss = onDismiss,
             performHaptic = performHaptic,
@@ -107,6 +113,8 @@ fun NpuDownloadSheet(
             arch = arch,
             progress = progress,
             isDownloading = isDownloading,
+            isUpdate = isUpdate,
+            remoteVersion = remoteVersion,
             onDownload = onDownload,
             onDismiss = onDismiss,
             performHaptic = performHaptic,
@@ -124,6 +132,8 @@ private fun MiuixNpuDownloadSheet(
     arch: Int,
     progress: List<NpuModelDownloader.FileProgress>,
     isDownloading: Boolean,
+    isUpdate: Boolean,
+    remoteVersion: String?,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
     performHaptic: () -> Unit,
@@ -135,7 +145,7 @@ private fun MiuixNpuDownloadSheet(
         backdrop = LocalPageBackdrop.current,
         modifier = Modifier.miuixBottomSheetBlurTracker(),
         dimColor = androidx.compose.ui.graphics.Color.Transparent,
-        title = "下载 NPU 加速资源",
+        title = if (isUpdate) "更新 NPU 运行库" else "下载 NPU 加速资源",
         allowDismiss = !isDownloading,
         enableNestedScroll = true,
         onDismissRequest = onDismiss,
@@ -162,7 +172,7 @@ private fun MiuixNpuDownloadSheet(
             ) {
                 item {
                     MiuixText(
-                        text = npuDownloadSummary(arch),
+                        text = npuDownloadSummary(arch, isUpdate, remoteVersion),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(start = 4.dp, bottom = 12.dp)
@@ -204,7 +214,7 @@ private fun MiuixNpuDownloadSheet(
                             enabled = !isDownloading,
                         ) {
                             MiuixText(
-                                if (isDownloading) "下载中..." else "取消",
+                                if (isDownloading) (if (isUpdate) "更新中..." else "下载中...") else "取消",
                                 style = MiuixTheme.textStyles.button,
                             )
                         }
@@ -215,7 +225,11 @@ private fun MiuixNpuDownloadSheet(
                             enabled = !isDownloading,
                         ) {
                             MiuixText(
-                                if (isDownloading) "下载中..." else "开始下载",
+                                when {
+                                    isDownloading -> if (isUpdate) "更新中..." else "下载中..."
+                                    isUpdate -> "开始更新"
+                                    else -> "开始下载"
+                                },
                                 style = MiuixTheme.textStyles.button,
                             )
                         }
@@ -335,6 +349,8 @@ private fun Md3eNpuDownloadSheet(
     arch: Int,
     progress: List<NpuModelDownloader.FileProgress>,
     isDownloading: Boolean,
+    isUpdate: Boolean,
+    remoteVersion: String?,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
     performHaptic: () -> Unit,
@@ -347,7 +363,7 @@ private fun Md3eNpuDownloadSheet(
         .coerceAtLeast(320.dp)
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isDownloading) onDismiss() },
         sheetState = sheetState,
         shape = BottomSheetDefaults.ExpandedShape,
         sheetMaxWidth = 640.dp,
@@ -364,13 +380,13 @@ private fun Md3eNpuDownloadSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "下载 NPU 加速资源",
+                text = if (isUpdate) "更新 NPU 运行库" else "下载 NPU 加速资源",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = npuDownloadSummary(arch),
+                text = npuDownloadSummary(arch, isUpdate, remoteVersion),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -409,7 +425,7 @@ private fun Md3eNpuDownloadSheet(
                     shapes = ButtonDefaults.shapes(),
                     enabled = !isDownloading
                 ) {
-                    Text(if (isDownloading) "下载中..." else "取消")
+                    Text(if (isDownloading) (if (isUpdate) "更新中..." else "下载中...") else "取消")
                 }
                 Button(
                     onClick = { performHaptic(); onDownload() },
@@ -417,7 +433,13 @@ private fun Md3eNpuDownloadSheet(
                     shapes = ButtonDefaults.shapes(),
                     enabled = !isDownloading
                 ) {
-                    Text(if (isDownloading) "下载中..." else "开始下载")
+                    Text(
+                        when {
+                            isDownloading -> if (isUpdate) "更新中..." else "下载中..."
+                            isUpdate -> "开始更新"
+                            else -> "开始下载"
+                        }
+                    )
                 }
             }
         }
@@ -521,36 +543,28 @@ private fun NpuPendingFileListMd3e(arch: Int) {
 /** 架构专属文件大小未知时的占位符 —— 未知优于显示错误的 "0 B"。 */
 private const val NPU_UNKNOWN_SIZE = "—"
 
-/**
- * 待下载资源清单(文件名 -> 已格式化的大小文本),Miuix / MD3E 两个分支共用。
- *
- * 大小一律取自 [NpuLibLoader] 的真实字节数(与 [NpuModelDownloader] 的长度校验同一份数据),
- * 不再在 UI 里抄一份会漂移的字符串。
- *
- * [NpuLibLoader.archFileSizes] 返回 null(表中没有该架构,如未来的 V85)时,
- * 三个架构专属文件显示 [NPU_UNKNOWN_SIZE]:大小未知,总好过谎报 "0 B"。
- */
-private fun npuFileList(arch: Int): List<Pair<String, String>> {
-    val sizes = NpuLibLoader.archFileSizes(arch)
-    return listOf(
-        "libQnnHtp.so" to formatBytes(NpuLibLoader.HTP_LIB_SIZE),
-        "libQnnSystem.so" to formatBytes(NpuLibLoader.SYSTEM_LIB_SIZE),
-        "libQnnHtpV${arch}Stub.so" to (sizes?.stub?.let { formatBytes(it) } ?: NPU_UNKNOWN_SIZE),
-        "libQnnHtpV${arch}Skel.so" to (sizes?.skel?.let { formatBytes(it) } ?: NPU_UNKNOWN_SIZE),
-        "det_ctx.onnx" to (sizes?.detCtx?.let { formatBytes(it) } ?: NPU_UNKNOWN_SIZE),
-    )
-}
+private fun npuFileSizes(arch: Int): List<Pair<String, Long?>> = listOf(
+    "libQnnHtp.so",
+    "libQnnSystem.so",
+    "libQnnHtpV${arch}Stub.so",
+    NpuLibLoader.skelName(arch),
+).map { name -> name to NpuLibLoader.expectedSizeOf(name, arch) } +
+    (NpuSupport.DET_CTX_NAME to NpuLibLoader.archFileSizes(arch)?.detCtx)
 
-/**
- * 顶部说明文案,Miuix / MD3E 两个分支共用。
- *
- * 总和由同一套真实字节数算出(约 21.0~22.5 MB,随架构不同),不再写死 "约 25 MB"。
- * 大小未知(表中没有该架构)时不报数字,退回不带括号的文案。
- */
-private fun npuDownloadSummary(arch: Int): String {
-    val sizes = NpuLibLoader.archFileSizes(arch) ?: return "骁龙 NPU 加速需要下载以下资源"
-    val total = NpuLibLoader.HTP_LIB_SIZE + NpuLibLoader.SYSTEM_LIB_SIZE +
-        sizes.stub + sizes.skel + sizes.detCtx
+private fun npuFileList(arch: Int): List<Pair<String, String>> =
+    npuFileSizes(arch).map { (name, size) -> name to (size?.let(::formatBytes) ?: NPU_UNKNOWN_SIZE) }
+
+private fun npuDownloadSummary(
+    arch: Int,
+    isUpdate: Boolean = false,
+    remoteVersion: String? = null,
+): String {
+    if (isUpdate) {
+        val versionSuffix = remoteVersion?.takeIf { it.isNotBlank() }?.let { "至 $it" }.orEmpty()
+        return "正在校验并更新骁龙 NPU 运行库$versionSuffix，已为最新的文件将自动跳过"
+    }
+    val sizes = npuFileSizes(arch)
+    val total = sizes.sumOf { (_, size) -> size ?: return "骁龙 NPU 加速需要下载以下资源" }
     return "骁龙 NPU 加速需要下载以下资源(约 ${formatBytes(total)})"
 }
 

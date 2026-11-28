@@ -41,8 +41,11 @@ import androidx.compose.material.icons.filled.ExpandLess as Md3eExpandLess
 import androidx.compose.material.icons.filled.ExpandMore as Md3eExpandMore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults as Md3eButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -113,6 +116,7 @@ import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import kotlinx.coroutines.launch
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
@@ -121,6 +125,7 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults as MiuixTextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -136,6 +141,11 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private enum class RecognitionPrivacyAction {
+    ONLINE_RECOGNITION,
+    NPU_DOWNLOAD,
+}
 
 @Composable
 fun RecognitionSettingsContent(
@@ -189,6 +199,10 @@ fun RecognitionSettingsContent(
         mutableStateOf(TextFieldValue(savedKey, TextRange(savedKey.length)))
     }
     var apiKeyVisible by remember { mutableStateOf(false) }
+    var privacyAccepted by remember {
+        mutableStateOf(PrivacyConsent.isCurrentPolicyAccepted(preferences))
+    }
+    var pendingPrivacyAction by remember { mutableStateOf<RecognitionPrivacyAction?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     val modelDirectory = rememberOnlineRecognitionModels(
         provider = provider,
@@ -196,26 +210,21 @@ fun RecognitionSettingsContent(
         customBaseUrl = customBaseUrl.text,
         apiKey = apiKeyInput.text,
         enabled = recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
-            PrivacyConsent.isCurrentPolicyAccepted(preferences),
+            privacyAccepted,
     )
 
     // NPU 加速状态
     var npuEnabled by remember { mutableStateOf(NpuAccelerator.isEnabled(context)) }
     var npuCapability by remember { mutableStateOf<NpuCapability?>(null) }
     var npuDeviceInfo by remember { mutableStateOf<NpuDeviceQuery.Info?>(null) }
-    /**
-     * 本机 HTP 架构 —— 全局唯一入口 [NpuSupport.resolveHtpArch] 的结论(白名单优先,
-     * 设备自报兜底)。**下载、就绪判定与界面显示都必须用这个值**:
-     * 设备自报([NpuDeviceQuery.Info.htpArch])在多套 Skel 并存的真机上会随目录列举顺序
-     * 漂移(实测 SM8475 报 v68,而白名单/detect 要的是 v69),直接拿它去下载会出现
-     * "文件已下载却永远提示未下载"的死循环。
-     *
-     * 键在 npuDeviceInfo 上:resolveHtpArch 会读系统属性,不能每次重组都调用。
-     */
+    // 下载和界面显示都使用白名单架构。设备自报的架构用于诊断。
     val npuArch = remember(npuDeviceInfo) { NpuSupport.resolveHtpArch(npuDeviceInfo) }
+    val npuChecked = npuEnabled && npuCapability?.supported == true
     var showNpuDownloadSheet by remember { mutableStateOf(false) }
+    var npuSheetIsUpdate by remember { mutableStateOf(false) }
     var npuDownloadProgress by remember { mutableStateOf<List<NpuModelDownloader.FileProgress>>(emptyList()) }
     var npuDownloading by remember { mutableStateOf(false) }
+    var npuUpdateResult by remember { mutableStateOf<NpuModelDownloader.UpdateCheckResult?>(null) }
 
     // 查询 NPU 设备信息
     LaunchedEffect(Unit) {
@@ -223,21 +232,104 @@ fun RecognitionSettingsContent(
         npuCapability = NpuSupport.detect(context)
     }
 
-    // NPU 下载完成后的处理
-    LaunchedEffect(npuDownloadProgress, npuDownloading) {
-        if (npuDownloading && npuDownloadProgress.isNotEmpty()) {
-            val allDone = npuDownloadProgress.all {
-                it.status == NpuModelDownloader.FileProgress.Status.DONE ||
-                    it.status == NpuModelDownloader.FileProgress.Status.SKIPPED
-            }
-            if (allDone) {
+    // 进入识别方式页面且开启 NPU 开关时，若已同意用户协议则自动比对本地与远端 manifest.json 的 MD5；
+    // 未同意协议时不检查更新。
+    LaunchedEffect(recognitionMode, npuChecked, npuArch, privacyAccepted) {
+        if (recognitionMode == OnlineRecognitionPreferences.MODE_OFFLINE &&
+            npuChecked &&
+            npuArch != null &&
+            privacyAccepted
+        ) {
+            npuUpdateResult = NpuModelDownloader(context).checkRuntimeUpdate(npuArch)
+        } else {
+            npuUpdateResult = null
+        }
+    }
+
+    fun startNpuDownload(isUpdate: Boolean) {
+        val arch = npuArch ?: return
+        if (npuDownloading) return
+        npuSheetIsUpdate = isUpdate
+        showNpuDownloadSheet = true
+        npuDownloading = true
+        npuDownloadProgress = emptyList()
+        val downloader = NpuModelDownloader(context)
+        downloader.onProgress = { progressList ->
+            // 回调来自 IO 线程,Compose state 必须在主线程写入
+            mainHandler.post { npuDownloadProgress = progressList }
+        }
+        scope.launch {
+            try {
+                val result = downloader.download(
+                    arch = arch,
+                    baseUrl = NpuModelDownloader.DEFAULT_BASE_URL,
+                    manifest = npuUpdateResult?.manifest,
+                    forceUpdate = isUpdate,
+                )
+                when (result) {
+                    is NpuModelDownloader.Result.Success -> {
+                        Log.i("NpuDownload", "下载成功: ${result.files.size} 个文件")
+                        npuDownloading = false
+                        val cap = NpuSupport.detect(context)
+                        npuCapability = cap
+                        if (cap.supported) {
+                            NpuAccelerator.setEnabled(context, true)
+                            npuEnabled = true
+                        }
+                        if (isUpdate) {
+                            npuUpdateResult = npuUpdateResult?.copy(
+                                hasUpdate = false,
+                                outdatedFiles = emptyList(),
+                                error = null,
+                            ) ?: NpuModelDownloader.UpdateCheckResult(
+                                hasUpdate = false,
+                                remoteVersion = null,
+                                manifest = null,
+                                outdatedFiles = emptyList(),
+                            )
+                            showNpuDownloadSheet = false
+                            Toast.makeText(context, "NPU 运行库已更新完成", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showNpuDownloadSheet = false
+                        }
+                    }
+                    is NpuModelDownloader.Result.Failed -> {
+                        Log.e("NpuDownload", "下载失败: ${result.errors}")
+                        npuDownloading = false
+                        Toast.makeText(
+                            context,
+                            if (isUpdate) {
+                                "NPU 运行库更新失败：${result.errors.firstOrNull() ?: "未知错误"}"
+                            } else {
+                                "NPU 资源下载失败：${result.errors.firstOrNull() ?: "未知错误"}"
+                            },
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    NpuModelDownloader.Result.Cancelled -> {
+                        npuDownloading = false
+                        Toast.makeText(
+                            context,
+                            if (isUpdate) "已取消 NPU 运行库更新" else "已取消 NPU 资源下载",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e("NpuDownload", "下载异常", t)
                 npuDownloading = false
-                // 重新检测能力
-                val cap = NpuSupport.detect(context)
-                npuCapability = cap
-                if (cap.supported) {
-                    NpuAccelerator.setEnabled(context, true)
-                    npuEnabled = true
+                Toast.makeText(
+                    context,
+                    if (isUpdate) {
+                        "NPU 运行库更新失败：${t.message ?: t.javaClass.simpleName}"
+                    } else {
+                        "NPU 资源下载失败：${t.message ?: t.javaClass.simpleName}"
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                if (npuDownloadProgress.isEmpty()) {
+                    npuDownloading = false
                 }
             }
         }
@@ -271,6 +363,7 @@ fun RecognitionSettingsContent(
         if (mode == OnlineRecognitionPreferences.MODE_ONLINE &&
             !PrivacyConsent.isCurrentPolicyAccepted(preferences)
         ) {
+            pendingPrivacyAction = RecognitionPrivacyAction.ONLINE_RECOGNITION
             showPrivacyDialog = true
             return
         }
@@ -338,7 +431,14 @@ fun RecognitionSettingsContent(
                     NpuStatusCode.RUNTIME_NOT_DOWNLOADED,
                     NpuStatusCode.HTP_ARCH_LIB_MISSING,
                     NpuStatusCode.MODEL_NOT_FOUND -> {
-                        showNpuDownloadSheet = true
+                        if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
+                            pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
+                            showPrivacyDialog = true
+                        } else {
+                            npuSheetIsUpdate = false
+                            npuDownloadProgress = emptyList()
+                            showNpuDownloadSheet = true
+                        }
                     }
                     else -> {
                         npuCapability = cap
@@ -348,6 +448,15 @@ fun RecognitionSettingsContent(
         } else {
             NpuAccelerator.setEnabled(context, false)
             npuEnabled = false
+        }
+    }
+
+    val showNpuUpdateButton = privacyAccepted && npuChecked && npuUpdateResult?.hasUpdate == true
+
+    val onNpuUpdateClick: () -> Unit = {
+        performHaptic()
+        if (showNpuUpdateButton) {
+            startNpuDownload(isUpdate = true)
         }
     }
 
@@ -362,11 +471,14 @@ fun RecognitionSettingsContent(
                 availableModels = modelDirectory.models,
                 apiKeyInput = apiKeyInput,
                 apiKeyVisible = apiKeyVisible,
-                npuEnabled = npuEnabled,
+                npuEnabled = npuChecked,
                 npuCapability = npuCapability,
                 npuDeviceInfo = npuDeviceInfo,
                 npuArch = npuArch,
+                showNpuUpdateButton = showNpuUpdateButton,
+                npuRemoteVersion = npuUpdateResult?.remoteVersion,
                 onNpuEnabledChange = onNpuEnabledChange,
+                onNpuUpdateClick = onNpuUpdateClick,
                 onModeSelected = ::setMode,
                 onProviderSelected = ::setProvider,
                 onModelSelected = ::setModel,
@@ -451,11 +563,14 @@ fun RecognitionSettingsContent(
                 onApiKeyVisibilityChange = { apiKeyVisible = !apiKeyVisible },
                 canPasteApiKey = clipboardManager::hasPrimaryClip,
                 onPasteApiKey = ::pasteApiKey,
-                npuEnabled = npuEnabled,
+                npuEnabled = npuChecked,
                 npuCapability = npuCapability,
                 npuDeviceInfo = npuDeviceInfo,
                 npuArch = npuArch,
+                showNpuUpdateButton = showNpuUpdateButton,
+                npuRemoteVersion = npuUpdateResult?.remoteVersion,
                 onNpuEnabledChange = onNpuEnabledChange,
+                onNpuUpdateClick = onNpuUpdateClick,
                 performHaptic = performHaptic,
                 onNavigateToPromptEditor = onNavigateToPromptEditor,
             )
@@ -463,93 +578,77 @@ fun RecognitionSettingsContent(
         }
     }
 
-    // NPU 下载 BottomSheet
+    // NPU 下载/更新 BottomSheet
     NpuDownloadSheet(
         show = showNpuDownloadSheet,
         isMiuix = isMiuix,
-        // 与 detect() / 下载口径同源的白名单架构;`?: 75` 是不可达的防御性兜底
-        // (resolveHtpArch 为 null 时 detect() 早已判定不可用,开关根本开不起来)。
-        arch = npuArch ?: 75,
+        arch = npuArch,
         progress = npuDownloadProgress,
         isDownloading = npuDownloading,
+        isUpdate = npuSheetIsUpdate,
+        remoteVersion = npuUpdateResult?.remoteVersion,
         onDownload = {
-            npuDownloading = true
-            npuDownloadProgress = emptyList()
-            val downloader = NpuModelDownloader(context)
-            downloader.onProgress = { progressList ->
-                // 回调来自 IO 线程,Compose state 必须在主线程写入
-                mainHandler.post { npuDownloadProgress = progressList }
-            }
-            scope.launch {
-                try {
-                    val result = downloader.download(
-                        // 同 Sheet 的 arch:必须用白名单结论,否则会下载到错架构的库。
-                        // `?: 75` 同为不可达的防御性兜底。
-                        arch = npuArch ?: 75,
-                        baseUrl = "https://badnng.dpdns.org/https://raw.githubusercontent.com/badnng/Hyper-pick-up-code/refs/heads/Dev",
-                    )
-                    when (result) {
-                        is NpuModelDownloader.Result.Success -> {
-                            Log.i("NpuDownload", "下载成功: ${result.files.size} 个文件")
-                        }
-                        is NpuModelDownloader.Result.Failed -> {
-                            Log.e("NpuDownload", "下载失败: ${result.errors}")
-                            npuDownloading = false
-                            Toast.makeText(
-                                context,
-                                "NPU 资源下载失败：${result.errors.firstOrNull() ?: "未知错误"}",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                        NpuModelDownloader.Result.Cancelled -> {
-                            npuDownloading = false
-                            Toast.makeText(context, "已取消 NPU 资源下载", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.e("NpuDownload", "下载异常", t)
-                    npuDownloading = false
-                    Toast.makeText(
-                        context,
-                        "NPU 资源下载失败：${t.message ?: t.javaClass.simpleName}",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } finally {
-                    // 兜底复位:全部成功时由 npuDownloadProgress 的 LaunchedEffect 负责收尾,
-                    // 这里只清理"没有进度可判定"的卡死状态(如 download() 自身抛异常)。
-                    if (npuDownloadProgress.isEmpty()) {
-                        npuDownloading = false
-                    }
-                }
+            if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
+                pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
+                showNpuDownloadSheet = false
+                showPrivacyDialog = true
+            } else {
+                startNpuDownload(isUpdate = npuSheetIsUpdate)
             }
         },
         onDismiss = {
-            showNpuDownloadSheet = false
-            npuDownloading = false
+            if (!npuDownloading) {
+                showNpuDownloadSheet = false
+            }
         },
     )
 
     PrivacyConsentBottomSheet(
         show = showPrivacyDialog,
         isMiuix = isMiuix,
-        title = "启用在线识别",
+        title = when (pendingPrivacyAction) {
+            RecognitionPrivacyAction.NPU_DOWNLOAD -> "下载 NPU 加速资源"
+            else -> "启用在线识别"
+        },
         onDismiss = {
             performHaptic()
+            pendingPrivacyAction = null
             showPrivacyDialog = false
         },
         onConfirm = {
             performHaptic()
             PrivacyConsent.accept(preferences)
-            preferences.edit()
-                .putString(
-                    OnlineRecognitionPreferences.MODE_KEY,
-                    OnlineRecognitionPreferences.MODE_ONLINE,
-                )
-                .apply()
-            recognitionMode = OnlineRecognitionPreferences.MODE_ONLINE
+            privacyAccepted = true
+            val action = pendingPrivacyAction
+            pendingPrivacyAction = null
             showPrivacyDialog = false
+            when (action) {
+                RecognitionPrivacyAction.NPU_DOWNLOAD -> {
+                    npuSheetIsUpdate = false
+                    npuDownloadProgress = emptyList()
+                    showNpuDownloadSheet = true
+                }
+                else -> {
+                    preferences.edit()
+                        .putString(
+                            OnlineRecognitionPreferences.MODE_KEY,
+                            OnlineRecognitionPreferences.MODE_ONLINE,
+                        )
+                        .apply()
+                    recognitionMode = OnlineRecognitionPreferences.MODE_ONLINE
+                }
+            }
         },
     )
+}
+
+private fun npuUpdateButtonLabel(remoteVersion: String?): String =
+    remoteVersion?.takeIf { it.isNotBlank() }?.let { "更新运行库 ($it)" } ?: "更新运行库"
+
+private fun npuAccelerationSummary(arch: Int?, capability: NpuCapability?): String = when {
+    arch != null -> "使用高通 Hexagon NPU 加速文字检测"
+    capability == null -> "正在检测设备支持情况"
+    else -> capability.message
 }
 
 @Composable
@@ -596,7 +695,10 @@ private fun MiuixRecognitionSettingsSections(
      * 不用 [NpuDeviceQuery.Info.htpArch] 显示,否则界面会报设备自报的错架构(真机 SM8475 报 v68)。
      */
     npuArch: Int?,
+    showNpuUpdateButton: Boolean,
+    npuRemoteVersion: String?,
     onNpuEnabledChange: (Boolean) -> Unit,
+    onNpuUpdateClick: () -> Unit,
     onModeSelected: (String) -> Unit,
     onProviderSelected: (OnlineRecognitionProvider) -> Unit,
     onModelSelected: (OnlineRecognitionModel) -> Unit,
@@ -650,7 +752,7 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         MiuixText(
-                            text = "使用高通 Hexagon NPU 加速文字检测,识别更快更省电",
+                            text = npuAccelerationSummary(npuArch, npuCapability),
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(top = 2.dp),
@@ -658,6 +760,7 @@ private fun MiuixRecognitionSettingsSections(
                     }
                     MiuixSwitch(
                         checked = npuEnabled,
+                        enabled = npuArch != null,
                         onCheckedChange = { checked ->
                             onNpuEnabledChange(checked)
                         },
@@ -678,11 +781,10 @@ private fun MiuixRecognitionSettingsSections(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         NpuDeviceInfoRow("设备型号", Build.MODEL ?: "未知")
-                        NpuDeviceInfoRow("处理器", npuDeviceInfo?.socModel ?: "未知")
+                        NpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                         NpuDeviceInfoRow(
                             "NPU 架构",
-                            // 白名单结论优先(与下载/就绪判定一致);仅在它为 null 时才退回设备自报
-                            (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
+                            npuArch?.let { "Hexagon HTP v$it" }
                                 ?: "未识别",
                         )
                         NpuDeviceInfoRow(
@@ -696,6 +798,18 @@ private fun MiuixRecognitionSettingsSections(
                         )
                     }
                 }
+            }
+            if (showNpuUpdateButton) {
+                MiuixTextButton(
+                    text = npuUpdateButtonLabel(npuRemoteVersion),
+                    onClick = onNpuUpdateClick,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp)
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                )
             }
         }
     }
@@ -931,6 +1045,7 @@ private fun MiuixProviderDropdown(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eRecognitionSettings(
     recognitionMode: String,
@@ -959,7 +1074,10 @@ private fun Md3eRecognitionSettings(
     npuDeviceInfo: NpuDeviceQuery.Info?,
     /** 展示用的 HTP 架构(白名单口径),见 Miuix 版的同名参数说明。 */
     npuArch: Int?,
+    showNpuUpdateButton: Boolean,
+    npuRemoteVersion: String?,
     onNpuEnabledChange: (Boolean) -> Unit,
+    onNpuUpdateClick: () -> Unit,
     performHaptic: () -> Unit,
     onNavigateToPromptEditor: () -> Unit,
 ) {
@@ -1002,7 +1120,7 @@ private fun Md3eRecognitionSettings(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "使用高通 Hexagon NPU 加速文字检测，识别更快更省电",
+                                text = npuAccelerationSummary(npuArch, npuCapability),
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 2.dp),
@@ -1010,6 +1128,7 @@ private fun Md3eRecognitionSettings(
                         }
                         Switch(
                             checked = npuEnabled,
+                            enabled = npuArch != null,
                             onCheckedChange = { checked -> onNpuEnabledChange(checked) },
                         )
                     }
@@ -1028,11 +1147,10 @@ private fun Md3eRecognitionSettings(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Md3eNpuDeviceInfoRow("设备型号", Build.MODEL ?: "未知")
-                            Md3eNpuDeviceInfoRow("处理器", npuDeviceInfo?.socModel ?: "未知")
+                            Md3eNpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                             Md3eNpuDeviceInfoRow(
                                 "NPU 架构",
-                                // 白名单结论优先(与下载/就绪判定一致);仅在它为 null 时才退回设备自报
-                                (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
+                                npuArch?.let { "Hexagon HTP v$it" }
                                     ?: "未识别",
                             )
                             Md3eNpuDeviceInfoRow(
@@ -1045,6 +1163,17 @@ private fun Md3eRecognitionSettings(
                                 maxLines = 3,
                             )
                         }
+                    }
+                }
+                if (showNpuUpdateButton) {
+                    Button(
+                        onClick = onNpuUpdateClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shapes = Md3eButtonDefaults.shapes(),
+                    ) {
+                        Text(npuUpdateButtonLabel(npuRemoteVersion))
                     }
                 }
             }

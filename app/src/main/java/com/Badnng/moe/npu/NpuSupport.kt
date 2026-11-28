@@ -85,6 +85,29 @@ internal data class SnapdragonEntry(
     val htpArch: Int,
 )
 
+internal class NpuDeviceIdentity(
+    val socModel: String?,
+    val platform: String?,
+    val socManufacturer: String?,
+    val hardware: String?,
+    val board: String?,
+) {
+    private val declaredVendor = socManufacturer?.trim()
+        ?.takeUnless { it.isEmpty() || it.equals("unknown", ignoreCase = true) }
+
+    val isQualcomm = declaredVendor?.let(::isQualcommName)
+        ?: listOf(hardware, board, platform).any(::isQualcommName)
+
+    val supportedSoc: SnapdragonEntry?
+        get() = if (isQualcomm) NpuSupport.matchWhitelist(socModel, platform) else null
+
+    private fun isQualcommName(value: String?): Boolean {
+        val name = value?.trim().orEmpty()
+        return name.equals("qti", ignoreCase = true) ||
+            name.contains("qcom", ignoreCase = true) || name.contains("qualcomm", ignoreCase = true)
+    }
+}
+
 /**
  * 高通 Hexagon NPU(QNN HTP 后端)可用性探测。
  *
@@ -93,10 +116,14 @@ internal data class SnapdragonEntry(
  * → det 模型文件是否存在。
  *
  * 白名单只覆盖骁龙 8 系移动平台(865/870/888/8 Gen 1/8+ Gen 1/8 Gen 2/8 Gen 3/
- * 8s Gen 3/8 Elite/8s Gen 4/8 Elite Gen 5)。7 系、6 系、4 系、XR、车机、X Elite 等
+ * 8s Gen 3/8 Elite/8s Gen 4/8 Gen 5/8 Elite Gen 5/8 Elite Gen 6/8 Elite Extreme Gen 6)。
+ * 7 系、6 系、4 系、XR、车机、X Elite 等
  * 一律视为不支持,即使它们同样带有 Hexagon NPU。
  */
 object NpuSupport {
+
+    internal const val HTP_V85 = 85
+    private val QUALCOMM_SOC_NUMBER = Regex("^(?:SM|MSM|SDM|SDA|QCS|QCM|QRB|SC|SA|SXR)\\d+")
 
     /** 白名单表。注意同一 HTP 架构会对应多个 SoC 型号。 */
     private val WHITELIST: List<SnapdragonEntry> = listOf(
@@ -155,10 +182,35 @@ object NpuSupport {
             htpArch = 79,
         ),
         SnapdragonEntry(
-            socModels = listOf("SM8850", "SM8850-AB", "SM8845"),
-            platformCodenames = listOf("sunrise2", "canoe"),
+            socModels = listOf("SM8845"),
+            platformCodenames = emptyList(),
+            marketingName = "骁龙 8 Gen 5",
+            htpArch = 81,
+        ),
+        SnapdragonEntry(
+            socModels = listOf("SM8850"),
+            platformCodenames = listOf("sunrise2"),
             marketingName = "骁龙 8 Elite Gen 5",
             htpArch = 81,
+        ),
+        // 两款 Gen 5 共用 canoe，只有平台代号时按系列识别。
+        SnapdragonEntry(
+            socModels = emptyList(),
+            platformCodenames = listOf("canoe"),
+            marketingName = "骁龙 8 Gen 5 系列",
+            htpArch = 81,
+        ),
+        SnapdragonEntry(
+            socModels = listOf("SM8950"),
+            platformCodenames = emptyList(),
+            marketingName = "骁龙 8 Elite Gen 6",
+            htpArch = 85,
+        ),
+        SnapdragonEntry(
+            socModels = listOf("SM8975"),
+            platformCodenames = emptyList(),
+            marketingName = "骁龙 8 Elite Extreme Gen 6",
+            htpArch = 85,
         ),
     )
 
@@ -197,7 +249,7 @@ object NpuSupport {
      * ```
      *
      * ORT 检测到该变量已存在就会**沿用它**,于是 DSP 加载的是**系统自带那份** Skel,
-     * 其版本与 APK 内的 host 侧 `qnn-runtime 2.50` 不一致,导致:
+     * 其版本与外载的 QNN 主机侧库不一致。在 QAIRT 2.50 的真机验证中，这会导致:
      *
      * ```
      * QNN SetupBackend failed  Failed to create device.
@@ -254,23 +306,34 @@ object NpuSupport {
     /**
      * 把"逻辑路径"解析成实际可读路径,支持**按需下载**:
      *
-     * 先在应用私有目录里找同名文件(下载下来的模型放这里,例如
-     * `filesDir/models/npu/det_ctx.onnx`),找不到再回落到 assets。
+     * 先在应用私有目录里找模型文件,找不到再回落到 assets。
      * 返回 null 表示两处都没有。
      *
      * 于是"内置"与"下载"用的是同一套路径约定,切换不需要改代码。
      */
-    fun resolveModelPath(context: Context, filePath: String): String? {
+    fun resolveModelPath(context: Context, filePath: String, expectedBytes: Long? = null): String? {
         val downloaded = File(context.applicationContext.filesDir, filePath)
-        if (downloaded.isFile && downloaded.length() > 0) return downloaded.absolutePath
+        if (downloaded.isFile) {
+            val bytes = downloaded.length()
+            if (bytes > 0 && (expectedBytes == null || bytes == expectedBytes)) return downloaded.absolutePath
+        }
         return if (assetExists(context, filePath)) filePath else null
+    }
+
+    internal fun detCtxRelativePath(arch: Int): String = "$NPU_MODEL_DIR/ctx/$arch/$DET_CTX_NAME"
+
+    internal fun detCtxRemotePath(arch: Int): String = "qnn-runtime/V$arch/$DET_CTX_NAME"
+
+    private fun resolveDetModel(context: Context, arch: Int): String? {
+        val expectedBytes = if (arch == HTP_V85) NpuLibLoader.archFileSizes(arch)?.detCtx else null
+        return resolveModelPath(context, detCtxRelativePath(arch), expectedBytes)
     }
 
     /**
      * det 的 EPContext 模型文件路径(私有目录优先,assets 兜底)。
      */
     fun detCtxPath(context: Context, arch: Int): String? =
-        resolveModelPath(context, "$NPU_MODEL_DIR/ctx/$arch/$DET_CTX_NAME")
+        if (resolveHtpArch() == arch) resolveDetModel(context, arch) else null
 
     /**
      * **模型指纹** = 模型字节的 `sha256` 前 6 字节(12 位小写十六进制)。
@@ -308,15 +371,7 @@ object NpuSupport {
      * ## 仓库走 ctx-only,文件名固定,不带指纹
      *
      * 与 demo 不同,澎湃记**不做端侧编译**(不打包 `libQnnHtpPrepare.so`,省 79.81 MB),
-     * 分发下来的 ctx 就是最终产物、也就是"模型"本身,文件名固定为
-     * `<model>_ctx.onnx`,由 [resolveModelPath] 统一解析:
-     *
-     * - 下载到 `filesDir/models/npu/ctx/<arch>/<model>_ctx.onnx` → 返回**绝对路径**
-     * - 或内置在 `assets/models/npu/ctx/<arch>/<model>_ctx.onnx` → 返回**相对 assets 路径**
-     * - 两处都没有 → 返回 null
-     *
-     * 因此 `model = "det"` 命中的就是 [detCtxPath];`model = "rec"` 目前没有对应文件,
-     * 返回 null(rec 固定在 CPU,不需要 NPU 模型)。
+     * 分发下来的检测 ctx 由 [detCtxPath] 按 HTP 架构解析。
      *
      * 注意:**这里绝不能让调用方再去触发端侧编译** —— 加载 ctx 时若带着已存在的
      * 同名文件走 `ep.context_enable=1`,ORT 会报
@@ -329,7 +384,11 @@ object NpuSupport {
      */
     @Suppress("UNUSED_PARAMETER")
     fun installedCtxPath(context: Context, arch: Int, model: String, shapeKey: String? = null): String? =
-        resolveModelPath(context, "$NPU_MODEL_DIR/ctx/$arch/${model}_ctx.onnx")
+        if (model == "det") {
+            detCtxPath(context, arch)
+        } else {
+            resolveModelPath(context, "$NPU_MODEL_DIR/ctx/$arch/${model}_ctx.onnx")
+        }
 
     /**
      * 探测本机 + 本包能否启用 NPU。
@@ -338,25 +397,23 @@ object NpuSupport {
      * @param requireModel 是否要求 det 模型文件已存在。
      */
     fun detect(context: Context, requireModel: Boolean = true): NpuCapability {
-        val socModel = readSocModel()
-        val platform = readPlatformCodename()
-        val hardware = (Build.HARDWARE ?: "").lowercase(Locale.ROOT)
-        val manufacturer = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
-        val board = (Build.BOARD ?: "").lowercase(Locale.ROOT)
+        val device = readDeviceIdentity()
+        val socModel = device.socModel
+        val platform = device.platform
 
         // 1) 是否高通平台
-        val qualcommSignals = listOf(manufacturer, hardware, board, platform ?: "")
-            .any { it.contains("qcom") || it.contains("qualcomm") }
-        if (!qualcommSignals) {
+        if (!device.isQualcomm) {
             return NpuCapability.of(
                 status = NpuStatusCode.NOT_QUALCOMM,
-                message = "本机不是高通骁龙平台,NPU 加速不可用",
-                detail = "manufacturer=$manufacturer hardware=$hardware board=$board platform=$platform",
+                message = "NPU 加速仅支持白名单内的高通骁龙平台",
+                detail = "socManufacturer=${device.socManufacturer} hardware=${device.hardware} " +
+                    "board=${device.board} platform=$platform",
+                socModel = socModel,
             )
         }
 
         // 2) 白名单匹配
-        val matched = matchWhitelist(socModel, platform)
+        val matched = device.supportedSoc
         if (matched == null) {
             val unknown = socModel.isNullOrBlank() && platform.isNullOrBlank()
             return NpuCapability.of(
@@ -366,7 +423,7 @@ object NpuSupport {
                 } else {
                     "当前 SoC(${socModel ?: platform})不在骁龙 8 系支持白名单内,NPU 加速不可用"
                 },
-                detail = "socModel=$socModel platform=$platform hardware=$hardware",
+                detail = "socModel=$socModel platform=$platform hardware=${device.hardware}",
                 socModel = socModel,
             )
         }
@@ -419,18 +476,15 @@ object NpuSupport {
         }
 
         // 6) det 模型文件(EPContext)是否存在
-        if (requireModel) {
-            val hasDet = detCtxPath(context, arch) != null
-            if (!hasDet) {
-                return NpuCapability.of(
-                    status = NpuStatusCode.MODEL_NOT_FOUND,
-                    message = "缺少 NPU det 模型文件(det_ctx.onnx)",
-                    detail = "请先下载 det_ctx.onnx 到 filesDir/$NPU_MODEL_DIR/ctx/$arch/",
-                    socModel = socModel,
-                    socName = socName,
-                    htpArch = arch,
-                )
-            }
+        if (requireModel && resolveDetModel(context, arch) == null) {
+            return NpuCapability.of(
+                status = NpuStatusCode.MODEL_NOT_FOUND,
+                message = "缺少 NPU det 模型文件(det_ctx.onnx)",
+                detail = "请先下载 filesDir/${detCtxRelativePath(arch)}",
+                socModel = socModel,
+                socName = socName,
+                htpArch = arch,
+            )
         }
 
         return NpuCapability.of(
@@ -446,8 +500,7 @@ object NpuSupport {
     /**
      * 由 SoC 型号 / 平台代号反查 HTP 架构(**白名单口径**)。
      *
-     * 供 [NpuDeviceQuery] 在"设备直查失败"时兜底,也是 [resolveHtpArch] 的第一来源。
-     * 表外机型返回 null。
+     * 供 [NpuDeviceQuery] 补充诊断信息。表外机型返回 null。
      */
     fun htpArchForSoc(socModel: String?, platform: String?): Int? =
         matchWhitelist(socModel, platform)?.htpArch
@@ -455,65 +508,44 @@ object NpuSupport {
     /**
      * 解析本机 HTP 架构 —— **全局唯一入口**。
      *
-     * 优先白名单(与 [detect] 的结论、以及 QNN provider 的 `htp_arch` 选项同源),
-     * 只有白名单查不到时才回落到设备自报(表外机型/诊断场景)。
-     *
-     * ⚠️ 绝不要直接用 [NpuDeviceQuery.query] 的 htpArch 去决定下载哪个架构的库:
-     * 真机实测(SM8475)设备里可能同时存在多套 Skel(v68 遗留 + v69 本体),
-     * 目录列举顺序会让结论随机化,与 [detect] 的白名单结论不一致 ——
-     * 表现为"文件已下载却永远提示未下载"的死循环。
+     * 与 [detect] 共用设备识别与 SoC 白名单。设备自报的 Skel 架构供诊断参考。
      *
      * @param deviceInfo 已经查过的设备信息(可选)。传入可复用已有证据,并让
-     *        "白名单与设备自报不一致"的诊断日志一并打出;传 null 时只在确实需要
-     *        回落到设备自报时才真的去查一次。
-     * @return 本机 HTP 架构号;白名单与设备自报都给出不了一致结论时返回 null
+     *        "白名单与设备自报不一致"的诊断日志一并打出。
+     * @return 白名单内的 HTP 架构号，设备未获支持时返回 null。
      */
     fun resolveHtpArch(deviceInfo: NpuDeviceQuery.Info? = null): Int? {
-        val whitelist = matchWhitelist(readSocModel(), readPlatformCodename())?.htpArch
-        if (whitelist != null) {
-            // 白名单命中,但设备里找不到该架构的 Skel:多半是 ROM 只留了遗留库,
-            // 或证据被 SELinux 挡住。**仍以白名单为准**(与 detect() 同源),
-            // 只补一条可检索的日志,便于真机排查。
-            val deviceArches = deviceInfo
-                ?.archEvidence
-                ?.filter { it.authoritative }
-                ?.map { it.arch }
-                ?.distinct()
-                .orEmpty()
-            if (deviceArches.isNotEmpty() && whitelist !in deviceArches) {
-                val evidenceText = deviceInfo
-                    ?.archEvidence
-                    ?.joinToString { "v${it.arch}[${it.kind}]" }
-                    .orEmpty()
+        val arch = readDeviceIdentity().supportedSoc?.htpArch ?: return null
+        if (deviceInfo != null) {
+            val deviceArches = deviceInfo.archEvidence
+                .filter { it.authoritative }
+                .map { it.arch }
+                .distinct()
+            if (deviceArches.isNotEmpty() && arch !in deviceArches) {
+                val evidenceText = deviceInfo.archEvidence.joinToString { "v${it.arch}[${it.kind}]" }
                 Log.w(
                     TAG,
-                    "架构证据不一致:白名单 v$whitelist,设备自报 $deviceArches —— " +
+                    "架构证据不一致:白名单 v$arch,设备自报 $deviceArches —— " +
                         "以白名单为准;证据=$evidenceText",
                 )
             }
-            return whitelist
         }
-        // 表外机型:只能信设备自报。存在多个权威架构时拒绝猜(singleOrNull),
-        // 让调用方拿到 null 而不是一个随目录顺序漂移的答案。
-        return (deviceInfo ?: NpuDeviceQuery.query())
-            .archEvidence
-            .filter { it.authoritative }
-            .map { it.arch }
-            .distinct()
-            .singleOrNull()
+        return arch
     }
 
     // ------------------------------------------------------------------ 内部实现
 
-    private fun matchWhitelist(socModel: String?, platform: String?): SnapdragonEntry? {
+    internal fun matchWhitelist(socModel: String?, platform: String?): SnapdragonEntry? {
         val normalizedSoc = socModel?.uppercase(Locale.ROOT)?.trim()
         if (!normalizedSoc.isNullOrEmpty()) {
-            // 去掉厂商后缀后按前缀匹配,兼容 SM8650P / SM8650-AB / SM8650X 这类变体
+            // 兼容带连字符的型号后缀，例如 SM8650-AB。
             WHITELIST.firstOrNull { entry ->
                 entry.socModels.any { candidate ->
                     normalizedSoc == candidate || normalizedSoc.startsWith("$candidate-")
                 }
             }?.let { return it }
+            val modelNumber = QUALCOMM_SOC_NUMBER.find(normalizedSoc)?.value
+            if (modelNumber != null && WHITELIST.none { modelNumber in it.socModels }) return null
         }
         val normalizedPlatform = platform?.lowercase(Locale.ROOT)?.trim()
         if (!normalizedPlatform.isNullOrEmpty()) {
@@ -523,6 +555,14 @@ object NpuSupport {
         }
         return null
     }
+
+    private fun readDeviceIdentity() = NpuDeviceIdentity(
+        socModel = readSocModel(),
+        platform = readPlatformCodename(),
+        socManufacturer = Build.SOC_MANUFACTURER ?: readSystemProperty("ro.soc.manufacturer"),
+        hardware = Build.HARDWARE,
+        board = Build.BOARD,
+    )
 
     /**
      * 读取 SoC 型号。来源按可靠性排序:

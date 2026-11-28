@@ -126,8 +126,7 @@ class NpuIdleReleaseReuseTest {
         try {
             runBlocking {
                 // ================= RUN A:建立 NPU 基线 =================
-                // 先解析 HTP 架构(唯一决策入口:白名单优先、设备自报兜底),
-                // 架构解析不出来说明本机不该有 NPU,属于环境不满足 → 跳过而非判失败。
+                // 先确定本机 HTP 架构。设备未获支持时跳过真机验证。
                 arch = NpuSupport.resolveHtpArch(NpuDeviceQuery.query())
                 Log.i(TAG, "RUN A 前置: resolved HTP arch=$arch")
 

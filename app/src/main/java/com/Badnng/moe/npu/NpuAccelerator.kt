@@ -217,7 +217,7 @@ object NpuAccelerator {
      * 这个方法幂等:重复调用不会重复初始化。
      *
      * @param context 任意 Context
-     * @param arch 本机 HTP 架构号(由 [NpuSupport.detect] 或 [NpuDeviceQuery.query] 得出)
+     * @param arch 由 [NpuSupport.resolveHtpArch] 确认的本机 HTP 架构号
      * @return true 表示 NPU 可用,false 表示应降级为 CPU
      */
     suspend fun tryInitNpu(context: Context, arch: Int): Boolean = initMutex.withLock {
@@ -228,44 +228,34 @@ object NpuAccelerator {
             Log.w(TAG, "跳过 NPU 初始化:$UNUSABLE_LOG_SUFFIX(无需重试,重启应用可恢复)")
             return@withLock false
         }
-        if (initAttempted) {
-            return@withLock npuActive
-        }
-
-        initAttempted = true
-        lastInitError = null
-
         try {
             val appContext = context.applicationContext
+            val capability = NpuSupport.detect(appContext)
+            if (!capability.supported || capability.htpArch != arch) {
+                npuActive = false
+                initAttempted = false
+                lastInitError = if (capability.supported) {
+                    "请求的 HTP v$arch 与本机 HTP v${capability.htpArch} 不一致"
+                } else {
+                    capability.message
+                }
+                Log.w(TAG, "NPU 初始化失败: $lastInitError (${capability.detail})")
+                return@withLock false
+            }
+            if (initAttempted) {
+                return@withLock npuActive
+            }
+            initAttempted = true
+            lastInitError = null
 
-            // 1) 确保 ADSP_LIBRARY_PATH 已设置
             NpuSupport.ensureAdspLibraryPath(appContext, arch)
-
-            // 2) 检查运行时库是否齐备
-            if (!NpuLibLoader.isReady(appContext, arch)) {
-                val missing = NpuLibLoader.missingLibs(appContext, arch)
-                lastInitError = "QNN 运行时未下载完整,缺少: $missing"
-                Log.w(TAG, "NPU 初始化失败: $lastInitError")
-                return@withLock false
-            }
-
-            // 3) 检查 det 模型文件是否存在
-            val detCtx = NpuSupport.detCtxPath(appContext, arch)
-            if (detCtx == null) {
-                lastInitError = "NPU det 模型文件未找到: models/npu/ctx/$arch/det_ctx.onnx"
-                Log.w(TAG, "NPU 初始化失败: $lastInitError")
-                return@withLock false
-            }
-
-            // 4) 加载 QNN 主机侧库(绝对路径 System.load)
             if (!hostLibsLoaded) {
                 loadHostLibs(appContext, arch)
                 hostLibsLoaded = true
             }
 
-            // 5) 标记 NPU 可用
             npuActive = true
-            Log.i(TAG, "NPU 加速初始化成功, arch=$arch, detCtx=$detCtx")
+            Log.i(TAG, "NPU 加速初始化成功, soc=${capability.socModel}, arch=$arch")
             true
         } catch (t: Throwable) {
             lastInitError = t.message ?: t.javaClass.simpleName

@@ -76,7 +76,7 @@ class PaddleOcrHelper private constructor(private val context: Context) {
     private var npuActive = false
 
     /**
-     * 本机 HTP 架构号(由 [NpuSupport.resolveHtpArch] 解析:白名单优先,设备自报兜底)。
+     * 本机 HTP 架构号(由 [NpuSupport.resolveHtpArch] 按 SoC 白名单解析)。
      */
     private var htpArch: Int? = null
 
@@ -195,10 +195,7 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                 npuActive = false
                 htpArch = null
                 if (NpuAccelerator.isEnabled(context)) {
-                    // 架构走 NpuSupport.resolveHtpArch()(白名单优先、设备自报兜底):
-                    // 设备自报在"多套 Skel 并存"的真机上会随目录列举顺序漂移,与就绪判定
-                    // (NpuSupport.detect)的口径不一致,会加载到错架构的库。deviceInfo 留给
-                    // resolveHtpArch 复用它已有的证据(并打出不一致的诊断日志)。
+                    // 白名单决定是否启用 NPU，设备自报的 Skel 架构只用于诊断日志。
                     val deviceInfo = NpuDeviceQuery.query()
                     val arch = NpuSupport.resolveHtpArch(deviceInfo)
                     if (arch != null) {
