@@ -442,6 +442,7 @@ fun RecognitionSettingsContent(
                     }
                     else -> {
                         npuCapability = cap
+                        Toast.makeText(context, cap.message, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -645,12 +646,6 @@ fun RecognitionSettingsContent(
 private fun npuUpdateButtonLabel(remoteVersion: String?): String =
     remoteVersion?.takeIf { it.isNotBlank() }?.let { "更新运行库 ($it)" } ?: "更新运行库"
 
-private fun npuAccelerationSummary(arch: Int?, capability: NpuCapability?): String = when {
-    arch != null -> "使用高通 Hexagon NPU 加速文字检测"
-    capability == null -> "正在检测设备支持情况"
-    else -> capability.message
-}
-
 @Composable
 private fun NpuDeviceInfoRow(label: String, value: String, maxLines: Int = Int.MAX_VALUE) {
     Row(
@@ -752,7 +747,11 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         MiuixText(
-                            text = npuAccelerationSummary(npuArch, npuCapability),
+                            text = if (npuDeviceInfo?.isQualcomm == false) {
+                                "当前设备非高通骁龙平台，不支持 NPU 加速"
+                            } else {
+                                "使用高通 Hexagon NPU 加速文字检测，识别更快更省电"
+                            },
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(top = 2.dp),
@@ -760,7 +759,7 @@ private fun MiuixRecognitionSettingsSections(
                     }
                     MiuixSwitch(
                         checked = npuEnabled,
-                        enabled = npuArch != null,
+                        enabled = npuDeviceInfo?.isQualcomm != false,
                         onCheckedChange = { checked ->
                             onNpuEnabledChange(checked)
                         },
@@ -784,7 +783,7 @@ private fun MiuixRecognitionSettingsSections(
                         NpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                         NpuDeviceInfoRow(
                             "NPU 架构",
-                            npuArch?.let { "Hexagon HTP v$it" }
+                            (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
                                 ?: "未识别",
                         )
                         NpuDeviceInfoRow(
@@ -1120,7 +1119,11 @@ private fun Md3eRecognitionSettings(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = npuAccelerationSummary(npuArch, npuCapability),
+                                text = if (npuDeviceInfo?.isQualcomm == false) {
+                                    "当前设备非高通骁龙平台，不支持 NPU 加速"
+                                } else {
+                                    "使用高通 Hexagon NPU 加速文字检测，识别更快更省电"
+                                },
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 2.dp),
@@ -1128,7 +1131,7 @@ private fun Md3eRecognitionSettings(
                         }
                         Switch(
                             checked = npuEnabled,
-                            enabled = npuArch != null,
+                            enabled = npuDeviceInfo?.isQualcomm != false,
                             onCheckedChange = { checked -> onNpuEnabledChange(checked) },
                         )
                     }
@@ -1150,7 +1153,7 @@ private fun Md3eRecognitionSettings(
                             Md3eNpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                             Md3eNpuDeviceInfoRow(
                                 "NPU 架构",
-                                npuArch?.let { "Hexagon HTP v$it" }
+                                (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
                                     ?: "未识别",
                             )
                             Md3eNpuDeviceInfoRow(

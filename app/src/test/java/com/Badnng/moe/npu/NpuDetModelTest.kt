@@ -31,18 +31,19 @@ class NpuDetModelTest {
     }
 
     @Test
-    fun onlyWhitelistedQualcommSocCanUseQnn() {
+    fun anyQualcommDeviceWithSupportedHtpArchCanUseQnn() {
         val mediatek = NpuDeviceIdentity("MT6991", "canoe", "MediaTek", "qcom", null)
         val exynos = NpuDeviceIdentity("Exynos2500", "canoe", "Samsung", null, null)
-        val snapdragon7 = NpuDeviceIdentity("SM7675", "canoe", "Qualcomm", null, null)
+        val snapdragon7 = NpuDeviceIdentity("SM7675", "pineapple", "Qualcomm", null, null)
         val eliteGen6 = NpuDeviceIdentity("SM8950", null, "QTI", null, null)
         val eliteGen5 = NpuDeviceIdentity("SM8850", "canoe", "Qualcomm", null, null)
 
-        assertNull(mediatek.supportedSoc)
-        assertNull(exynos.supportedSoc)
-        assertNull(snapdragon7.supportedSoc)
-        assertEquals(85, eliteGen6.supportedSoc?.htpArch)
-        assertEquals(81, eliteGen5.supportedSoc?.htpArch)
+        assertNull(NpuSupport.resolveSupportedHtpArch(mediatek, listOf(75)))
+        assertNull(NpuSupport.resolveSupportedHtpArch(exynos, listOf(75)))
+        assertEquals(75, NpuSupport.resolveSupportedHtpArch(snapdragon7, listOf(75)))
+        assertNull(NpuSupport.resolveSupportedHtpArch(snapdragon7, listOf(66)))
+        assertEquals(85, NpuSupport.resolveSupportedHtpArch(eliteGen6, emptyList()))
+        assertEquals(81, NpuSupport.resolveSupportedHtpArch(eliteGen5, emptyList()))
     }
 
     @Test

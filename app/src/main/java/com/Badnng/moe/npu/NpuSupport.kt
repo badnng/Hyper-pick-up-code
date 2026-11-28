@@ -333,7 +333,7 @@ object NpuSupport {
      * det 的 EPContext 模型文件路径(私有目录优先,assets 兜底)。
      */
     fun detCtxPath(context: Context, arch: Int): String? =
-        if (resolveHtpArch() == arch) resolveDetModel(context, arch) else null
+        resolveDetModel(context, arch)
 
     /**
      * **模型指纹** = 模型字节的 `sha256` 前 6 字节(12 位小写十六进制)。
@@ -401,35 +401,45 @@ object NpuSupport {
         val socModel = device.socModel
         val platform = device.platform
 
-        // 1) 是否高通平台
-        if (!device.isQualcomm) {
-            return NpuCapability.of(
-                status = NpuStatusCode.NOT_QUALCOMM,
-                message = "NPU 加速仅支持白名单内的高通骁龙平台",
-                detail = "socManufacturer=${device.socManufacturer} hardware=${device.hardware} " +
-                    "board=${device.board} platform=$platform",
-                socModel = socModel,
-            )
-        }
-
-        // 2) 白名单匹配
+        // 1) 优先按已知 SoC 映射确定 HTP 架构；表外高通设备按设备自报的权威 Skel 架构探测
         val matched = device.supportedSoc
-        if (matched == null) {
-            val unknown = socModel.isNullOrBlank() && platform.isNullOrBlank()
-            return NpuCapability.of(
-                status = if (unknown) NpuStatusCode.SOC_UNKNOWN else NpuStatusCode.SOC_NOT_WHITELISTED,
-                message = if (unknown) {
-                    "无法识别 SoC 型号,为安全起见不启用 NPU"
-                } else {
-                    "当前 SoC(${socModel ?: platform})不在骁龙 8 系支持白名单内,NPU 加速不可用"
-                },
-                detail = "socModel=$socModel platform=$platform hardware=${device.hardware}",
-                socModel = socModel,
-            )
+        val arch: Int
+        val socName: String
+        if (matched != null) {
+            arch = matched.htpArch
+            socName = matched.marketingName
+        } else {
+            val info = NpuDeviceQuery.query()
+            if (!device.isQualcomm && !info.isQualcomm) {
+                return NpuCapability.of(
+                    status = NpuStatusCode.NOT_QUALCOMM,
+                    message = "本机不是高通骁龙平台，NPU 加速不可用",
+                    detail = "socManufacturer=${device.socManufacturer} hardware=${device.hardware} " +
+                        "board=${device.board} platform=$platform",
+                    socModel = socModel,
+                )
+            }
+            val deviceArches = info.archEvidence
+                .filter { it.authoritative }
+                .map { it.arch }
+                .distinct()
+            val detectedArch = resolveSupportedHtpArch(device, deviceArches, info.isQualcomm)
+            if (detectedArch == null) {
+                val unknown = socModel.isNullOrBlank() && platform.isNullOrBlank()
+                return NpuCapability.of(
+                    status = if (unknown) NpuStatusCode.SOC_UNKNOWN else NpuStatusCode.SOC_NOT_WHITELISTED,
+                    message = if (deviceArches.isEmpty()) {
+                        "未检测到受支持的 Hexagon HTP 架构，NPU 加速不可用"
+                    } else {
+                        "当前设备的 Hexagon HTP(${deviceArches.joinToString { "v$it" }})暂未提供对应运行库，NPU 加速不可用"
+                    },
+                    detail = "socModel=$socModel platform=$platform hardware=${device.hardware} deviceArches=$deviceArches",
+                    socModel = socModel,
+                )
+            }
+            arch = detectedArch
+            socName = socModel ?: platform ?: "高通骁龙"
         }
-
-        val arch = matched.htpArch
-        val socName = matched.marketingName
 
         // 3) ABI 必须是 64 位 arm
         val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
@@ -506,31 +516,56 @@ object NpuSupport {
         matchWhitelist(socModel, platform)?.htpArch
 
     /**
+     * 当前运行库与模型是否支持该 Hexagon HTP 架构（v68/v69/v73/v75/v79/v81/v85）。
+     */
+    fun isSupportedHtpArch(arch: Int): Boolean =
+        NpuLibLoader.archFileSizes(arch) != null
+
+    /**
      * 解析本机 HTP 架构 —— **全局唯一入口**。
      *
-     * 与 [detect] 共用设备识别与 SoC 白名单。设备自报的 Skel 架构供诊断参考。
+     * 优先命中已知 SoC 映射（避免部分机型多套 Skel 并存导致架构漂移）；
+     * 表外高通设备自动回落到设备自报的权威 Skel 架构，只要属于已支持的 HTP 版本即可启用。
      *
-     * @param deviceInfo 已经查过的设备信息(可选)。传入可复用已有证据,并让
-     *        "白名单与设备自报不一致"的诊断日志一并打出。
-     * @return 白名单内的 HTP 架构号，设备未获支持时返回 null。
+     * @param deviceInfo 已经查过的设备信息(可选)。
+     * @return 受支持的 HTP 架构号；设备不支持时返回 null。
      */
     fun resolveHtpArch(deviceInfo: NpuDeviceQuery.Info? = null): Int? {
-        val arch = readDeviceIdentity().supportedSoc?.htpArch ?: return null
-        if (deviceInfo != null) {
-            val deviceArches = deviceInfo.archEvidence
-                .filter { it.authoritative }
-                .map { it.arch }
-                .distinct()
-            if (deviceArches.isNotEmpty() && arch !in deviceArches) {
-                val evidenceText = deviceInfo.archEvidence.joinToString { "v${it.arch}[${it.kind}]" }
-                Log.w(
-                    TAG,
-                    "架构证据不一致:白名单 v$arch,设备自报 $deviceArches —— " +
-                        "以白名单为准;证据=$evidenceText",
-                )
+        val device = readDeviceIdentity()
+        val whitelist = device.supportedSoc?.htpArch
+        if (whitelist != null) {
+            if (deviceInfo != null) {
+                val deviceArches = deviceInfo.archEvidence
+                    .filter { it.authoritative }
+                    .map { it.arch }
+                    .distinct()
+                if (deviceArches.isNotEmpty() && whitelist !in deviceArches) {
+                    val evidenceText = deviceInfo.archEvidence.joinToString { "v${it.arch}[${it.kind}]" }
+                    Log.w(
+                        TAG,
+                        "架构证据不一致:已知映射 v$whitelist,设备自报 $deviceArches —— " +
+                            "以已知映射为准;证据=$evidenceText",
+                    )
+                }
             }
+            return whitelist
         }
-        return arch
+        val info = deviceInfo ?: NpuDeviceQuery.query()
+        val deviceArches = info.archEvidence
+            .filter { it.authoritative }
+            .map { it.arch }
+            .distinct()
+        return resolveSupportedHtpArch(device, deviceArches, info.isQualcomm)
+    }
+
+    internal fun resolveSupportedHtpArch(
+        device: NpuDeviceIdentity,
+        deviceArches: List<Int>,
+        deviceIsQualcomm: Boolean = false,
+    ): Int? {
+        device.supportedSoc?.htpArch?.let { return it }
+        if (!device.isQualcomm && !deviceIsQualcomm) return null
+        return deviceArches.filter(::isSupportedHtpArch).maxOrNull()
     }
 
     // ------------------------------------------------------------------ 内部实现
