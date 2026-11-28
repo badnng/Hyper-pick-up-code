@@ -1,25 +1,21 @@
-"""Upload a CI APK using local Bot API, or hosted Bot API without application credentials."""
+"""Upload a CI APK using MTProto (Telethon) up to 2 GB, or hosted Bot API without app credentials."""
 
 import argparse
-from contextlib import contextmanager
+import asyncio
 import html
 import json
 import os
 from pathlib import Path
 import re
 import signal
-import subprocess
 import sys
-import tempfile
-import time
 import urllib.error
 import urllib.request
 import uuid
 
 
-MAX_DOCUMENT_BYTES = 2_000_000_000  # 官方 local 模式上限为 2000 MB。
+MAX_DOCUMENT_BYTES = 2_000_000_000  # MTProto 单文件上限为 2000 MB。
 CLOUD_MAX_DOCUMENT_BYTES = 50_000_000  # 官方托管 Bot API 的保守 50 MB 阈值。
-LOCAL_API = "http://127.0.0.1:8081"
 CLOUD_API = "https://api.telegram.org"
 
 
@@ -42,7 +38,7 @@ def validate_config():
         raise ValueError("TELEGRAM_API_ID must be the numeric api_id from my.telegram.org")
     if not re.fullmatch(r"[0-9a-fA-F]{32}", os.environ["TELEGRAM_API_HASH"]):
         raise ValueError("TELEGRAM_API_HASH must be the api_hash from my.telegram.org")
-    return "local"
+    return "mtproto"
 
 
 def check_config():
@@ -53,8 +49,17 @@ def check_config():
     if mode == "cloud":
         print("Application API ID/Hash is incomplete; falling back to hosted Bot API (50 MB upload limit)")
     else:
-        print("Telegram application credentials configured; using temporary local Bot API")
+        print("Telegram application credentials configured; using direct MTProto upload (up to 2000 MB)")
     return mode
+
+
+def parse_chat_id(raw_chat_id):
+    text = str(raw_chat_id).strip()
+    if not text:
+        raise ValueError("TELEGRAM_CHAT_ID must not be empty")
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    return text
 
 
 def caption(info):
@@ -84,22 +89,12 @@ def notification_fields(info, artifact_url):
     }
 
 
-def request_payload(info, apk, artifact_url):
-    size = apk.stat().st_size
-    if not 0 < size <= MAX_DOCUMENT_BYTES:
-        raise ValueError("APK must be nonempty and no larger than the local Bot API limit of 2000 MB")
-    fields = notification_fields(info, artifact_url)
-    # server 与脚本在同一 runner，直接读取文件；不将整个 APK 载入 Python 内存。
-    fields["document"] = apk.resolve().as_uri()
-    return fields
-
-
-def api_call(token, method, fields=None, *, endpoint=LOCAL_API, timeout=30, document=None):
+def api_call(token, method, fields=None, *, endpoint=CLOUD_API, timeout=30, document=None):
     if document is None:
         body = json.dumps(fields or {}).encode("utf-8")
         content_type = "application/json"
     else:
-        # 仅用于不超过 50 MB 的云端附件；大包继续交给 local 服务按文件 URI 读取。
+        # 仅用于不超过 50 MB 的云端附件；大包由 MTProto 流式直传。
         if not 0 < document.stat().st_size <= CLOUD_MAX_DOCUMENT_BYTES:
             raise ValueError("Hosted Bot API attachment must be nonempty and no larger than 50 MB")
         boundary = uuid.uuid4().hex
@@ -119,8 +114,7 @@ def api_call(token, method, fields=None, *, endpoint=LOCAL_API, timeout=30, docu
         f"{endpoint}/bot{token}/{method}", data=body,
         headers={"Content-Type": content_type}, method="POST",
     )
-    # 本地文件路径与 Bot Token 只发送到 loopback，不经过环境中的 HTTP 代理。
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if endpoint == LOCAL_API else urllib.request.build_opener()
+    opener = urllib.request.build_opener()
     try:
         with opener.open(request, timeout=timeout) as response:
             result = json.load(response)
@@ -142,77 +136,48 @@ def api_call(token, method, fields=None, *, endpoint=LOCAL_API, timeout=30, docu
     return result.get("result")
 
 
-def logout_cloud(token):
+def _import_telethon():
+    from telethon import Button, TelegramClient
+    from telethon.sessions import MemorySession
+    return TelegramClient, MemorySession, Button
+
+
+async def _publish_mtproto_async(token, api_id, api_hash, chat_id, info, apk, artifact_url):
+    size = apk.stat().st_size
+    if not 0 < size <= MAX_DOCUMENT_BYTES:
+        raise ValueError("APK must be nonempty and no larger than the MTProto limit of 2000 MB")
+    TelegramClient, MemorySession, Button = _import_telethon()
+    target = parse_chat_id(chat_id)
+    buttons = [[
+        Button.url("下载 Actions 产物", artifact_url),
+        Button.url("构建详情", info["runUrl"]),
+    ]]
+    # 使用内存会话，不在磁盘留下任何 Bot 登录态文件。
+    client = TelegramClient(MemorySession(), int(api_id), api_hash)
     try:
-        api_call(token, "logOut", endpoint=CLOUD_API)
-    except TelegramAPIError as error:
-        # 前一次已退出 cloud，10 分钟内再次访问可返回 401/429。
-        # 后续 local getMe 会再次验证 Token；不能把网络或服务故障当作迁移成功。
-        if error.code not in (401, 429):
-            raise
-        print("Cloud Bot API already logged out or in cooldown; verifying local login next")
+        await client.start(bot_token=token)
+        # 传文件路径让 Telethon 按块流式上传，不将整个 APK 载入内存。
+        await client.send_file(
+            target,
+            file=str(apk.resolve()),
+            caption=caption(info),
+            parse_mode="html",
+            force_document=True,
+            buttons=buttons,
+        )
+        print("Telegram CI APK uploaded through MTProto")
+    except ValueError:
+        raise
+    except Exception as error:
+        raise RuntimeError(
+            f"Telegram MTProto upload failed ({type(error).__name__}); check credentials, permissions and network"
+        ) from None
+    finally:
+        await client.disconnect()
 
 
-def wait_ready(token, process, timeout=180):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError("Local Bot API server exited before becoming ready")
-        try:
-            api_call(token, "getMe", timeout=10)
-            return
-        except TelegramAPIError as error:
-            if error.code not in (0, 429, 500, 502, 503, 504):
-                raise
-            delay = max(error.retry_after, 2)
-            if delay >= deadline - time.monotonic():
-                break
-            time.sleep(delay)
-    raise RuntimeError("Local Bot API login timed out; check TELEGRAM_API_ID, TELEGRAM_API_HASH and network")
-
-
-@contextmanager
-def local_server(binary):
-    # 只缓存服务程序；包含登录状态的目录不能进入 Actions cache/artifact。
-    with tempfile.TemporaryDirectory(prefix="telegram-bot-api-state-", dir=os.environ["RUNNER_TEMP"]) as temporary:
-        root = Path(temporary)
-        (root / "data").mkdir()
-        (root / "temp").mkdir()
-        server_env = {key: value for key, value in os.environ.items()
-                      if key not in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")}
-        process = subprocess.Popen([
-            str(binary), "--local", "--http-ip-address=127.0.0.1", "--http-port=8081",
-            f"--dir={root / 'data'}", f"--temp-dir={root / 'temp'}", "--verbosity=0",
-        ], cwd=root, env=server_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            yield process
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
-
-
-def publish(binary, token, fields):
-    with local_server(binary) as process:
-        local_started = False
-        try:
-            logout_cloud(token)
-            local_started = True
-            wait_ready(token, process)
-            # 只提交一次，网络超时后不自动重发，避免频道重复收到 APK。
-            api_call(token, "sendDocument", fields, timeout=1200)
-            print("Telegram CI APK uploaded")
-        finally:
-            if local_started and process.poll() is None:
-                try:
-                    # 临时 runner 下次会换机器，用 logOut 注销，不调用有 10 分钟限制的 close。
-                    api_call(token, "logOut", timeout=15)
-                except RuntimeError:
-                    print("::warning::Local Bot API logout failed; the temporary server will still be stopped")
+def publish_mtproto(token, api_id, api_hash, chat_id, info, apk, artifact_url):
+    asyncio.run(_publish_mtproto_async(token, api_id, api_hash, chat_id, info, apk, artifact_url))
 
 
 def publish_cloud(token, info, apk, artifact_url):
@@ -220,7 +185,7 @@ def publish_cloud(token, info, apk, artifact_url):
     if size <= 0:
         raise ValueError("APK must be nonempty")
     fields = notification_fields(info, artifact_url)
-    # 云端模式不启动本地服务，也不调用 logOut；只发送一次，避免超时后重复通知。
+    # 云端模式只发送一次，避免超时后重复通知。
     if size > CLOUD_MAX_DOCUMENT_BYTES:
         fields["text"] = fields.pop("caption") + (
             "\n\n未配置完整的 Telegram App API，已回退到普通 Bot API。"
@@ -242,11 +207,15 @@ def main(directory):
     if mode == "cloud":
         publish_cloud(os.environ["TELEGRAM_BOT_TOKEN"], info, apk, os.environ["ARTIFACT_URL"])
     else:
-        binary = Path(os.environ["TELEGRAM_BOT_API_BINARY"]).resolve()
-        if not binary.is_file() or not os.access(binary, os.X_OK):
-            raise ValueError("Local Bot API server binary is missing or not executable")
-        fields = request_payload(info, apk, os.environ["ARTIFACT_URL"])
-        publish(binary, os.environ["TELEGRAM_BOT_TOKEN"], fields)
+        publish_mtproto(
+            os.environ["TELEGRAM_BOT_TOKEN"],
+            os.environ["TELEGRAM_API_ID"],
+            os.environ["TELEGRAM_API_HASH"],
+            os.environ["TELEGRAM_CHAT_ID"],
+            info,
+            apk,
+            os.environ["ARTIFACT_URL"],
+        )
 
 
 if __name__ == "__main__":
