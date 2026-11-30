@@ -2,6 +2,10 @@ package com.Badnng.moe.ui.miuix
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.Badnng.moe.ui.LocalIsMiuixUi
 import com.Badnng.moe.ui.component.BlurState
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -385,25 +390,25 @@ fun MiuixModalScrim(
     backdrop: LayerBackdrop?,
     progress: Float,
     modifier: Modifier = Modifier,
+    applyBackdropScale: Boolean = true,
 ) {
     val visibleProgress = progress.coerceIn(0f, 1f)
     if (visibleProgress <= 0.003f) return
 
-    // 按 HyperOS 逐帧实测拟合的双曲线：
-    // 1. 模糊半径按 p^0.70 衰减：拖到仅剩 ~10% 时仍保留约 20% 柔焦（blurRadius ≈ 12），
-    //    图层透明度仅在最底端 7% 区间淡出，避免低进度被二次衰减提前消失。
-    // 2. 半透明暗化遮罩按 p^0.30 * edgeFade：在高位到 ~10% 区间保持稳定压暗平台，
-    //    松手滑出最后 7% 时迅速收净，避免背景过于通透。
-    val edgeFade = (visibleProgress / 0.07f).coerceIn(0f, 1f)
-    val blurCurve = Math.pow(visibleProgress.toDouble(), 0.70).toFloat()
-    val scrimCurve = Math.pow(visibleProgress.toDouble(), 0.30).toFloat() * edgeFade
+    // 模糊度整体下调：
+    // 1. 模糊半径按 p^0.92 近线性衰减，满档 36：拖到仅剩 ~10% 时 blurRadius ≈ 4.3，
+    //    仍能隐约辨认背后的文字。
+    // 2. 半透明暗化遮罩按 p^0.55 * edgeFade 且 tint 下调，避免低进度时遮住文字。
+    val edgeFade = (visibleProgress / 0.06f).coerceIn(0f, 1f)
+    val blurCurve = Math.pow(visibleProgress.toDouble(), 0.92).toFloat()
+    val scrimCurve = Math.pow(visibleProgress.toDouble(), 0.55).toFloat() * edgeFade
 
     if (backdrop != null) {
         val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
-        val baseBrightness = if (isDarkTheme) -0.08f else -0.10f
-        val tintAlpha = if (isDarkTheme) 0.46f else 0.32f
+        val baseBrightness = if (isDarkTheme) -0.05f else -0.06f
+        val tintAlpha = if (isDarkTheme) 0.34f else 0.22f
         val backdropSurfaceColor = MiuixTheme.colorScheme.surface
-        val blurScale = 1f - 0.06f * blurCurve
+        val blurScale = if (applyBackdropScale) 1f - 0.06f * visibleProgress else 1f
         val modalBlurColors = BlurDefaults.blurColors(
             brightness = baseBrightness * blurCurve,
             contrast = 1f + 0.10f * blurCurve,
@@ -425,7 +430,7 @@ fun MiuixModalScrim(
                             }
                         },
                         effects = {
-                            val r = 60f * blurCurve
+                            val r = 36f * blurCurve
                             textureBlurEffect(
                                 blurRadiusX = r,
                                 blurRadiusY = r,
@@ -444,7 +449,7 @@ fun MiuixModalScrim(
         }
     } else {
         val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
-        val fallbackAlpha = if (isDarkTheme) 0.42f else 0.36f
+        val fallbackAlpha = if (isDarkTheme) 0.34f else 0.26f
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -452,6 +457,69 @@ fun MiuixModalScrim(
                     Color(0xFF5A5A5A).copy(alpha = fallbackAlpha * scrimCurve),
                 ),
         )
+    }
+}
+
+/**
+ * 统一的 Miuix 无限旋转加载指示器。显式传入 `size`/`strokeWidth`/`orbitingDotSize`，
+ * 避免仅传 `Modifier.size(...)` 时外框放大但圆环与圆点仍按默认尺寸绘制导致比例失调。
+ */
+@Composable
+fun MiuixLoadingIndicator(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    strokeWidth: Dp = 2.8.dp,
+    orbitingDotSize: Dp = 4.5.dp,
+    color: Color = MiuixTheme.colorScheme.primary,
+) {
+    InfiniteProgressIndicator(
+        modifier = modifier,
+        color = color,
+        size = size,
+        strokeWidth = strokeWidth,
+        orbitingDotSize = orbitingDotSize,
+    )
+}
+
+/**
+ * 为 `AnimatedVisibility` 或 `graphicsLayer { alpha = ... }` 等会产生离屏合成裁切层的过渡动画
+ * 预留四周阴影外扩空间：外层向父级报告未扩展的原始尺寸，内层对内容重新回缩 [clearance] 内边距，
+ * 保证圆形与胶囊阴影在 `0 < alpha < 1` 过渡期间不会被裁成圆方或正方形。
+ */
+fun Modifier.unclippedShadowBounds(clearance: Dp = 28.dp): Modifier =
+    this.layout { measurable, constraints ->
+        val padPx = clearance.roundToPx()
+        val expandedConstraints = constraints.offset(
+            horizontal = padPx * 2,
+            vertical = padPx * 2,
+        )
+        val placeable = measurable.measure(expandedConstraints)
+        val width = (placeable.width - padPx * 2).coerceAtLeast(0)
+        val height = (placeable.height - padPx * 2).coerceAtLeast(0)
+        layout(width, height) {
+            placeable.placeRelative(-padPx, -padPx)
+        }
+    }
+
+@Composable
+fun ShadowSafeAnimatedVisibility(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    clearance: Dp = 28.dp,
+    content: @Composable AnimatedVisibilityScope.() -> Unit,
+) {
+    Box(modifier = modifier.unclippedShadowBounds(clearance)) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = enter,
+            exit = exit,
+        ) {
+            Box(modifier = Modifier.padding(clearance)) {
+                content()
+            }
+        }
     }
 }
 

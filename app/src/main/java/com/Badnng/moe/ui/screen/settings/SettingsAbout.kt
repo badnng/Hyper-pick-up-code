@@ -919,7 +919,12 @@ private fun MiuixAboutPage(
                                 colors = MiuixButtonDefaults.buttonColorsPrimary()
                             ) {
                                 if (isChecking) {
-                                    InfiniteProgressIndicator(modifier = Modifier.size(18.dp), color = MiuixTheme.colorScheme.onPrimary)
+                                    InfiniteProgressIndicator(
+                                        size = 18.dp,
+                                        strokeWidth = 2.dp,
+                                        orbitingDotSize = 3.dp,
+                                        color = MiuixTheme.colorScheme.onPrimary,
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                 } else {
                                     MiuixIcon(MiuixIcons.Regular.Update, null, modifier = Modifier.size(18.dp))

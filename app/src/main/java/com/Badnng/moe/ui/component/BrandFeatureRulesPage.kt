@@ -126,7 +126,31 @@ fun BrandFeatureRulesPage(
             Spacer(Modifier.height(12.dp))
         }
         if (loading) {
-            item { appUi.messageBlock("正在读取品牌…", false) }
+            item {
+                if (isMiuix) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                                size = 32.dp,
+                                strokeWidth = 2.5.dp,
+                                orbitingDotSize = 4.dp,
+                            )
+                            top.yukonga.miuix.kmp.basic.Text(
+                                text = "正在读取品牌…",
+                                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                } else {
+                    appUi.messageBlock("正在读取品牌…", false)
+                }
+            }
         } else {
             items(brandNames, key = { BrandFeatureMatcher.normalize(it) }) { brandName ->
                 val rule = pack.brandFeatures.firstOrNull {
@@ -539,7 +563,31 @@ fun BrandFeatureBrandPage(
     ) {
         item { Spacer(Modifier.height(12.dp)) }
         if (loading) {
-            item { appUi.messageBlock("正在读取特征词…", false) }
+            item {
+                if (isMiuix) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                                size = 32.dp,
+                                strokeWidth = 2.5.dp,
+                                orbitingDotSize = 4.dp,
+                            )
+                            top.yukonga.miuix.kmp.basic.Text(
+                                text = "正在读取特征词…",
+                                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                } else {
+                    appUi.messageBlock("正在读取特征词…", false)
+                }
+            }
         } else if (BrandFeatureMatcher.usesDedicatedRecognition(brandName)) {
             item { appUi.messageBlock("瑞幸使用内置专用识别算法，不参与品牌特征词判定。", false) }
         } else {

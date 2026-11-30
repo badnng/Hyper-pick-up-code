@@ -5,7 +5,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.glass.More as GlassMore
+import top.yukonga.miuix.kmp.icon.glass.Search
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 
 val miuixAppUi = AppUi(
@@ -91,8 +94,8 @@ val miuixAppUi = AppUi(
     preferenceSwitchItem = { title, description, checked, onCheckedChange ->
         MiuixPreferenceSwitchItem(title, description, checked, onCheckedChange)
     },
-    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, performHaptic ->
-        MiuixNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, performHaptic)
+    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic ->
+        MiuixNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic)
     },
     topBarBackButton = { onClick, supportingPane ->
         MiuixTopBarBackButton(rememberTopBarBackClick(onClick), supportingPane)
@@ -157,6 +160,7 @@ val miuixAppUi = AppUi(
 private fun MiuixNotificationAppsTopBarAction(
     showSystemApps: Boolean,
     onShowSystemAppsChange: (Boolean) -> Unit,
+    onSearchClick: () -> Unit,
     performHaptic: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -172,6 +176,22 @@ private fun MiuixNotificationAppsTopBarAction(
             mounted.value = false
         }
     }
+
+    MiuixTopBarGlassIconButton(
+        onClick = {
+            performHaptic()
+            onSearchClick()
+        },
+        useOverlay = false,
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Glass.Search,
+            contentDescription = "搜索应用",
+            tint = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.size(28.dp),
+        )
+    }
+    Spacer(modifier = Modifier.width(4.dp))
 
     MiuixTopBarGlassIconButton(
         onClick = {

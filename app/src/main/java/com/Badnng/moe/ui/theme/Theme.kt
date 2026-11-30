@@ -40,6 +40,7 @@ import com.Badnng.moe.ui.oobe.uiStyleSwitchTransform
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ThemeController
+import com.Badnng.moe.ui.miuix.ProvideNormalizedDisplayCutoutInsets
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 
 private const val MIUIX_UI_STYLE = "miuix"
@@ -307,20 +308,22 @@ private fun AppUiStyleTheme(
         LocalIsMiuixUi provides isMiuix,
     ) {
         if (isMiuix) {
-            MiuixTheme(controller = miuixController) {
-                MaterialExpressiveTheme(
-                    colorScheme = materialColorScheme,
-                    typography = Typography,
-                ) {
-                    val indicationColor = MiuixTheme.colorScheme.onBackground
-                    val miuixIndication = remember(indicationColor) {
-                        MiuixIndication(color = indicationColor)
-                    }
-                    CompositionLocalProvider(LocalIndication provides miuixIndication) {
-                        AppBackGestureHost(
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            content = content,
-                        )
+            ProvideNormalizedDisplayCutoutInsets {
+                MiuixTheme(controller = miuixController) {
+                    MaterialExpressiveTheme(
+                        colorScheme = materialColorScheme,
+                        typography = Typography,
+                    ) {
+                        val indicationColor = MiuixTheme.colorScheme.onBackground
+                        val miuixIndication = remember(indicationColor) {
+                            MiuixIndication(color = indicationColor)
+                        }
+                        CompositionLocalProvider(LocalIndication provides miuixIndication) {
+                            AppBackGestureHost(
+                                predictiveBackEnabled = predictiveBackEnabled,
+                                content = content,
+                            )
+                        }
                     }
                 }
             }

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredSize
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -66,6 +67,10 @@ internal fun MiuixTopBarGlassIconButton(
     val collapseProgress = LocalMiuixTopBarCollapseProgress.current
     val overlayModifier = if (useOverlay) rememberMiuixTopBarButtonOverlayModifier() else Modifier
     val buttonSize = 44.dp
+    // 阴影外扩缓冲：44dp 按钮自带 radius = 6dp 圆形阴影，若直接在 44dp 图层上做 alpha < 1 的过渡，
+    // 硬件合成离屏缓存会把圆阴影硬切成圆方/正方形；扩大图层画布后即可始终保持正圆阴影。
+    val shadowLayerClearance = 16.dp
+    val shadowLayerSize = buttonSize + shadowLayerClearance * 2
     // 半径取边长的一半，Miuix Squircle 的着色器会自行过渡为正圆。
     val cornerRadius = buttonSize / 2
     // 仅供模糊、阴影和高光匹配圆形轮廓；底座及点击反馈裁剪由 squircleSurface 绘制。
@@ -145,41 +150,47 @@ internal fun MiuixTopBarGlassIconButton(
             if (glassProgress > 0.005f) {
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
+                        .requiredSize(shadowLayerSize)
                         .graphicsLayer {
                             alpha = glassProgress
                             scaleX = glassScale
                             scaleY = glassScale
-                        }
-                        .then(shadowModifier)
-                        .squircleSurface(
-                            color = if (backdrop == null) buttonColor else Color.Transparent,
-                            cornerRadius = cornerRadius,
-                        )
-                        .then(glassModifier)
-                        .drawWithCache {
-                            val outline = effectShape.createOutline(size, layoutDirection, this)
-                            val highlightBrush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = highlightAlpha),
-                                    Color.White.copy(alpha = 0.2f * highlightAlpha),
-                                    Color.White.copy(alpha = 0.7f * highlightAlpha),
-                                ),
-                                start = Offset.Zero,
-                                end = Offset(size.width, size.height),
-                            )
-                            val softStroke = Stroke(width = 5.dp.toPx())
-                            val innerStroke = Stroke(width = 3.dp.toPx())
-                            val edgeStroke = Stroke(width = 2.dp.toPx())
-                            onDrawWithContent {
-                                drawContent()
-                                // 柔光沿圆形轮廓绘制；外半边由 squircleSurface 裁掉，内边缘保持 1dp。
-                                drawOutline(outline, highlightBrush, alpha = 0.08f, style = softStroke)
-                                drawOutline(outline, highlightBrush, alpha = 0.14f, style = innerStroke)
-                                drawOutline(outline, highlightBrush, alpha = 0.85f, style = edgeStroke)
-                            }
                         },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(buttonSize)
+                            .then(shadowModifier)
+                            .squircleSurface(
+                                color = if (backdrop == null) buttonColor else Color.Transparent,
+                                cornerRadius = cornerRadius,
+                            )
+                            .then(glassModifier)
+                            .drawWithCache {
+                                val outline = effectShape.createOutline(size, layoutDirection, this)
+                                val highlightBrush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = highlightAlpha),
+                                        Color.White.copy(alpha = 0.2f * highlightAlpha),
+                                        Color.White.copy(alpha = 0.7f * highlightAlpha),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                )
+                                val softStroke = Stroke(width = 5.dp.toPx())
+                                val innerStroke = Stroke(width = 3.dp.toPx())
+                                val edgeStroke = Stroke(width = 2.dp.toPx())
+                                onDrawWithContent {
+                                    drawContent()
+                                    // 柔光沿圆形轮廓绘制；外半边由 squircleSurface 裁掉，内边缘保持 1dp。
+                                    drawOutline(outline, highlightBrush, alpha = 0.08f, style = softStroke)
+                                    drawOutline(outline, highlightBrush, alpha = 0.14f, style = innerStroke)
+                                    drawOutline(outline, highlightBrush, alpha = 0.85f, style = edgeStroke)
+                                }
+                            },
+                    )
+                }
             }
             Box(
                 modifier = Modifier

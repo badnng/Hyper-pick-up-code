@@ -105,6 +105,7 @@ import com.Badnng.moe.ui.miuix.MiuixTopBar
 import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
 import com.Badnng.moe.ui.miuix.miuixScrollModifiers
 import com.Badnng.moe.ui.miuix.rememberMiuixBackdrop
+import com.Badnng.moe.ui.miuix.rememberMiuixConcentricCardCornerRadius
 import com.Badnng.moe.ui.screen.FullScreenImageDialog
 import com.Badnng.moe.ui.screen.rememberDisplayCornerPercents
 import com.Badnng.moe.ui.screen.shareOriginalScreenshot
@@ -283,9 +284,14 @@ fun MiuixGroupDetailScreen(
                         // 子订单卡片同样登记一镜到底：这一页可能正由叠加层绘制（组卡片铺开后落在这里），
                         // 点开后是叠在它上面的第二条会话。点击本身仍走 onOpenOrder，由调用方决定
                         // 「能 morph 就 morph、否则按原来的方式开详情」。
+                        val itemCornerRadius = rememberMiuixConcentricCardCornerRadius()
                         Box(Modifier.padding(horizontal = 12.dp)) {
                             // 转场登记框紧贴卡片本身，避免把边距也画成卡片底色。
-                            CardMorphCard(morphKey = orderMorphKey(order.id), payload = order) {
+                            CardMorphCard(
+                                morphKey = orderMorphKey(order.id),
+                                payload = order,
+                                cornerRadius = itemCornerRadius,
+                            ) {
                                 MiuixGroupOrderItem(
                                     order = order,
                                     onClick = { performHaptic(); onOpenOrder(order) },
@@ -293,6 +299,7 @@ fun MiuixGroupDetailScreen(
                                         performHaptic()
                                         onMarkOrderCompleted(order)
                                     },
+                                    cornerRadius = itemCornerRadius,
                                 )
                             }
                         }
@@ -1175,6 +1182,7 @@ internal fun MiuixGroupOrderItem(
     onClick: () -> Unit,
     onMarkCompleted: () -> Unit,
     contentModifier: Modifier = Modifier.padding(GroupOrderContentPadding),
+    cornerRadius: Dp = rememberMiuixConcentricCardCornerRadius(),
 ) {
     val context = LocalContext.current
     val customIcon = remember(order.brandName) {
@@ -1184,7 +1192,11 @@ internal fun MiuixGroupOrderItem(
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
     val shadowEnabled = orderMorphKey(order.id) !in LocalCardMorphActiveKeys.current
-    Card(modifier = Modifier.fillMaxWidth().miuixReadableCardShadow(shadowEnabled), onClick = onClick) {
+    Card(
+        modifier = Modifier.fillMaxWidth().miuixReadableCardShadow(shadowEnabled, cornerRadius = cornerRadius),
+        cornerRadius = cornerRadius,
+        onClick = onClick,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().then(contentModifier),
             verticalAlignment = Alignment.CenterVertically,

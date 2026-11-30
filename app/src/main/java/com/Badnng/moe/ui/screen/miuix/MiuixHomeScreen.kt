@@ -139,6 +139,8 @@ import com.Badnng.moe.ui.miuix.MIUIX_FLOATING_NAV_BAR_STYLE_KEY
 import com.Badnng.moe.ui.miuix.MiuixFloatingNavigationBarStyle
 import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
 import com.Badnng.moe.ui.miuix.miuixScrollModifiers
+import com.Badnng.moe.ui.miuix.rememberIsFoldableDevice
+import com.Badnng.moe.ui.miuix.unclippedShadowBounds
 import com.Badnng.moe.ui.miuix.liquid.IosLiquidGlassCircleButton
 import com.Badnng.moe.ui.miuix.liquid.IosLiquidGlassNavigationBar
 import com.Badnng.moe.ui.miuix.liquid.iosLiquidGlassPopupVisuals
@@ -190,6 +192,8 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailState
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
@@ -321,8 +325,11 @@ fun MiuixHomeScreen(
     var hapticEnabled by remember { mutableStateOf(prefs.getBoolean("haptic_enabled", true)) }
     // 大屏切换会改变 NavigationRail/NavDisplay 场景，只在下次主页加载时生效；
     // 手机端仅切换底栏样式，可以直接响应偏好变化。
-    var useFloatingNavBar by remember(prefs) {
+    var rawUseFloatingNavBar by remember(prefs) {
         mutableStateOf(prefs.getBoolean("use_floating_nav_bar", false))
+    }
+    var floatingNavBarOnInnerScreen by remember(prefs) {
+        mutableStateOf(prefs.getBoolean("use_floating_nav_bar_on_inner_screen", false))
     }
     var floatingNavBarStyle by remember {
         mutableStateOf(
@@ -336,19 +343,29 @@ fun MiuixHomeScreen(
         mutableStateOf(prefs.getBoolean("predictive_back_enabled", true))
     }
 
-    LaunchedEffect(isLargeScreenWindow) {
-        if (!isLargeScreenWindow) {
-            useFloatingNavBar = prefs.getBoolean("use_floating_nav_bar", false)
+    val backStack = rememberNavBackStack<HomeRoute>(HomeRoute.Main)
+    val hasOpenSubPage = backStack.size > 1
+
+    LaunchedEffect(isLargeScreenWindow, hasOpenSubPage) {
+        if (!isLargeScreenWindow || !hasOpenSubPage) {
+            rawUseFloatingNavBar = prefs.getBoolean("use_floating_nav_bar", false)
+            floatingNavBarOnInnerScreen =
+                prefs.getBoolean("use_floating_nav_bar_on_inner_screen", false)
         }
     }
 
-    DisposableEffect(prefs, isLargeScreenWindow) {
+    DisposableEffect(prefs, isLargeScreenWindow, hasOpenSubPage) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
             when (key) {
                 "haptic_enabled" -> hapticEnabled = p.getBoolean(key, true)
                 "use_floating_nav_bar" -> {
-                    if (!isLargeScreenWindow) {
-                        useFloatingNavBar = p.getBoolean(key, false)
+                    if (!isLargeScreenWindow || !hasOpenSubPage) {
+                        rawUseFloatingNavBar = p.getBoolean(key, false)
+                    }
+                }
+                "use_floating_nav_bar_on_inner_screen" -> {
+                    if (!isLargeScreenWindow || !hasOpenSubPage) {
+                        floatingNavBarOnInnerScreen = p.getBoolean(key, false)
                     }
                 }
                 MIUIX_FLOATING_NAV_BAR_STYLE_KEY -> {
@@ -364,6 +381,13 @@ fun MiuixHomeScreen(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
+    // 折叠屏内屏（展开 / 大屏窗口）是否使用悬浮底栏由独立开关控制：
+    // 关闭时内屏沿用侧边栏，合上外屏仍使用悬浮底栏；开启时内外屏都使用悬浮底栏。
+    val isFoldableDevice = rememberIsFoldableDevice(foldingDetected = foldingFeature != null)
+    val isFoldableInnerScreen = isFoldableDevice && (isLargeScreenWindow || foldingFeature != null)
+    val useFloatingNavBar = rawUseFloatingNavBar &&
+        (!isFoldableInnerScreen || floatingNavBarOnInnerScreen)
+
     // 平板竖屏使用底栏；横屏大屏才使用侧边导航栏。
     val supportsNavigationRail =
         isLargeScreenWindow && !useFloatingNavBar
@@ -376,8 +400,7 @@ fun MiuixHomeScreen(
         initialExpanded = true,
     )
 
-    val backStack = rememberNavBackStack<HomeRoute>(HomeRoute.Main)
-    val hasDetailPane = supportsSupportingPane && backStack.size > 1
+    val hasDetailPane = supportsSupportingPane && hasOpenSubPage
     var expandedBeforeDetailPane by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(hasDetailPane) {
         if (hasDetailPane) {
@@ -1440,7 +1463,7 @@ private fun MiuixMainContent(
                                     onAddClick = { showBottomSheet = true },
                                     navAlignment = effectiveNavAlignment,
                                     useFloatingNavBar = useFloatingNavBar,
-                                    reserveToolbarSpace = !isLargeScreen && !(useFloatingNavBar && !isFolded && (isGlassFloatingBar || isIosLikeFloatingBar)),
+                                    reserveToolbarSpace = !isLargeScreen && !(useFloatingNavBar && (isGlassFloatingBar || isIosLikeFloatingBar)),
                                     hideQuickActionToolbar = true,
                                     onQrDialogVisibilityChange = { isQrDialogVisible = it },
                                     onNavigateToOrderDetail = onNavigateToOrderDetail,
@@ -1510,6 +1533,7 @@ private fun MiuixMainContent(
                 !useNavigationRail &&
                 !useFloatingNavBar,
             hideImmediately = isQrDialogVisible,
+            clearance = 0.dp,
             // 卡片一镜到底铺开时容器底边会扫过底栏，把图标拦腰切一半留在容器外（看着像被裁掉），
             // 所以底栏随转场进度先淡出；退出时整个收回动画期间保持隐藏，动画走完才淡回来
             // （时序由 homeBottomAlpha 内部保证，这里只读绘制期系数，不参与重组）。
@@ -1569,15 +1593,14 @@ private fun MiuixMainContent(
         }
 
         val keepFloatingBarOnScroll = isGlassFloatingBar || isIosLikeFloatingBar
-        val isDefaultFloatingBar = useFloatingNavBar && !isFolded && !keepFloatingBarOnScroll
-        val attachQuickActionToBottomBar = useFloatingNavBar && !isFolded && keepFloatingBarOnScroll
+        val isDefaultFloatingBar = useFloatingNavBar && !keepFloatingBarOnScroll
+        val attachQuickActionToBottomBar = useFloatingNavBar && keepFloatingBarOnScroll
         val showFloatingBottomNav = !isEditMode &&
             !isManaging &&
             !isQrDialogVisible &&
             (!isScrollingDown || keepFloatingBarOnScroll) &&
             !isImeVisible &&
-            useFloatingNavBar &&
-            !isFolded
+            useFloatingNavBar
         val showStandaloneQuickActionButton = !attachQuickActionToBottomBar &&
             navigationSelectedPage == 0 &&
             !isEditMode &&
@@ -1742,7 +1765,7 @@ private fun MiuixMainContent(
         }
 
         // 悬浮底栏：高光玻璃（GlassNavigationBar 自带显隐动画与手势线避让，不套 AnimatedVisibility 或 navigationBarsPadding）
-        if (useFloatingNavBar && !isFolded && isGlassFloatingBar) {
+        if (useFloatingNavBar && isGlassFloatingBar) {
             val glassNavigationItems = remember {
                 listOf(
                     GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = "主页"),
@@ -1788,33 +1811,30 @@ private fun MiuixMainContent(
 
         // 高光玻璃与 iOS-like 底栏共用的快捷展开菜单（挂在根宿主 Scaffold 上）
         // 默认悬浮底栏与关闭悬浮底栏时：在原红框/右下角位置独立悬浮同一个圆形 + 按钮
+        val standaloneTargetBias = when {
+            isDefaultFloatingBar && effectiveNavAlignment == "left" -> -1f
+            else -> 1f
+        }
+        val standaloneBias by animateFloatAsState(
+            targetValue = standaloneTargetBias,
+            animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
+            label = "standaloneQuickActionBias",
+        )
+        val standaloneHorizontalPad = if (isDefaultFloatingBar) 24.dp else 16.dp
         NavigationOverlayVisibility(
             visible = showStandaloneQuickActionButton && quickActionTrailingButton != null,
             hideImmediately = isQrDialogVisible,
-            modifier = Modifier.graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
+            clearance = 24.dp,
+            modifier = Modifier
+                .align(BiasAlignment(standaloneBias, 1f))
+                .padding(
+                    start = standaloneHorizontalPad,
+                    end = standaloneHorizontalPad,
+                    bottom = bottomLayoutInfo.toolbarBottomPadding,
+                )
+                .graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
         ) {
-            val standaloneTargetBias = when {
-                isDefaultFloatingBar && effectiveNavAlignment == "left" -> -1f
-                else -> 1f
-            }
-            val standaloneBias by animateFloatAsState(
-                targetValue = standaloneTargetBias,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
-                label = "standaloneQuickActionBias",
-            )
-            val horizontalPad = if (isDefaultFloatingBar) 24.dp else 16.dp
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = horizontalPad,
-                        end = horizontalPad,
-                        bottom = bottomLayoutInfo.toolbarBottomPadding,
-                    ),
-                contentAlignment = BiasAlignment(standaloneBias, 1f),
-            ) {
-                quickActionTrailingButton?.invoke()
-            }
+            quickActionTrailingButton?.invoke()
         }
 
         if (quickActionMounted.value) {
@@ -1939,36 +1959,36 @@ private fun MiuixMainContent(
         }
 
         // 悬浮底栏（默认 / iOS-like）
-        NavigationOverlayVisibility(
-            visible = showFloatingBottomNav && !isGlassFloatingBar,
-            hideImmediately = isQrDialogVisible,
-            // 同上（悬浮 / iOS 两种样式共用这一处）：一镜到底铺开时先淡出，避免被容器底边切一半，
-            // 退出时等收回动画走完再淡回来。
-            modifier = Modifier.graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = if (isLargeScreen && isIosLikeFloatingBar) animatedFloatingBarOffsetX else 0.dp),
+            contentAlignment = BiasAlignment(
+                if (isLargeScreen) animatedBottomBarBias else 0f,
+                1f,
+            ),
         ) {
-            if (isIosLikeFloatingBar) {
-                val navigationItems = remember {
-                    listOf(
-                        NavigationItem(label = "主页", icon = MiuixIcons.Regular.Home),
-                        NavigationItem(label = "规则", icon = MiuixIcons.Regular.Edit),
-                        NavigationItem(label = "设置", icon = MiuixIcons.Regular.Settings),
-                        NavigationItem(label = "关于", icon = MiuixIcons.Regular.Info),
-                    )
-                }
-                val iosBarModifier = if (isLargeScreen) {
-                    Modifier.widthIn(max = MiuixHomeBottomLayoutDefaults.IosLikeLargeScreenMaxWidth)
-                } else {
-                    Modifier
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .offset(x = if (isLargeScreen) animatedFloatingBarOffsetX else 0.dp),
-                    contentAlignment = BiasAlignment(
-                        if (isLargeScreen) animatedBottomBarBias else 0f,
-                        1f,
-                    )
-                ) {
+            NavigationOverlayVisibility(
+                visible = showFloatingBottomNav && !isGlassFloatingBar,
+                hideImmediately = isQrDialogVisible,
+                // 同上（悬浮 / iOS 两种样式共用这一处）：一镜到底铺开时先淡出，避免被容器底边切一半，
+                // 退出时等收回动画走完再淡回来。
+                modifier = Modifier.graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
+            ) {
+                if (isIosLikeFloatingBar) {
+                    val navigationItems = remember {
+                        listOf(
+                            NavigationItem(label = "主页", icon = MiuixIcons.Regular.Home),
+                            NavigationItem(label = "规则", icon = MiuixIcons.Regular.Edit),
+                            NavigationItem(label = "设置", icon = MiuixIcons.Regular.Settings),
+                            NavigationItem(label = "关于", icon = MiuixIcons.Regular.Info),
+                        )
+                    }
+                    val iosBarModifier = if (isLargeScreen) {
+                        Modifier.widthIn(max = MiuixHomeBottomLayoutDefaults.IosLikeLargeScreenMaxWidth)
+                    } else {
+                        Modifier
+                    }
                     IosLiquidGlassNavigationBar(
                         items = navigationItems,
                         selectedIndex = navigationSelectedPage,
@@ -1981,89 +2001,88 @@ private fun MiuixMainContent(
                         modifier = iosBarModifier.onGloballyPositioned(updateNavigationBarMeasurement),
                         trailingAction = quickActionTrailingButton,
                     )
-                }
-            } else {
-                val floatingBarColor = if (blurEnabled) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-                val isDark = isInDarkTheme
-                val floatingBarShape = remember { RoundedCornerShape(FloatingToolbarDefaults.CornerRadius) }
-                val floatingEdgeStroke = remember(isDark) {
-                    if (isDark) GlassEdgeStrokes.MiddleDark else GlassEdgeStrokes.MiddleLight
-                }
-                val floatingBarModifier = if (blurEnabled && backdrop != null) {
-                    Modifier
-                        .textureBlur(
-                            backdrop = backdrop,
-                            shape = floatingBarShape,
-                            blurRadius = 25f,
-                            colors = BlurDefaults.blurColors(
-                                blendColors = listOf(
-                                    BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f)),
-                                ),
-                            ),
-                        )
-                        .edgeStroke(
-                            shape = floatingBarShape,
-                            stroke = floatingEdgeStroke,
-                        )
                 } else {
-                    Modifier
-                }
-                val animatedHorizontalAlignment = remember(animatedBottomBarBias) {
-                    object : Alignment.Horizontal {
-                        override fun align(size: Int, space: Int, layoutDirection: LayoutDirection): Int {
-                            val start = 0
-                            val center = (space - size) / 2
-                            val end = space - size
-                            return when {
-                                animatedBottomBarBias < 0f -> (center + (center - start) * animatedBottomBarBias).toInt()
-                                animatedBottomBarBias > 0f -> (center + (end - center) * animatedBottomBarBias).toInt()
-                                else -> center
+                    val floatingBarColor = if (blurEnabled) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
+                    val isDark = isInDarkTheme
+                    val floatingBarShape = remember { RoundedCornerShape(FloatingToolbarDefaults.CornerRadius) }
+                    val floatingEdgeStroke = remember(isDark) {
+                        if (isDark) GlassEdgeStrokes.MiddleDark else GlassEdgeStrokes.MiddleLight
+                    }
+                    val floatingBarModifier = if (blurEnabled && backdrop != null) {
+                        Modifier
+                            .textureBlur(
+                                backdrop = backdrop,
+                                shape = floatingBarShape,
+                                blurRadius = 25f,
+                                colors = BlurDefaults.blurColors(
+                                    blendColors = listOf(
+                                        BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(0.6f)),
+                                    ),
+                                ),
+                            )
+                            .edgeStroke(
+                                shape = floatingBarShape,
+                                stroke = floatingEdgeStroke,
+                            )
+                    } else {
+                        Modifier
+                    }
+                    val animatedHorizontalAlignment = remember(animatedBottomBarBias) {
+                        object : Alignment.Horizontal {
+                            override fun align(size: Int, space: Int, layoutDirection: LayoutDirection): Int {
+                                val start = 0
+                                val center = (space - size) / 2
+                                val end = space - size
+                                return when {
+                                    animatedBottomBarBias < 0f -> (center + (center - start) * animatedBottomBarBias).toInt()
+                                    animatedBottomBarBias > 0f -> (center + (end - center) * animatedBottomBarBias).toInt()
+                                    else -> center
+                                }
                             }
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                        .padding(horizontal = 24.dp)
-                        .offset(
-                            x = animatedFloatingBarOffsetX,
-                            y = floatingBarVerticalOffset
-                        ),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    FloatingNavigationBar(
-                        modifier = floatingBarModifier
-                            .onGloballyPositioned(updateNavigationBarMeasurement),
-                        color = floatingBarColor,
-                        horizontalAlignment = animatedHorizontalAlignment,
-                        horizontalOutSidePadding = 24.dp
+                    Box(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                            .padding(horizontal = 24.dp)
+                            .offset(
+                                x = animatedFloatingBarOffsetX,
+                                y = floatingBarVerticalOffset
+                            ),
+                        contentAlignment = Alignment.BottomCenter
                     ) {
-                        FloatingNavigationBarItem(
-                            selected = navigationSelectedPage == 0,
-                            onClick = { navigateToTopLevelPage(0) },
-                            icon = MiuixIcons.Regular.Home,
-                            label = "主页"
-                        )
-                        FloatingNavigationBarItem(
-                            selected = navigationSelectedPage == 1,
-                            onClick = { navigateToTopLevelPage(1) },
-                            icon = MiuixIcons.Regular.Edit,
-                            label = "规则"
-                        )
-                        FloatingNavigationBarItem(
-                            selected = navigationSelectedPage == 2,
-                            onClick = { navigateToTopLevelPage(2) },
-                            icon = MiuixIcons.Regular.Settings,
-                            label = "设置"
-                        )
-                        FloatingNavigationBarItem(
-                            selected = navigationSelectedPage == 3,
-                            onClick = { navigateToTopLevelPage(3) },
-                            icon = MiuixIcons.Regular.Info,
-                            label = "关于"
-                        )
+                        FloatingNavigationBar(
+                            modifier = floatingBarModifier
+                                .onGloballyPositioned(updateNavigationBarMeasurement),
+                            color = floatingBarColor,
+                            horizontalAlignment = animatedHorizontalAlignment,
+                            horizontalOutSidePadding = 24.dp
+                        ) {
+                            FloatingNavigationBarItem(
+                                selected = navigationSelectedPage == 0,
+                                onClick = { navigateToTopLevelPage(0) },
+                                icon = MiuixIcons.Regular.Home,
+                                label = "主页"
+                            )
+                            FloatingNavigationBarItem(
+                                selected = navigationSelectedPage == 1,
+                                onClick = { navigateToTopLevelPage(1) },
+                                icon = MiuixIcons.Regular.Edit,
+                                label = "规则"
+                            )
+                            FloatingNavigationBarItem(
+                                selected = navigationSelectedPage == 2,
+                                onClick = { navigateToTopLevelPage(2) },
+                                icon = MiuixIcons.Regular.Settings,
+                                label = "设置"
+                            )
+                            FloatingNavigationBarItem(
+                                selected = navigationSelectedPage == 3,
+                                onClick = { navigateToTopLevelPage(3) },
+                                icon = MiuixIcons.Regular.Info,
+                                label = "关于"
+                            )
+                        }
                     }
                 }
             }
@@ -2259,16 +2278,20 @@ private fun NavigationOverlayVisibility(
     visible: Boolean,
     hideImmediately: Boolean = false,
     modifier: Modifier = Modifier,
+    clearance: Dp = 28.dp,
     content: @Composable () -> Unit,
 ) {
     if (hideImmediately) return
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier,
-        enter = fadeIn(),
-        exit = fadeOut(),
-    ) {
-        content()
+    Box(modifier = modifier.unclippedShadowBounds(clearance)) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(modifier = Modifier.padding(clearance)) {
+                content()
+            }
+        }
     }
 }
 
@@ -2308,10 +2331,22 @@ private fun MiuixSettingsSubPageDirect(
         }
     }
     var showSystemApps by remember(page) { mutableStateOf(false) }
+    var notificationAppsSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable(page) {
+        mutableStateOf(false)
+    }
+    val notificationAppsState = if (page == SettingsPage.NotificationApps) {
+        com.Badnng.moe.ui.screen.settings.rememberNotificationAppsState(
+            showSystemApps = showSystemApps,
+            performHaptic = performHaptic,
+        )
+    } else {
+        null
+    }
 
     // 顶栏采样层统一受 Miuix 视觉性能策略控制。
     val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
     val blurEnabled = backdrop != null
+    val searchBarAlpha = rememberGlassSearchBarAlpha(expanded = notificationAppsSearchExpanded)
 
     if (page == SettingsPage.About) {
         // 关于页面：自包含 Scaffold（照搬示例项目 AboutPage）
@@ -2330,7 +2365,19 @@ private fun MiuixSettingsSubPageDirect(
         // 顶栏采样层只录正文内容，BottomSheet 由根 MiuixPageBackdropBox + GlassBottomSheet 自带遮罩处理。
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (page == SettingsPage.NotificationApps) {
+                            Modifier.glassSearchBarTransition(
+                                expanded = notificationAppsSearchExpanded,
+                                blurEnabled = blurEnabled,
+                                barAlpha = { searchBarAlpha.value },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
                 topBar = {
                     com.Badnng.moe.ui.miuix.MiuixBlurredBar(
                         backdrop = backdrop,
@@ -2350,6 +2397,7 @@ private fun MiuixSettingsSubPageDirect(
                                     appUi.notificationAppsTopBarAction(
                                         showSystemApps,
                                         { showSystemApps = it },
+                                        { notificationAppsSearchExpanded = true },
                                         performHaptic
                                     )
                                 }
@@ -2394,7 +2442,10 @@ private fun MiuixSettingsSubPageDirect(
                                 SettingsPage.NotificationApps -> com.Badnng.moe.ui.screen.settings.NotificationAppsSettingsContent(
                                     performHaptic = performHaptic,
                                     topPadding = topBarHeight + 8.dp,
-                                    showSystemApps = showSystemApps
+                                    showSystemApps = showSystemApps,
+                                    searchExpanded = notificationAppsSearchExpanded,
+                                    onSearchExpandedChange = { notificationAppsSearchExpanded = it },
+                                    state = notificationAppsState,
                                 )
                                 SettingsPage.Credits -> com.Badnng.moe.ui.screen.settings.CreditsSettingsContent(performHaptic, topBarHeight, scrollState)
                                 SettingsPage.Developer -> com.Badnng.moe.ui.screen.settings.DeveloperSettingsContent(performHaptic, topBarHeight, scrollState)
@@ -2405,6 +2456,17 @@ private fun MiuixSettingsSubPageDirect(
                         }
                     }
                 }
+            }
+            if (page == SettingsPage.NotificationApps && notificationAppsState != null) {
+                com.Badnng.moe.ui.screen.settings.MiuixNotificationAppsSearchOverlay(
+                    expanded = notificationAppsSearchExpanded,
+                    onDismissRequest = {
+                        performHaptic()
+                        notificationAppsSearchExpanded = false
+                    },
+                    state = notificationAppsState,
+                    blurEnabled = blurEnabled,
+                )
             }
         }
     }

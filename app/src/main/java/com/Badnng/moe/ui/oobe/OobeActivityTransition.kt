@@ -115,7 +115,7 @@ internal object OobeActivityTransition {
             onExitStarted,
             onExitFinished,
             null,
-            null,
+            onExitFinished,
         )
 
         return invokeHiddenActivityOptions(

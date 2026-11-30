@@ -2,6 +2,12 @@ package com.Badnng.moe.ui.screen.settings
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,15 +21,22 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicatorDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,9 +45,12 @@ import androidx.compose.material3.Switch as Md3eSwitch
 import androidx.compose.material3.Text as Md3eText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,40 +62,51 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.Badnng.moe.service.NotificationListenerRecognitionService
+import com.Badnng.moe.ui.miuix.MiuixLoadingIndicator
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.Search
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun NotificationAppsSettingsContent(
-    performHaptic: () -> Unit,
-    topPadding: Dp = 0.dp,
-    showSystemApps: Boolean = false
+@Stable
+class NotificationAppsUiState(
+    private val onToggleApp: (String, Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    val isMiuix = rememberMiuixStyle()
-    var appList by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
-    var enabledApps by remember { mutableStateOf(emptyMap<String, Boolean>()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var searchText by remember { mutableStateOf("") }
-    var searchExpanded by remember { mutableStateOf(false) }
+    var appList by mutableStateOf<List<Pair<String, String>>>(emptyList())
+    var enabledApps by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    var isLoading by mutableStateOf(true)
 
+    val onToggle: (String, Boolean) -> Unit = { packageName, enabled ->
+        onToggleApp(packageName, enabled)
+    }
+}
+
+@Composable
+fun rememberNotificationAppsState(
+    showSystemApps: Boolean,
+    performHaptic: () -> Unit,
+): NotificationAppsUiState {
+    val context = LocalContext.current
+    val currentPerformHaptic by rememberUpdatedState(performHaptic)
+    val state = remember(context) {
+        lateinit var holder: NotificationAppsUiState
+        holder = NotificationAppsUiState { packageName, enabled ->
+            currentPerformHaptic()
+            NotificationListenerRecognitionService.setAppEnabled(context, packageName, enabled)
+            holder.enabledApps = NotificationListenerRecognitionService.getEnabledApps(context)
+        }
+        holder
+    }
     LaunchedEffect(showSystemApps) {
-        isLoading = true
+        state.isLoading = true
         val (apps, enabled) = withContext(Dispatchers.IO) {
             val apps = NotificationListenerRecognitionService.getAllInstalledApps(
                 context = context,
@@ -87,33 +114,50 @@ fun NotificationAppsSettingsContent(
             ).map { it.packageName to it.label }
             apps to NotificationListenerRecognitionService.getEnabledApps(context)
         }
-        appList = apps
-        enabledApps = enabled
-        isLoading = false
+        state.appList = apps
+        state.enabledApps = enabled
+        state.isLoading = false
+    }
+    return state
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun NotificationAppsSettingsContent(
+    performHaptic: () -> Unit,
+    topPadding: Dp = 0.dp,
+    showSystemApps: Boolean = false,
+    searchExpanded: Boolean = false,
+    onSearchExpandedChange: (Boolean) -> Unit = {},
+    state: NotificationAppsUiState? = null,
+) {
+    val resolvedState = state ?: rememberNotificationAppsState(showSystemApps, performHaptic)
+    val isMiuix = rememberMiuixStyle()
+    var md3eSearchText by remember { mutableStateOf("") }
+
+    LaunchedEffect(searchExpanded) {
+        if (!searchExpanded && md3eSearchText.isNotEmpty()) {
+            md3eSearchText = ""
+        }
     }
 
-    val filteredApps = remember(appList, searchText) {
-        if (searchText.isBlank()) {
-            appList
+    val filteredApps = remember(resolvedState.appList, md3eSearchText, isMiuix) {
+        if (isMiuix || md3eSearchText.isBlank()) {
+            resolvedState.appList
         } else {
-            appList.filter { (packageName, label) ->
-                label.contains(searchText, ignoreCase = true) ||
-                        packageName.contains(searchText, ignoreCase = true)
+            resolvedState.appList.filter { (packageName, label) ->
+                label.contains(md3eSearchText, ignoreCase = true) ||
+                    packageName.contains(md3eSearchText, ignoreCase = true)
             }
         }
     }
-    val activeApps = filteredApps.filter { (packageName, _) -> enabledApps[packageName] == true }
-    val inactiveApps = filteredApps.filter { (packageName, _) -> enabledApps[packageName] != true }
-    val onToggle: (String, Boolean) -> Unit = { packageName, enabled ->
-        performHaptic()
-        NotificationListenerRecognitionService.setAppEnabled(context, packageName, enabled)
-        enabledApps = NotificationListenerRecognitionService.getEnabledApps(context)
-    }
+    val activeApps = filteredApps.filter { (packageName, _) -> resolvedState.enabledApps[packageName] == true }
+    val inactiveApps = filteredApps.filter { (packageName, _) -> resolvedState.enabledApps[packageName] != true }
 
-    if (isLoading) {
+    if (resolvedState.isLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (isMiuix) {
-                InfiniteProgressIndicator(modifier = Modifier.size(48.dp))
+                MiuixLoadingIndicator(size = 36.dp)
             } else {
                 ContainedLoadingIndicator(
                     modifier = Modifier.size(48.dp),
@@ -128,22 +172,109 @@ fun NotificationAppsSettingsContent(
         MiuixNotificationAppsList(
             activeApps = activeApps,
             inactiveApps = inactiveApps,
-            searchText = searchText,
-            searchExpanded = searchExpanded,
             topPadding = topPadding,
-            onSearchTextChange = { searchText = it },
-            onSearchExpandedChange = { searchExpanded = it },
-            onToggle = onToggle
+            onToggle = resolvedState.onToggle
         )
     } else {
+        BackHandler(enabled = searchExpanded) {
+            onSearchExpandedChange(false)
+        }
         Md3eNotificationAppsList(
             activeApps = activeApps,
             inactiveApps = inactiveApps,
-            searchText = searchText,
+            searchText = md3eSearchText,
+            searchExpanded = searchExpanded,
             topPadding = topPadding,
-            onSearchTextChange = { searchText = it },
-            onToggle = onToggle
+            onSearchTextChange = { md3eSearchText = it },
+            onCloseSearch = { onSearchExpandedChange(false) },
+            onToggle = resolvedState.onToggle
         )
+    }
+}
+
+@Composable
+fun MiuixNotificationAppsSearchOverlay(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    state: NotificationAppsUiState,
+    blurEnabled: Boolean,
+) {
+    val context = LocalContext.current
+    val overlayListState = rememberLazyListState()
+    val scrollOffset by remember(overlayListState) {
+        derivedStateOf {
+            (overlayListState.firstVisibleItemIndex * 300 +
+                overlayListState.firstVisibleItemScrollOffset).toFloat()
+        }
+    }
+
+    GlassSearchOverlay(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        label = "搜索应用名称或包名",
+        scrollOffset = { scrollOffset },
+        blurEnabled = blurEnabled,
+    ) { query ->
+        if (state.isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MiuixLoadingIndicator(size = 36.dp)
+            }
+        } else {
+            val filtered = remember(state.appList, query) {
+                if (query.isBlank()) {
+                    state.appList
+                } else {
+                    state.appList.filter { (packageName, label) ->
+                        label.contains(query, ignoreCase = true) ||
+                            packageName.contains(query, ignoreCase = true)
+                    }
+                }
+            }
+            val activeApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] == true }
+            val inactiveApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] != true }
+            if (filtered.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    MiuixText(
+                        text = "未找到匹配的应用",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = overlayListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = 12.dp,
+                        bottom = 16.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                    ),
+                ) {
+                    if (activeApps.isNotEmpty()) {
+                        item { SmallTitle(text = "已启用 (${activeApps.size})") }
+                        items(activeApps, key = { "search_on_${it.first}" }) { (packageName, label) ->
+                            MiuixAppToggleItem(
+                                context = context,
+                                packageName = packageName,
+                                label = label,
+                                enabled = true,
+                                onToggle = { state.onToggle(packageName, it) }
+                            )
+                        }
+                    }
+                    if (inactiveApps.isNotEmpty()) {
+                        item { SmallTitle(text = "未启用 (${inactiveApps.size})") }
+                        items(inactiveApps, key = { "search_off_${it.first}" }) { (packageName, label) ->
+                            MiuixAppToggleItem(
+                                context = context,
+                                packageName = packageName,
+                                label = label,
+                                enabled = false,
+                                onToggle = { state.onToggle(packageName, it) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -151,11 +282,7 @@ fun NotificationAppsSettingsContent(
 private fun MiuixNotificationAppsList(
     activeApps: List<Pair<String, String>>,
     inactiveApps: List<Pair<String, String>>,
-    searchText: String,
-    searchExpanded: Boolean,
     topPadding: Dp,
-    onSearchTextChange: (String) -> Unit,
-    onSearchExpandedChange: (Boolean) -> Unit,
     onToggle: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -166,40 +293,6 @@ private fun MiuixNotificationAppsList(
             bottom = 16.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
         )
     ) {
-        item {
-            GlassTextField(
-                value = searchText,
-                onValueChange = onSearchTextChange,
-                label = "搜索应用名称或包名",
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-                leadingIcon = {
-                    MiuixIcon(
-                        imageVector = MiuixIcons.Glass.Search,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                },
-                trailingIcon = if (searchText.isNotEmpty()) {
-                    {
-                        MiuixIconButton(onClick = { onSearchTextChange("") }) {
-                            MiuixIcon(
-                                imageVector = MiuixIcons.Glass.Close,
-                                contentDescription = "清除搜索",
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        }
         item {
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Row(
@@ -257,8 +350,10 @@ private fun Md3eNotificationAppsList(
     activeApps: List<Pair<String, String>>,
     inactiveApps: List<Pair<String, String>>,
     searchText: String,
+    searchExpanded: Boolean,
     topPadding: Dp,
     onSearchTextChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
     onToggle: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -271,6 +366,32 @@ private fun Md3eNotificationAppsList(
                 bottom = 16.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
             )
         ) {
+            item {
+                AnimatedVisibility(
+                    visible = searchExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = onSearchTextChange,
+                        placeholder = { Md3eText("搜索应用名称或包名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    if (searchText.isNotEmpty()) onSearchTextChange("") else onCloseSearch()
+                                },
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "关闭搜索")
+                            }
+                        },
+                    )
+                }
+            }
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -285,16 +406,6 @@ private fun Md3eNotificationAppsList(
                         lineHeight = 18.sp
                     )
                 }
-            }
-            item {
-                OutlinedTextField(
-                    value = searchText,
-                    onValueChange = onSearchTextChange,
-                    placeholder = { Md3eText("搜索应用名称或包名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
             }
             if (activeApps.isNotEmpty()) {
                 item {

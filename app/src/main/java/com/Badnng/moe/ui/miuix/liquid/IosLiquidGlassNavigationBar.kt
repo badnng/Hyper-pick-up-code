@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.Badnng.moe.ui.miuix.animation.DampedDragAnimation
 import com.Badnng.moe.ui.miuix.animation.InteractiveHighlight
+import com.Badnng.moe.ui.miuix.unclippedShadowBounds
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -701,14 +702,26 @@ internal fun IosLiquidGlassNavigationBar(
                 }
             }
         }
-        AnimatedVisibility(
-            visible = trailingAction != null,
-            enter = fadeIn() + scaleIn(initialScale = 0.72f) + expandHorizontally(expandFrom = Alignment.Start),
-            exit = fadeOut() + scaleOut(targetScale = 0.72f) + shrinkHorizontally(shrinkTowards = Alignment.Start),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(modifier = Modifier.width(12.dp))
-                trailingAction?.invoke()
+        val trailingClearance = 24.dp
+        Box(modifier = Modifier.unclippedShadowBounds(trailingClearance)) {
+            AnimatedVisibility(
+                visible = trailingAction != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.72f) + expandHorizontally(
+                    expandFrom = Alignment.Start,
+                    clip = false,
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.72f) + shrinkHorizontally(
+                    shrinkTowards = Alignment.Start,
+                    clip = false,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(trailingClearance),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    trailingAction?.invoke()
+                }
             }
         }
         }

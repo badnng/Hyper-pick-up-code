@@ -1424,7 +1424,6 @@ fun OrderGroupCard(
     ) {
         Column(
             modifier = Modifier.padding(Md3eSpacing.CardPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1458,6 +1457,7 @@ fun OrderGroupCard(
             }
 
             if (!groupLocation.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.LocationOn,
@@ -1476,12 +1476,14 @@ fun OrderGroupCard(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "时间: $timeStr",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            Spacer(modifier = Modifier.height(8.dp))
             // 展开区按钮（紧跟在基本信息后，参考 Miuix 组卡片结构）
             Surface(
                 onClick = {
@@ -1534,6 +1536,7 @@ fun OrderGroupCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (groupOrders.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         Surface(
                             shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1566,7 +1569,7 @@ fun OrderGroupCard(
                 exit = fadeOut(animationSpec = effectsFloatSpec) + shrinkVertically(animationSpec = spatialSizeSpec),
             ) {
                 Column(
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(

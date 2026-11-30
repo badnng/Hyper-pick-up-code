@@ -351,22 +351,14 @@ class MainActivity : ComponentActivity() {
                                 .alpha(if (hideOnboardingForHome) 0f else 1f),
                         ) {
                             if (!hideOnboardingForHome) {
-                                val useHyperOsOobeTransition = remember(applicationContext) {
-                                    MiuixVisualEffectsPolicy.allowsOobeArrowTransition(applicationContext)
-                                }
-                                val useInProcessArrowTransition = remember(applicationContext) {
-                                    !MiuixVisualEffectsPolicy.isHyperOsDevice()
-                                }
+                                // 欢迎页到权限页统一走进程内转场：欢迎页常驻单实例，
+                                // 以 BottomSheet 同款下沉 + 模糊衬在下方，避免跨 Activity 快照造成双箭头。
                                 OnboardingScreen(
                                     onComplete = {
                                         completeOnboarding()
                                     },
                                     welcomeEnabled = !onboardingLaunchInProgress,
-                                    onWelcomeStart = if (useHyperOsOobeTransition || !useInProcessArrowTransition) {
-                                        ::launchOnboardingContent
-                                    } else {
-                                        null
-                                    },
+                                    onWelcomeStart = null,
                                     onWelcomeIntroFinished = {
                                         homeWarmupAllowed = true
                                     },

@@ -82,6 +82,7 @@ import com.Badnng.moe.ui.theme.rememberMd3eWindowWidthClass
 import com.Badnng.moe.ui.miuix.MIUIX_FLOATING_NAV_BAR_STYLE_KEY
 import com.Badnng.moe.ui.miuix.MiuixFloatingNavigationBarStyle
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
+import com.Badnng.moe.ui.miuix.rememberIsFoldableDevice
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.component.CaptureModeItem
 import com.Badnng.moe.ui.component.GroupPosition
@@ -240,6 +241,11 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         mutableStateOf(prefs.getBoolean("auto_group_enabled", true))
     }
 
+    val isFoldableDevice = rememberIsFoldableDevice()
+    var useFloatingNavBarOnInnerScreen by remember {
+        mutableStateOf(prefs.getBoolean("use_floating_nav_bar_on_inner_screen", false))
+    }
+
     val bottomBarSection: @Composable () -> Unit = {
         if (isMiuix) {
             SmallTitle(text = "底栏设置")
@@ -247,7 +253,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                 SwitchPreference(
                     title = "悬浮底栏",
                     summary = if (isLargeScreen) {
-                        "切换后将在下次加载界面时生效；关闭时使用侧边导航"
+                        "关闭时使用侧边导航"
                     } else {
                         "使用悬浮样式底栏"
                     },
@@ -258,6 +264,22 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         prefs.edit().putBoolean("use_floating_nav_bar", it).apply()
                     }
                 )
+                AnimatedVisibility(
+                    visible = isFoldableDevice && useFloatingNavBar,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    SwitchPreference(
+                        title = "在内屏使用悬浮底栏",
+                        summary = "关闭时内屏使用侧边栏，合上外屏使用悬浮底栏；开启后内外屏均使用悬浮底栏",
+                        checked = useFloatingNavBarOnInnerScreen,
+                        onCheckedChange = {
+                            performHaptic()
+                            useFloatingNavBarOnInnerScreen = it
+                            prefs.edit().putBoolean("use_floating_nav_bar_on_inner_screen", it).apply()
+                        }
+                    )
+                }
                 AnimatedVisibility(
                     visible = useFloatingNavBar,
                     enter = expandVertically() + fadeIn(),

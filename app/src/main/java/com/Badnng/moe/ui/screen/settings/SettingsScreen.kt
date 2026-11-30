@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +45,7 @@ import com.Badnng.moe.ui.component.GroupPosition
 import com.Badnng.moe.ui.component.Md3eNavigationRailExpandButton
 import com.Badnng.moe.ui.component.SettingsGroup
 import com.Badnng.moe.ui.component.SettingsGroupItem
+import com.Badnng.moe.ui.miuix.rememberMiuixBlurAllowed
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.theme.Md3eShapes
 import com.Badnng.moe.ui.theme.Md3eSpacing
@@ -53,6 +55,8 @@ import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import com.Badnng.moe.ui.theme.rememberMd3eWindowWidthClass
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -536,74 +540,112 @@ fun SubPage(
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val appUi = LocalAppUi.current
     var showSystemApps by remember(page) { mutableStateOf(false) }
+    var notificationAppsSearchExpanded by rememberSaveable(page) { mutableStateOf(false) }
+    val notificationAppsState = if (page == SettingsPage.NotificationApps) {
+        rememberNotificationAppsState(showSystemApps = showSystemApps, performHaptic = performHaptic)
+    } else {
+        null
+    }
 
     if (isMiuix) {
         // Miuix 模式：使用 Miuix Scaffold + TopAppBar（自动处理大标题滚动动画）
         val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
-        top.yukonga.miuix.kmp.basic.Scaffold(
-            topBar = {
-                top.yukonga.miuix.kmp.basic.TopAppBar(
-                    title = title,
-                    scrollBehavior = miuixScrollBehavior,
-                    color = MiuixTheme.colorScheme.surface,
-                    navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
-                            MiuixIcon(MiuixIcons.Regular.Back, "返回")
-                        }
-                    },
-                    actions = {
-                        if (page == SettingsPage.NotificationApps) {
-                            appUi.notificationAppsTopBarAction(
-                                showSystemApps,
-                                { showSystemApps = it },
-                                performHaptic
-                            )
-                        }
-                    }
-                )
-            }
-        ) { innerPadding ->
-            val scrollState = rememberScrollState()
-            Box(
+        val blurEnabled = rememberMiuixBlurAllowed()
+        val searchBarAlpha = rememberGlassSearchBarAlpha(expanded = notificationAppsSearchExpanded)
+        Box(modifier = Modifier.fillMaxSize()) {
+            top.yukonga.miuix.kmp.basic.Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MiuixTheme.colorScheme.surface)
-                    .padding(innerPadding)
-            ) {
-                when (page) {
-                    SettingsPage.Screenshot -> ScreenshotSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Recognition -> RecognitionSettingsContent(
-                        performHaptic,
-                        0.dp,
-                        scrollState,
-                        onNavigateToPromptEditor = { onNavigate(SettingsPage.CustomPrompt) },
+                    .then(
+                        if (page == SettingsPage.NotificationApps) {
+                            Modifier.glassSearchBarTransition(
+                                expanded = notificationAppsSearchExpanded,
+                                blurEnabled = blurEnabled,
+                                barAlpha = { searchBarAlpha.value },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+                topBar = {
+                    top.yukonga.miuix.kmp.basic.TopAppBar(
+                        title = title,
+                        scrollBehavior = miuixScrollBehavior,
+                        color = MiuixTheme.colorScheme.surface,
+                        navigationIcon = {
+                            MiuixIconButton(onClick = onBack) {
+                                MiuixIcon(MiuixIcons.Regular.Back, "返回")
+                            }
+                        },
+                        actions = {
+                            if (page == SettingsPage.NotificationApps) {
+                                appUi.notificationAppsTopBarAction(
+                                    showSystemApps,
+                                    { showSystemApps = it },
+                                    { notificationAppsSearchExpanded = true },
+                                    performHaptic
+                                )
+                            }
+                        }
                     )
-                    SettingsPage.CustomPrompt -> PromptEditorContent(performHaptic, 0.dp)
-                    SettingsPage.Permission -> PermissionSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Preference -> PreferenceSettingsContent(performHaptic, onNavigate, 0.dp, scrollState)
-                    SettingsPage.KeepAlive -> KeepAliveSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Storage -> StorageSettingsContent(performHaptic, prefs, 0.dp, scrollState)
-                    SettingsPage.Backup -> BackupSettingsContent(performHaptic, 0.dp)
-                    SettingsPage.About -> AboutSettingsContent(
-                        performHaptic = performHaptic,
-                        topPadding = 0.dp,
-                        scrollState = scrollState,
-                        onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
-                        onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
-                        onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
-                        onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },
-                    )
-                    SettingsPage.Sponsor -> SponsorSettingsContent(0.dp, scrollState)
-                    SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
-                        performHaptic = performHaptic,
-                        topPadding = 0.dp,
-                        showSystemApps = showSystemApps
-                    )
-                    SettingsPage.Credits -> CreditsSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.WearableSync -> WearableSyncSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Main -> {}
                 }
+            ) { innerPadding ->
+                val scrollState = rememberScrollState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(innerPadding)
+                ) {
+                    when (page) {
+                        SettingsPage.Screenshot -> ScreenshotSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Recognition -> RecognitionSettingsContent(
+                            performHaptic,
+                            0.dp,
+                            scrollState,
+                            onNavigateToPromptEditor = { onNavigate(SettingsPage.CustomPrompt) },
+                        )
+                        SettingsPage.CustomPrompt -> PromptEditorContent(performHaptic, 0.dp)
+                        SettingsPage.Permission -> PermissionSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Preference -> PreferenceSettingsContent(performHaptic, onNavigate, 0.dp, scrollState)
+                        SettingsPage.KeepAlive -> KeepAliveSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Storage -> StorageSettingsContent(performHaptic, prefs, 0.dp, scrollState)
+                        SettingsPage.Backup -> BackupSettingsContent(performHaptic, 0.dp)
+                        SettingsPage.About -> AboutSettingsContent(
+                            performHaptic = performHaptic,
+                            topPadding = 0.dp,
+                            scrollState = scrollState,
+                            onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
+                            onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
+                            onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
+                            onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },
+                        )
+                        SettingsPage.Sponsor -> SponsorSettingsContent(0.dp, scrollState)
+                        SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
+                            performHaptic = performHaptic,
+                            topPadding = 0.dp,
+                            showSystemApps = showSystemApps,
+                            searchExpanded = notificationAppsSearchExpanded,
+                            onSearchExpandedChange = { notificationAppsSearchExpanded = it },
+                            state = notificationAppsState,
+                        )
+                        SettingsPage.Credits -> CreditsSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.WearableSync -> WearableSyncSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Main -> {}
+                    }
+                }
+            }
+            if (page == SettingsPage.NotificationApps && notificationAppsState != null) {
+                MiuixNotificationAppsSearchOverlay(
+                    expanded = notificationAppsSearchExpanded,
+                    onDismissRequest = {
+                        performHaptic()
+                        notificationAppsSearchExpanded = false
+                    },
+                    state = notificationAppsState,
+                    blurEnabled = blurEnabled,
+                )
             }
         }
     } else {
@@ -636,6 +678,7 @@ fun SubPage(
                             appUi.notificationAppsTopBarAction(
                                 showSystemApps,
                                 { showSystemApps = it },
+                                { notificationAppsSearchExpanded = !notificationAppsSearchExpanded },
                                 performHaptic,
                             )
                         }
@@ -677,7 +720,10 @@ fun SubPage(
                 SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
                     performHaptic = performHaptic,
                     topPadding = topContentPadding,
-                    showSystemApps = showSystemApps
+                    showSystemApps = showSystemApps,
+                    searchExpanded = notificationAppsSearchExpanded,
+                    onSearchExpandedChange = { notificationAppsSearchExpanded = it },
+                    state = notificationAppsState,
                 )
                 SettingsPage.Credits -> CreditsSettingsContent(performHaptic, topContentPadding, scrollState)
                 SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, topContentPadding, scrollState)

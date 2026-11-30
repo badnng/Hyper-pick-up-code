@@ -55,6 +55,7 @@ internal class OobeWelcomeView(
     private var onBackendFailure: () -> Unit = {}
     private var onCircleYOffsetChanged: (Float) -> Unit = {}
     private var lastCircleYOffset = Float.NaN
+    private var startTransitionProgress = 0f
 
     init {
         orientation = VERTICAL
@@ -163,6 +164,18 @@ internal class OobeWelcomeView(
         } else {
             showInitialState()
         }
+    }
+
+    /** 0 = 停在欢迎页，1 = 已进入下一页；仅调整唯一一枚箭头按钮的透明度。 */
+    fun setStartButtonTransitionProgress(progress: Float) {
+        if (progress == startTransitionProgress) return
+        startTransitionProgress = progress
+        applyStartTransitionAlpha()
+    }
+
+    private fun applyStartTransitionAlpha() {
+        if (!introFinished) return
+        nextLayout.alpha = (1f - startTransitionProgress * 3.2f).coerceIn(0f, 1f)
     }
 
     fun bind(
@@ -403,7 +416,7 @@ internal class OobeWelcomeView(
         wordmarkView.alpha = 1f
         wordmarkView.scaleX = 1f
         wordmarkView.scaleY = 1f
-        nextLayout.alpha = 1f
+        nextLayout.alpha = (1f - startTransitionProgress * 3.2f).coerceIn(0f, 1f)
         nextLayout.scaleX = 1f
         nextLayout.scaleY = 1f
         updateStartEnabled()
@@ -417,7 +430,7 @@ internal class OobeWelcomeView(
     }
 
     private fun updateStartEnabled() {
-        val enabled = introFinished && startEnabled
+        val enabled = introFinished && startEnabled && startTransitionProgress <= 0.02f
         nextLayout.isEnabled = enabled
         nextLayout.isClickable = enabled
     }

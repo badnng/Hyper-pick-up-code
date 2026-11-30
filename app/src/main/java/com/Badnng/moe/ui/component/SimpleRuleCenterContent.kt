@@ -287,7 +287,20 @@ fun SimpleRuleCenterContent(
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (isMiuix) {
-                top.yukonga.miuix.kmp.basic.Text("正在读取规则…")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                        size = 32.dp,
+                        strokeWidth = 2.5.dp,
+                        orbitingDotSize = 4.dp,
+                    )
+                    top.yukonga.miuix.kmp.basic.Text(
+                        text = "正在读取规则…",
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1234,7 +1247,20 @@ private fun WordCategoryPage(
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (isMiuix) {
-                Text("正在读取词汇…")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                        size = 32.dp,
+                        strokeWidth = 2.5.dp,
+                        orbitingDotSize = 4.dp,
+                    )
+                    top.yukonga.miuix.kmp.basic.Text(
+                        text = "正在读取词汇…",
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

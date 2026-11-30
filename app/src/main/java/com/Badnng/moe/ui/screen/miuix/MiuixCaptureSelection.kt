@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.ShadowSafeAnimatedVisibility
 import com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton
 import com.Badnng.moe.viewmodel.OrderViewModel
 import top.yukonga.miuix.kmp.basic.Checkbox
@@ -338,16 +339,17 @@ fun BoxScope.MiuixSelectionOverlay(
 ) {
     val enabled = state.hasSelection
 
-    AnimatedVisibility(
+    ShadowSafeAnimatedVisibility(
         visible = state.isEditMode,
         enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
         exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+        clearance = 28.dp,
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = bottomPadding)
-            .onSizeChanged { onOverlayHeightPxChange(it.height) },
+            .padding(bottom = bottomPadding),
     ) {
         GlassFloatingToolbar(
+            modifier = Modifier.onSizeChanged { onOverlayHeightPxChange(it.height) },
             backdrop = backdrop,
             cornerRadius = 28.dp,
             outSidePadding = PaddingValues(0.dp),

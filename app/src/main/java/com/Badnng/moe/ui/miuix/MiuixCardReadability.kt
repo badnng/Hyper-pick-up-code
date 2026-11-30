@@ -34,6 +34,13 @@ fun rememberMiuixConcentricCardCornerRadius(
     return (screenCornerRadius - inset).coerceIn(minCornerRadius, maxCornerRadius)
 }
 
+/** 根据外层卡片圆角推导内嵌子卡片圆角，随屏幕物理圆角自适应协调缩放。 */
+fun rememberMiuixNestedCardCornerRadius(
+    outerCornerRadius: Dp,
+    minCornerRadius: Dp = 16.dp,
+    maxCornerRadius: Dp = 26.dp,
+): Dp = (outerCornerRadius - 6.dp).coerceIn(minCornerRadius, maxCornerRadius)
+
 /** 给浅色页面上的 Miuix 卡片一层柔和的底部阴影，保留卡片原有的 squircle 裁剪。 */
 @Composable
 fun Modifier.miuixReadableCardShadow(

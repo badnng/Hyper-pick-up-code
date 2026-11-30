@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -67,8 +68,8 @@ val md3eAppUi = AppUi(
     preferenceSwitchItem = { title, description, checked, onCheckedChange ->
         Md3ePreferenceSwitchItem(title, description, checked, onCheckedChange)
     },
-    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, performHaptic ->
-        Md3eNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, performHaptic)
+    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic ->
+        Md3eNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic)
     },
     topBarBackButton = { onClick, supportingPane ->
         IconButton(onClick = rememberTopBarBackClick(onClick)) {
@@ -130,9 +131,21 @@ val md3eAppUi = AppUi(
 private fun Md3eNotificationAppsTopBarAction(
     showSystemApps: Boolean,
     onShowSystemAppsChange: (Boolean) -> Unit,
+    onSearchClick: () -> Unit,
     performHaptic: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = {
+            performHaptic()
+            onSearchClick()
+        }
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = "搜索应用"
+        )
+    }
     Box {
         IconButton(
             onClick = {

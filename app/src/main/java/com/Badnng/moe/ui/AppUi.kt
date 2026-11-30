@@ -40,7 +40,7 @@ data class AppUi(
     // 独立开关项
     val preferenceSwitchItem: @Composable (title: String, description: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) -> Unit,
     // 通知识别应用页顶栏菜单
-    val notificationAppsTopBarAction: @Composable (showSystemApps: Boolean, onShowSystemAppsChange: (Boolean) -> Unit, performHaptic: () -> Unit) -> Unit,
+    val notificationAppsTopBarAction: @Composable (showSystemApps: Boolean, onShowSystemAppsChange: (Boolean) -> Unit, onSearchClick: () -> Unit, performHaptic: () -> Unit) -> Unit,
     // 顶栏返回按钮；分栏模式沿用关闭图标。
     val topBarBackButton: @Composable (onClick: () -> Unit, supportingPane: Boolean) -> Unit,
     // 自定义 Prompt 编辑器

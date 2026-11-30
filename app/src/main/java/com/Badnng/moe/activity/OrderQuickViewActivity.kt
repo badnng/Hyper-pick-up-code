@@ -141,7 +141,9 @@ fun OrderQuickViewScreen(
                 if (isMiuix) {
                     InfiniteProgressIndicator(
                         color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
+                        size = 34.dp,
+                        strokeWidth = 2.6.dp,
+                        orbitingDotSize = 4.2.dp,
                     )
                 } else {
                     Md3eQuickViewLoadingIndicator()

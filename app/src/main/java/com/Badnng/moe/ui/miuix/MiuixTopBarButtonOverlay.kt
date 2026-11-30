@@ -17,8 +17,12 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+
+private val TopBarOverlayShadowClearance = 16.dp
 
 private class TopBarButtonOverlayEntry(val layer: GraphicsLayer) {
     var buttonCoordinates: LayoutCoordinates? = null
@@ -58,10 +62,11 @@ internal fun MiuixTopBarButtonOverlay(content: @Composable () -> Unit) {
             }
             .drawWithContent {
                 drawContent()
+                val padPx = TopBarOverlayShadowClearance.toPx()
                 overlay.entries.forEach { entry ->
                     val offset = entry.offset
                     if (offset != null) {
-                        translate(offset.x, offset.y) { drawLayer(entry.layer) }
+                        translate(offset.x - padPx, offset.y - padPx) { drawLayer(entry.layer) }
                     }
                 }
             },
@@ -92,8 +97,19 @@ internal fun rememberMiuixTopBarButtonOverlayModifier(): Modifier {
             entry.updateOffset(overlay.hostCoordinates)
         }
         .drawWithContent {
-            // 在缩放、阴影和圆形裁剪之前录制，避免把越界阴影再次裁进按钮大小的图层。
+            // 在缩放、阴影和圆形裁剪之前录制，并在四周预留 TopBarOverlayShadowClearance 缓冲空间，
+            // 避免越界圆形阴影在离屏层边界处被裁成圆方/正方形。
             // 只录制不在原槽位绘制，由顶栏外层统一回放，防止阴影叠加。
-            layer.record { this@drawWithContent.drawContent() }
+            val padPx = TopBarOverlayShadowClearance.toPx()
+            val padIntPx = TopBarOverlayShadowClearance.roundToPx()
+            val expandedSize = IntSize(
+                width = (size.width + padIntPx * 2f).toInt().coerceAtLeast(1),
+                height = (size.height + padIntPx * 2f).toInt().coerceAtLeast(1),
+            )
+            layer.record(size = expandedSize) {
+                translate(padPx, padPx) {
+                    this@drawWithContent.drawContent()
+                }
+            }
         }
 }

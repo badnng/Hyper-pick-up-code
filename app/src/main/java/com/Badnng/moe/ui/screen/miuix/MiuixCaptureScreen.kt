@@ -108,6 +108,8 @@ import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.miuixScrollModifiers
 import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
 import com.Badnng.moe.ui.miuix.rememberMiuixConcentricCardCornerRadius
+import com.Badnng.moe.ui.miuix.rememberMiuixNestedCardCornerRadius
+import com.Badnng.moe.ui.miuix.unclippedShadowBounds
 import com.Badnng.moe.ui.screen.openTaobaoIdentityEntry
 import com.Badnng.moe.ui.screen.openPddIdentityEntry
 import com.Badnng.moe.viewmodel.OrderViewModel
@@ -849,24 +851,29 @@ fun MiuixCaptureScreen(
         PaddingValues(end = 16.dp, bottom = bottomLayoutInfo.toolbarBottomPadding)
     }
 
-    AnimatedVisibility(
-        visible = !hideQuickActionToolbar && !isEditMode && selectedTab == 0 && !isListScrolling && selectedOrderForQr == null,
-        enter = fadeIn(),
-        exit = fadeOut(),
+    val shadowClearance = 28.dp
+    Box(
         modifier = Modifier
             .align(toolbarAlignment)
             .padding(toolbarPadding)
+            .unclippedShadowBounds(shadowClearance)
             // 工具栏贴在屏幕底部，卡片一镜到底铺开时容器底边会扫过它、把图标切一半留在容器外，
             // 所以跟着底栏一起淡出。用 graphicsLayer 的 lambda 读系数：只在绘制阶段生效，
-            // 不会让工具栏每帧重组；它与 AnimatedVisibility 自身的显隐淡入淡出相乘，互不干扰。
-            .graphicsLayer { alpha = bottomFade() }
+            // 不会让工具栏每帧重组；外层已通过 unclippedShadowBounds 扩展合成画布，不会裁切阴影。
+            .graphicsLayer { alpha = bottomFade() },
     ) {
-        GlassFloatingToolbar(
-            modifier = Modifier.onSizeChanged { homeToolbarHeightPx = it.height },
-            backdrop = backdrop,
-            cornerRadius = 20.dp,
-            outSidePadding = PaddingValues(0.dp),
+        AnimatedVisibility(
+            visible = !hideQuickActionToolbar && !isEditMode && selectedTab == 0 && !isListScrolling && selectedOrderForQr == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
         ) {
+            Box(modifier = Modifier.padding(shadowClearance)) {
+                GlassFloatingToolbar(
+                    modifier = Modifier.onSizeChanged { homeToolbarHeightPx = it.height },
+                    backdrop = backdrop,
+                    cornerRadius = 20.dp,
+                    outSidePadding = PaddingValues(0.dp),
+                ) {
             if (isVertical) {
                 Column(
                     modifier = Modifier.padding(8.dp),
@@ -959,6 +966,8 @@ fun MiuixCaptureScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -1195,6 +1204,8 @@ private fun MiuixOrderGroupCard(
     // 两份 Compose 实例，实例私有的 rememberSaveable 不共享，叠加层那份永远画收起态。
 
     val cardCornerRadius = rememberMiuixConcentricCardCornerRadius()
+    val subCardCornerRadius = rememberMiuixNestedCardCornerRadius(cardCornerRadius)
+    val toggleBarCornerRadius = (cardCornerRadius - 10.dp).coerceIn(12.dp, 20.dp)
     val baseCardColor = MiuixTheme.colorScheme.surfaceContainer
     val selectedCardColor = lerp(baseCardColor, MiuixTheme.colorScheme.primary, 0.14f)
     val groupCardColor by animateColorAsState(
@@ -1210,7 +1221,6 @@ private fun MiuixOrderGroupCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // 顶部：图标 + 组名
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1237,6 +1247,8 @@ private fun MiuixOrderGroupCard(
                 )
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+
             // 包含订单数
             Text(
                 text = "包含 ${groupOrders.size} 个取件码",
@@ -1247,6 +1259,7 @@ private fun MiuixOrderGroupCard(
             // 取件位置（从组内订单中获取第一个非空位置）
             val location = groupOrders.firstOrNull { !it.pickupLocation.isNullOrBlank() }?.pickupLocation
             if (!location.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Location,
@@ -1264,6 +1277,8 @@ private fun MiuixOrderGroupCard(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+
             // 按钮和展开区共用容器，内容间距由子卡片进度收回，避免最后一帧突然跳高。
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
@@ -1272,7 +1287,7 @@ private fun MiuixOrderGroupCard(
                         .squircleSurface(
                             if (isExpanded) MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
                             else Color.Transparent,
-                            12.dp,
+                            toggleBarCornerRadius,
                         )
                         .clickable {
                             performHaptic()
@@ -1310,7 +1325,11 @@ private fun MiuixOrderGroupCard(
                     itemKey = { it.id },
                     onAnimationStateChange = onExpansionAnimationChange,
                 ) { order, contentModifier ->
-                    CardMorphCard(morphKey = orderMorphKey(order.id), payload = order) {
+                    CardMorphCard(
+                        morphKey = orderMorphKey(order.id),
+                        payload = order,
+                        cornerRadius = subCardCornerRadius,
+                    ) {
                         MiuixGroupOrderItem(
                             order = order,
                             contentModifier = contentModifier,
@@ -1319,12 +1338,14 @@ private fun MiuixOrderGroupCard(
                                 performHaptic()
                                 viewModel.markAsCompleted(order.id)
                             },
+                            cornerRadius = subCardCornerRadius,
                         )
                     }
                 }
             }
 
-            // 操作按钮（非编辑模式下显示）
+            // 操作按钮（非编辑模式下显示；上方 8.dp 间距放进动画容器内部，
+            // 避免多选收起最后一帧时外层 Column 间距突然撤销导致底部跳缩）。
             AnimatedVisibility(
                 visible = !isEditMode,
                 enter = expandVertically(
@@ -1348,7 +1369,10 @@ private fun MiuixOrderGroupCard(
                     clip = false,
                 ),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 把这 8dp 间距放进 AnimatedVisibility 内部：在 expand/shrink 中平滑过渡到 0px，
+                    // 不会等到动画结束后突然撤掉而造成底部跳缩。
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1382,6 +1406,7 @@ private fun MiuixOrderGroupCard(
 
                     // 再次推送实时通知 + 定时按钮
                     if (!isCompleted) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         val notificationHelper = com.Badnng.moe.helper.NotificationHelper(context)
                         Row(
                             modifier = Modifier.fillMaxWidth().height(44.dp),

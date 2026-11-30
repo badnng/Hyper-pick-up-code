@@ -478,7 +478,9 @@ private fun StorageBottomCleanupBar(
                 ) {
                     if (isCleaningAll) {
                         MiuixInfiniteProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            size = 18.dp,
+                            strokeWidth = 2.dp,
+                            orbitingDotSize = 3.dp,
                             color = MiuixTheme.colorScheme.onPrimary,
                         )
                         Spacer(Modifier.width(8.dp))
@@ -1002,7 +1004,12 @@ private fun StorageCylinderChart(
                     if (isItemBusy) {
                         Spacer(modifier = Modifier.width(8.dp))
                         if (isMiuix) {
-                            MiuixInfiniteProgressIndicator(modifier = Modifier.size(18.dp))
+                            MiuixInfiniteProgressIndicator(
+                                size = 18.dp,
+                                strokeWidth = 2.dp,
+                                orbitingDotSize = 3.dp,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
                         } else {
                             LoadingIndicator(modifier = Modifier.size(18.dp))
                         }
