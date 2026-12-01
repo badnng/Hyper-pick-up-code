@@ -163,22 +163,8 @@ fun 澎湃记Theme(
     }
 
     // ─── Miuix Key Color 预设（提前定义，供 Material3 和 Miuix 共用）───
-    val miuixKeyColorPresets = listOf(
-        null,  // 默认（使用 seedColorInt）
-        Color(0xFF1976D2),  // 蓝色
-        Color(0xFF7B1FA2),  // 紫色
-        Color(0xFFD32F2F),  // 红色
-        Color(0xFFFF6F00),  // 橙色
-        Color(0xFF388E3C),  // 绿色
-        Color(0xFF00838F),  // 青色
-    )
-    val miuixKeyColor = if (miuixMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        null  // Monet 模式下不使用自定义 key color
-    } else if (keyColorIndex > 0 && keyColorIndex < miuixKeyColorPresets.size) {
-        miuixKeyColorPresets[keyColorIndex]
-    } else {
-        Color(seedColorInt)
-    }
+    val selectedMiuixKeyColor = MiuixKeyColorPresets.getOrNull(keyColorIndex)
+    val miuixKeyColor = if (miuixMonetEnabled) selectedMiuixKeyColor else null
 
     val md3eDynamicColorScheme = if (
         md3eMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -188,7 +174,7 @@ fun 澎湃记Theme(
         null
     }
     val miuixDynamicColorScheme = if (
-        miuixMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        miuixMonetEnabled && selectedMiuixKeyColor == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     ) {
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
@@ -198,7 +184,11 @@ fun 澎湃记Theme(
         seedColor = seedColorInt,
         isDark = darkTheme,
     )).withAmoledPureBlack(darkTheme && amoledPureBlack)
-    val miuixMaterialSeed = miuixKeyColor?.toArgb() ?: seedColorInt
+    val miuixMaterialSeed = if (miuixMonetEnabled && selectedMiuixKeyColor != null) {
+        selectedMiuixKeyColor.toArgb()
+    } else {
+        MiuixThemePreviewColors.DefaultMiuixSeed.toArgb()
+    }
     val miuixMaterialColorScheme = (miuixDynamicColorScheme ?: ColorGenerator.seedToColorScheme(
         seedColor = miuixMaterialSeed,
         isDark = darkTheme,

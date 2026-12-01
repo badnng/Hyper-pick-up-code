@@ -33,3 +33,33 @@ val Md3Presets = listOf(
     0xFF605D62.toInt().toMd3Preset(), // Neutral
     0xFF00629E.toInt().toMd3Preset(), // Cyan
 )
+
+val MiuixKeyColorLabels: List<String> = listOf(
+    "默认",
+    "蓝色",
+    "紫色",
+    "红色",
+    "橙色",
+    "绿色",
+    "青色",
+)
+
+val MiuixKeyColorPresets: List<Color?> = listOf(
+    null,               // 默认：跟随系统莫奈壁纸取色
+    Color(0xFF1976D2),  // 蓝色
+    Color(0xFF7B1FA2),  // 紫色
+    Color(0xFFD32F2F),  // 红色
+    Color(0xFFFF6F00),  // 橙色
+    Color(0xFF388E3C),  // 绿色
+    Color(0xFF00838F),  // 青色
+)
+
+object MiuixThemePreviewColors {
+    val WallpaperTop = Color(0xFF406FFF)
+    val WallpaperBottom = Color(0xFF58B9FA)
+    val LightBubbleSurface = Color(0x33FFFFFF)
+    val LightBubbleBar = Color(0x991F55B8)
+    val DarkBubbleSurface = Color(0x33000000)
+    val DarkBubbleBar = Color(0x59FFFFFF)
+    val DefaultMiuixSeed = Color(0xFF3482FF)
+}

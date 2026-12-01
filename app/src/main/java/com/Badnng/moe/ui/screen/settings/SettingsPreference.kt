@@ -1,6 +1,7 @@
 package com.Badnng.moe.ui.screen.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.VibratorManager
 import com.Badnng.moe.ui.theme.Md3Presets
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,6 +51,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +78,7 @@ import com.Badnng.moe.helper.SuperIslandHelper
 import com.Badnng.moe.privacy.PrivacyConsent
 import com.Badnng.moe.ui.theme.MD3E_MONET_ENABLED_KEY
 import com.Badnng.moe.ui.theme.MIUIX_MONET_ENABLED_KEY
+import com.Badnng.moe.ui.theme.MiuixKeyColorLabels
 import com.Badnng.moe.ui.theme.Md3eWindowWidthClass
 import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
 import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
@@ -100,6 +104,7 @@ import top.yukonga.miuix.kmp.icon.extended.Promotions
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
 import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixThemeModeSelector
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -146,7 +151,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     var smsRecognitionEnabled by remember { mutableStateOf(prefs.getBoolean("sms_recognition_enabled", false)) }
     var notificationListenerEnabled by remember { mutableStateOf(prefs.getBoolean("notification_listener_recognition_enabled", false)) }
     var notificationListenerPermissionReady by remember { mutableStateOf(com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)) }
-    val uiStyle = remember(prefs) { prefs.getString("ui_style", "miuix") ?: "miuix" }
+    var uiStyle by remember { mutableStateOf(prefs.getString("ui_style", "miuix") ?: "miuix") }
     var useFloatingNavBar by remember { mutableStateOf(prefs.getBoolean("use_floating_nav_bar", false)) }
     var floatingNavBarStyle by remember {
         mutableStateOf(
@@ -156,6 +161,24 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         )
     }
     var keyColorIndex by remember { mutableIntStateOf(prefs.getInt("key_color_index", 0)) }
+
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPrefs, key ->
+            when (key) {
+                "theme_mode" -> themeMode = sharedPrefs.getString("theme_mode", "system") ?: "system"
+                MD3E_MONET_ENABLED_KEY -> md3eMonetEnabled = sharedPrefs.getBoolean(MD3E_MONET_ENABLED_KEY, true)
+                MIUIX_MONET_ENABLED_KEY -> miuixMonetEnabled = sharedPrefs.getBoolean(MIUIX_MONET_ENABLED_KEY, false)
+                "amoled_pure_black" -> amoledPureBlack = sharedPrefs.getBoolean("amoled_pure_black", false)
+                "theme_color" -> selectedColorInt = sharedPrefs.getInt("theme_color", selectedColorInt)
+                "key_color_index" -> keyColorIndex = sharedPrefs.getInt("key_color_index", 0)
+                "ui_style" -> uiStyle = sharedPrefs.getString("ui_style", "miuix") ?: "miuix"
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -225,16 +248,12 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         }
     }
 
-    // Miuix 颜色模式索引计算
-    val colorModeLabels = listOf("跟随系统", "浅色", "深色", "莫奈取色(自动)", "莫奈取色(浅色)", "莫奈取色(深色)")
-    val currentColorModeIndex = when {
-        !miuixMonetEnabled && themeMode == "system" -> 0
-        !miuixMonetEnabled && themeMode == "light" -> 1
-        !miuixMonetEnabled && themeMode == "dark" -> 2
-        miuixMonetEnabled && themeMode == "system" -> 3
-        miuixMonetEnabled && themeMode == "light" -> 4
-        miuixMonetEnabled && themeMode == "dark" -> 5
-        else -> 0
+    val isSystemDark = isSystemInDarkTheme()
+    val followSystem = themeMode == "system"
+    val isDarkModeActive = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemDark
     }
 
     var autoGroupEnabled by remember {
@@ -397,47 +416,56 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
 
     val appearanceSection: @Composable () -> Unit = {
         if (isMiuix) {
-            // Miuix 模式：外观设置（颜色模式 + 界面风格）
             SmallTitle(text = "外观设置")
+            MiuixThemeModeSelector(
+                isDarkSelected = isDarkModeActive,
+                onSelectDark = { selectDark ->
+                    performHaptic()
+                    val nextMode = if (selectDark) "dark" else "light"
+                    themeMode = nextMode
+                    prefs.edit().putString("theme_mode", nextMode).apply()
+                },
+            )
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                GlassDropdownPreference(
-                    title = "颜色模式",
-                    summary = colorModeLabels[currentColorModeIndex],
-                    items = colorModeLabels,
-                    selectedIndex = currentColorModeIndex,
-                    backdrop = LocalPageBackdrop.current,
-                    onSelectedIndexChange = { index ->
+                SwitchPreference(
+                    title = "跟随系统",
+                    checked = followSystem,
+                    onCheckedChange = { checked ->
                         performHaptic()
-                        val (newThemeMode, newMonetEnabled) = when (index) {
-                            0 -> "system" to false
-                            1 -> "light" to false
-                            2 -> "dark" to false
-                            3 -> "system" to true
-                            4 -> "light" to true
-                            5 -> "dark" to true
-                            else -> "system" to false
-                        }
-                        themeMode = newThemeMode
-                        miuixMonetEnabled = newMonetEnabled
-                        prefs.edit()
-                            .putString("theme_mode", newThemeMode)
-                            .putBoolean(MIUIX_MONET_ENABLED_KEY, newMonetEnabled)
-                            .apply()
-                    }
+                        val nextMode = if (checked) "system" else if (isSystemDark) "dark" else "light"
+                        themeMode = nextMode
+                        prefs.edit().putString("theme_mode", nextMode).apply()
+                    },
                 )
-                AnimatedVisibility(visible = currentColorModeIndex in 3..5) {
+                SwitchPreference(
+                    title = "莫奈动态取色",
+                    checked = miuixMonetEnabled,
+                    onCheckedChange = { checked ->
+                        performHaptic()
+                        miuixMonetEnabled = checked
+                        prefs.edit().putBoolean(MIUIX_MONET_ENABLED_KEY, checked).apply()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = miuixMonetEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
                     GlassDropdownPreference(
-                        title = "自定义主题色",
-                        items = listOf("默认", "蓝色", "紫色", "红色", "橙色", "绿色", "青色"),
-                        selectedIndex = keyColorIndex,
+                        title = "主题色",
+                        items = MiuixKeyColorLabels,
+                        selectedIndex = keyColorIndex.coerceIn(0, MiuixKeyColorLabels.lastIndex),
                         backdrop = LocalPageBackdrop.current,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             keyColorIndex = index
                             prefs.edit().putInt("key_color_index", index).apply()
-                        }
+                        },
                     )
                 }
+            }
+            SmallTitle(text = "界面风格")
+            MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 GlassDropdownPreference(
                     title = "界面风格",
                     items = listOf("Material 3 Expressive", "Miuix UI"),
@@ -446,8 +474,9 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                     onSelectedIndexChange = { index ->
                         performHaptic()
                         val newStyle = if (index == 1) "miuix" else "md3e"
+                        uiStyle = newStyle
                         prefs.edit().putString("ui_style", newStyle).apply()
-                    }
+                    },
                 )
             }
         } else {
@@ -1029,9 +1058,9 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     }
 
     val sections = listOf(
+        appearanceSection,
         bottomBarSection,
         interactionSection,
-        appearanceSection,
         featureSection,
         onboardingSection,
         notificationTypeSection,
