@@ -85,8 +85,8 @@ import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
 import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
 import com.Badnng.moe.ui.miuix.MiuixModalScrim
-import com.Badnng.moe.ui.miuix.ProvideNormalizedDisplayCutoutInsets
 import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
+import com.Badnng.moe.ui.miuix.ProvideNormalizedDisplayCutoutInsets
 import com.Badnng.moe.ui.miuix.rememberMiuixBackdrop
 import com.Badnng.moe.ui.screen.settings.ProviderUsageGuide
 import com.Badnng.moe.ui.oobe.OOBE_PAGE_TRANSITION_MILLIS
@@ -147,6 +147,7 @@ fun OnboardingScreen(
     welcomeEnabled: Boolean = true,
     onWelcomeStart: ((View) -> Unit)? = null,
     onWelcomeIntroFinished: () -> Unit = {},
+    welcomeSinkProgress: () -> Float = { 0f },
     onFinalStepRequested: (() -> Unit)? = null,
     onExit: () -> Unit = {},
 ) {
@@ -166,17 +167,8 @@ fun OnboardingScreen(
     }
     var welcomeIntroPlayed by rememberSaveable { mutableStateOf(false) }
     var transitionLocked by remember { mutableStateOf(false) }
-    // 欢迎页展开进度：0 = 停在欢迎页，1 = 已完全进入权限页。欢迎页全程只挂载一个实例。
-    val welcomeProgress = remember {
-        Animatable(if (currentStep == OnboardingStep.Welcome) 0f else 1f)
-    }
-    val welcomeRevealing by remember {
-        derivedStateOf {
-            showWelcome &&
-                currentStep == OnboardingStep.Permissions &&
-                welcomeProgress.value < 0.999f
-        }
-    }
+    var revealActive by remember { mutableStateOf(false) }
+    val revealProgress = remember { Animatable(1f) }
     var startButtonCenter by remember { mutableStateOf(Offset.Unspecified) }
     var startButtonRadiusPx by remember { mutableFloatStateOf(0f) }
     val coroutineScope = rememberCoroutineScope()
@@ -261,37 +253,41 @@ fun OnboardingScreen(
             onWelcomeStart(source)
             return
         }
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Permissions)
+            return
+        }
         transitionLocked = true
+        revealActive = true
         coroutineScope.launch {
-            welcomeProgress.snapTo(0f)
+            revealProgress.snapTo(0f)
             currentStep = OnboardingStep.Permissions
-            if (backendState.value == OobeVisualBackend.StaticFallback) {
-                welcomeProgress.snapTo(1f)
-            } else {
-                welcomeProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(460, easing = OobeCubicOutEasing),
-                )
-            }
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(460, easing = OobeCubicOutEasing),
+            )
+            revealActive = false
             transitionLocked = false
         }
     }
 
     fun collapseToWelcome() {
         if (transitionLocked) return
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Welcome)
+            return
+        }
         performHaptic()
         transitionLocked = true
+        revealActive = true
         coroutineScope.launch {
-            welcomeProgress.snapTo(1f)
-            if (backendState.value == OobeVisualBackend.StaticFallback) {
-                welcomeProgress.snapTo(0f)
-            } else {
-                welcomeProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(380, easing = OobeCubicOutEasing),
-                )
-            }
+            revealProgress.snapTo(1f)
+            revealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(380, easing = OobeCubicOutEasing),
+            )
             currentStep = OnboardingStep.Welcome
+            revealActive = false
             transitionLocked = false
         }
     }
@@ -341,69 +337,14 @@ fun OnboardingScreen(
         OobeMiuixTheme {
             MiuixPageBackdropBox {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (showWelcome &&
-                        (currentStep == OnboardingStep.Welcome || currentStep == OnboardingStep.Permissions)
-                    ) {
-                        val welcomeBackdrop = rememberMiuixBackdrop()
-                        // 采样层：欢迎页自身按 BottomSheet 同款下沉（1.0 -> 0.94），
-                        // 遮罩层作为兄弟节点采样它，避免递归渲染。
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (currentStep != OnboardingStep.Welcome) {
-                                        Modifier.clearAndSetSemantics { }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .then(
-                                    if (welcomeBackdrop != null) {
-                                        Modifier.layerBackdrop(welcomeBackdrop)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        alpha = if (
-                                            currentStep != OnboardingStep.Welcome &&
-                                            welcomeProgress.value >= 0.999f
-                                        ) {
-                                            0f
-                                        } else {
-                                            1f
-                                        }
-                                        val scale = 1f - 0.06f * welcomeProgress.value
-                                        scaleX = scale
-                                        scaleY = scale
-                                    },
-                            ) {
-                                OobeWelcomePage(
-                                    backendState = backendState,
-                                    onStart = ::startOobe,
-                                    enabled = !transitionLocked && welcomeEnabled &&
-                                        currentStep == OnboardingStep.Welcome,
-                                    onStartButtonBounds = { center, radius ->
-                                        startButtonCenter = center
-                                        startButtonRadiusPx = radius
-                                    },
-                                    playIntro = backendState.value != OobeVisualBackend.StaticFallback &&
-                                        !welcomeIntroPlayed,
-                                    onIntroFinished = {
-                                        welcomeIntroPlayed = true
-                                        onWelcomeIntroFinished()
-                                    },
-                                    transitionProgress = { welcomeProgress.value },
-                                )
-                            }
-                        }
-                        WelcomeSinkScrim(
-                            backdrop = welcomeBackdrop,
-                            progress = { welcomeProgress.value },
+                    if (revealActive) {
+                        OobeWelcomePage(
+                            backendState = backendState,
+                            onStart = { _ -> },
+                            enabled = false,
+                            onStartButtonBounds = { _, _ -> },
+                            modifier = Modifier.zIndex(0f),
+                            playIntro = false,
                         )
                     }
 
@@ -413,22 +354,18 @@ fun OnboardingScreen(
                             .fillMaxSize()
                             .zIndex(1f)
                             .then(
-                                if (welcomeRevealing) {
-                                    Modifier
-                                        .oobeCircularReveal(
-                                            progress = { welcomeProgress.value },
-                                            center = {
-                                                if (startButtonCenter.x.isFinite() && startButtonCenter.y.isFinite()) {
-                                                    startButtonCenter
-                                                } else {
-                                                    Offset.Zero
-                                                }
-                                            },
-                                            initialRadiusPx = { startButtonRadiusPx },
-                                        )
-                                        .graphicsLayer {
-                                            alpha = (welcomeProgress.value / 0.14f).coerceIn(0f, 1f)
-                                        }
+                                if (revealActive) {
+                                    Modifier.oobeCircularReveal(
+                                        progress = { revealProgress.value },
+                                        center = {
+                                            if (startButtonCenter.x.isFinite() && startButtonCenter.y.isFinite()) {
+                                                startButtonCenter
+                                            } else {
+                                                Offset.Zero
+                                            }
+                                        },
+                                        initialRadiusPx = { startButtonRadiusPx },
+                                    )
                                 } else {
                                     Modifier
                                 },
@@ -437,7 +374,7 @@ fun OnboardingScreen(
                         transitionSpec = {
                             if (
                                 (initialState == OnboardingStep.Welcome && targetState == OnboardingStep.Permissions) ||
-                                (initialState == OnboardingStep.Permissions && targetState == OnboardingStep.Welcome)
+                                (initialState == OnboardingStep.Permissions && targetState == OnboardingStep.Welcome && revealActive)
                             ) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else if (targetState.ordinal > initialState.ordinal) {
@@ -456,8 +393,42 @@ fun OnboardingScreen(
                         },
                     ) { step ->
                         when (step) {
-                            // 欢迎页由上方常驻图层承载，这里只留空占位。
-                            OnboardingStep.Welcome -> Box(Modifier.fillMaxSize())
+                            OnboardingStep.Welcome -> {
+                                val welcomeBackdrop = rememberMiuixBackdrop()
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (welcomeBackdrop != null) {
+                                                    Modifier.layerBackdrop(welcomeBackdrop)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    ) {
+                                        OobeWelcomePage(
+                                            backendState = backendState,
+                                            onStart = ::startOobe,
+                                            enabled = !transitionLocked && welcomeEnabled,
+                                            onStartButtonBounds = { center, radius ->
+                                                startButtonCenter = center
+                                                startButtonRadiusPx = radius
+                                            },
+                                            playIntro = backendState.value != OobeVisualBackend.StaticFallback &&
+                                                !welcomeIntroPlayed,
+                                            onIntroFinished = {
+                                                welcomeIntroPlayed = true
+                                                onWelcomeIntroFinished()
+                                            },
+                                        )
+                                    }
+                                    WelcomeSinkScrim(
+                                        backdrop = welcomeBackdrop,
+                                        progress = welcomeSinkProgress,
+                                    )
+                                }
+                            }
                             OnboardingStep.Permissions -> OobePageScaffold(
                                 title = "权限设置",
                                 subtitle = "通知权限为必选设置哦",
@@ -578,20 +549,6 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun WelcomeSinkScrim(
-    backdrop: LayerBackdrop?,
-    progress: () -> Float,
-) {
-    val value = progress()
-    if (value <= 0.003f || value >= 0.999f) return
-    MiuixModalScrim(
-        backdrop = backdrop,
-        progress = value,
-        applyBackdropScale = false,
-    )
-}
-
-@Composable
 private fun OobeFixedTheme(
     darkTheme: Boolean,
     backend: OobeVisualBackend,
@@ -633,27 +590,17 @@ private fun OobeWelcomePage(
     modifier: Modifier = Modifier,
     playIntro: Boolean = true,
     onIntroFinished: () -> Unit = {},
-    transitionProgress: () -> Float = { 0f },
 ) {
     val backend = backendState.value
     val darkTheme = LocalOobeDarkTheme.current
     val introRequested = remember { playIntro }
     val motionEnabled = introRequested && backend != OobeVisualBackend.StaticFallback
     var circleYOffset by remember { mutableFloatStateOf(0.1f) }
-    var welcomeViewRef by remember { mutableStateOf<OobeWelcomeView?>(null) }
 
     LaunchedEffect(motionEnabled) {
         if (!motionEnabled) {
             onIntroFinished()
         }
-    }
-
-    LaunchedEffect(welcomeViewRef) {
-        val targetView = welcomeViewRef ?: return@LaunchedEffect
-        snapshotFlow { transitionProgress() }
-            .collect { progress ->
-                targetView.setStartButtonTransitionProgress(progress)
-            }
     }
 
     OobeGlowBackground(
@@ -666,13 +613,9 @@ private fun OobeWelcomePage(
         key(motionEnabled) {
             AndroidView(
                 factory = { context ->
-                    OobeWelcomeView(context, motionEnabled).also {
-                        welcomeViewRef = it
-                        it.setStartButtonTransitionProgress(transitionProgress())
-                    }
+                    OobeWelcomeView(context, motionEnabled)
                 },
                 update = { welcomeView ->
-                    welcomeViewRef = welcomeView
                     welcomeView.bind(
                         backend = backend,
                         darkTheme = darkTheme,
@@ -1181,6 +1124,20 @@ private fun OobeOnlineRecognitionSetup(
 
         }
     }
+}
+
+@Composable
+private fun WelcomeSinkScrim(
+    backdrop: LayerBackdrop?,
+    progress: () -> Float,
+) {
+    val value = progress().coerceIn(0f, 1f)
+    if (value <= 0.003f) return
+    MiuixModalScrim(
+        backdrop = backdrop,
+        progress = value,
+        applyBackdropScale = false,
+    )
 }
 
 @Composable

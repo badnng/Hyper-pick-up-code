@@ -43,8 +43,17 @@ class OnboardingContentActivity : ComponentActivity() {
     private fun cancelFlow() {
         if (flowFinished) return
         flowFinished = true
+        OobeHomeReadiness.requestWelcomeSinkDismiss()
         setResult(RESULT_CANCELED)
         finishAfterTransition()
+    }
+
+    override fun finish() {
+        if (!flowFinished) {
+            flowFinished = true
+            OobeHomeReadiness.requestWelcomeSinkDismiss()
+        }
+        super.finish()
     }
 
     companion object {

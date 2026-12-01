@@ -503,6 +503,7 @@ private fun MiuixWordChip(
 fun BrandFeatureBrandPage(
     brandName: String,
     contentPadding: PaddingValues,
+    isMiuix: Boolean,
     performHaptic: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,

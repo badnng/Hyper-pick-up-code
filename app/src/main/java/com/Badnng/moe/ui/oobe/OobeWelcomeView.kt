@@ -46,6 +46,7 @@ internal class OobeWelcomeView(
 
     private var backend = OobeVisualBackend.AndroidFallback
     private var darkTheme = false
+    private var visualsApplied = false
     private var blurApplied = false
     private var introStarted = false
     private var introFinished = !playIntro || !ValueAnimator.areAnimatorsEnabled()
@@ -55,7 +56,6 @@ internal class OobeWelcomeView(
     private var onBackendFailure: () -> Unit = {}
     private var onCircleYOffsetChanged: (Float) -> Unit = {}
     private var lastCircleYOffset = Float.NaN
-    private var startTransitionProgress = 0f
 
     init {
         orientation = VERTICAL
@@ -135,10 +135,10 @@ internal class OobeWelcomeView(
             isFocusable = true
             installOobeMiuixPressFeedback(oval = true, insetDp = 4.5f)
             setOnClickListener {
-                performOobeMiuixClickFeedback()
                 if (introFinished && startEnabled) {
                     startEnabled = false
                     updateStartEnabled()
+                    clearOobeMiuixPressFeedback()
                     onStart(nextButton)
                 }
             }
@@ -166,18 +166,6 @@ internal class OobeWelcomeView(
         }
     }
 
-    /** 0 = 停在欢迎页，1 = 已进入下一页；仅调整唯一一枚箭头按钮的透明度。 */
-    fun setStartButtonTransitionProgress(progress: Float) {
-        if (progress == startTransitionProgress) return
-        startTransitionProgress = progress
-        applyStartTransitionAlpha()
-    }
-
-    private fun applyStartTransitionAlpha() {
-        if (!introFinished) return
-        nextLayout.alpha = (1f - startTransitionProgress * 3.2f).coerceIn(0f, 1f)
-    }
-
     fun bind(
         backend: OobeVisualBackend,
         darkTheme: Boolean,
@@ -196,17 +184,19 @@ internal class OobeWelcomeView(
         this.darkTheme = darkTheme
         startEnabled = enabled
         if (enabled) {
-            nextLayout.visibility = VISIBLE
-            nextButton.visibility = VISIBLE
+            if (nextLayout.visibility != VISIBLE) nextLayout.visibility = VISIBLE
+            if (nextButton.visibility != VISIBLE) nextButton.visibility = VISIBLE
         }
         updateStartEnabled()
         if (backendChanged || themeChanged) {
             clearBlur()
             this.backend = backend
             updateBackendVisuals()
+            visualsApplied = true
             if (isAttachedToWindow) applyBlurIfNeeded()
-        } else {
+        } else if (!visualsApplied) {
             updateBackendVisuals()
+            visualsApplied = true
         }
         post(::dispatchCircleYOffset)
     }
@@ -416,7 +406,7 @@ internal class OobeWelcomeView(
         wordmarkView.alpha = 1f
         wordmarkView.scaleX = 1f
         wordmarkView.scaleY = 1f
-        nextLayout.alpha = (1f - startTransitionProgress * 3.2f).coerceIn(0f, 1f)
+        nextLayout.alpha = 1f
         nextLayout.scaleX = 1f
         nextLayout.scaleY = 1f
         updateStartEnabled()
@@ -430,7 +420,7 @@ internal class OobeWelcomeView(
     }
 
     private fun updateStartEnabled() {
-        val enabled = introFinished && startEnabled && startTransitionProgress <= 0.02f
+        val enabled = introFinished && startEnabled
         nextLayout.isEnabled = enabled
         nextLayout.isClickable = enabled
     }

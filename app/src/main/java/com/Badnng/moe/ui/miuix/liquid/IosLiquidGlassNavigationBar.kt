@@ -704,7 +704,7 @@ internal fun IosLiquidGlassNavigationBar(
         }
         val trailingClearance = 24.dp
         Box(modifier = Modifier.unclippedShadowBounds(trailingClearance)) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = trailingAction != null,
                 enter = fadeIn() + scaleIn(initialScale = 0.72f) + expandHorizontally(
                     expandFrom = Alignment.Start,

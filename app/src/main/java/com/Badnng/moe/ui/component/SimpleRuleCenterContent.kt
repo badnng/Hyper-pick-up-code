@@ -482,6 +482,7 @@ fun SimpleRuleCenterContent(
         is SimpleRuleCenterPage.BrandFeatureBrand -> BrandFeatureBrandPage(
             brandName = page.brandName,
             contentPadding = contentPadding,
+            isMiuix = isMiuix,
             performHaptic = performHaptic,
             onBack = { backPage() },
             modifier = modifier,
