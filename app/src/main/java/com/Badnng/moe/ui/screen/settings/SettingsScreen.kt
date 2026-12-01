@@ -34,6 +34,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -307,8 +308,8 @@ fun MainSettingsList(
         // Miuix 模式：参考 Miuix 示例应用的布局
         LazyColumn(
             modifier = Modifier.fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
-            contentPadding = PaddingValues(bottom = 100.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding())
+                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)),
+            contentPadding = PaddingValues(bottom = 100.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
         ) {
             item {
                 SmallTitle(text = "设置")
@@ -552,17 +553,25 @@ fun SubPage(
         val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
         val blurEnabled = rememberMiuixBlurAllowed()
         val searchBarAlpha = rememberGlassSearchBarAlpha(expanded = notificationAppsSearchExpanded)
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.surface),
+        ) {
             top.yukonga.miuix.kmp.basic.Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         if (page == SettingsPage.NotificationApps) {
-                            Modifier.glassSearchBarTransition(
-                                expanded = notificationAppsSearchExpanded,
-                                blurEnabled = blurEnabled,
-                                barAlpha = { searchBarAlpha.value },
-                            )
+                            Modifier
+                                .graphicsLayer { alpha = searchBarAlpha.value }
+                                .then(
+                                    if (notificationAppsSearchExpanded) {
+                                        Modifier.clearAndSetSemantics { }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                         } else {
                             Modifier
                         },
@@ -570,6 +579,15 @@ fun SubPage(
                 topBar = {
                     top.yukonga.miuix.kmp.basic.TopAppBar(
                         title = title,
+                        modifier = if (page == SettingsPage.NotificationApps) {
+                            Modifier.glassSearchBarTransition(
+                                expanded = notificationAppsSearchExpanded,
+                                blurEnabled = blurEnabled,
+                                barAlpha = { 1f },
+                            )
+                        } else {
+                            Modifier
+                        },
                         scrollBehavior = miuixScrollBehavior,
                         color = MiuixTheme.colorScheme.surface,
                         navigationIcon = {

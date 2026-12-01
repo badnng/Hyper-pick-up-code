@@ -136,7 +136,7 @@ fun RulesSettingsContent(performHaptic: () -> Unit) {
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        val bottomInsets = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+        val bottomInsets = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp),

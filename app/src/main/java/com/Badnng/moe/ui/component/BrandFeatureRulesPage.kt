@@ -264,7 +264,17 @@ fun BrandFeatureRulesPage(
         pageError?.let { message ->
             item { appUi.messageBlock(message, true) }
         }
-        item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
+        item {
+            Spacer(
+                Modifier
+                    .height(24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
+        }
     }
 }
 
@@ -649,7 +659,17 @@ fun BrandFeatureBrandPage(
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
+        item {
+            Spacer(
+                Modifier
+                    .height(24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
+        }
     }
 }
 

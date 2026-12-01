@@ -683,7 +683,11 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom))
+                                    .windowInsetsPadding(
+                                        androidx.compose.foundation.layout.WindowInsets.systemBars
+                                            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout)
+                                            .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
+                                    )
                                     .padding(
                                         start = floatingBarStartPadding,
                                         end = floatingBarEndPadding,
@@ -885,14 +889,18 @@ fun HomeScreen(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = selectedTopLevelPage == 0 && !isUiHidden && !hideChromeOnScroll,
+            visible = selectedTopLevelPage == 0 && !isUiHidden && !hideChromeOnScroll && !isImeVisible,
             enter = scaleIn(animationSpec = spatialFloatSpec) + fadeIn(animationSpec = effectsFloatSpec),
             exit = scaleOut(animationSpec = spatialFloatSpec) + fadeOut(animationSpec = effectsFloatSpec),
             modifier = Modifier.align(fabContentAlignment),
         ) {
             Box(
                 modifier = Modifier
-                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom))
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.systemBars
+                            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout)
+                            .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
+                    )
                     .padding(horizontal = fabHorizontalPadding)
                     .padding(bottom = fabAboveBottomBarPadding)
             ) {

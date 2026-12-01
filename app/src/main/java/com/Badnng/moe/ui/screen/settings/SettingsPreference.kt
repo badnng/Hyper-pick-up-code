@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -1043,7 +1043,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             contentPadding = PaddingValues(
                 top = topPadding,
                 bottom = 48.dp +
-                    WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
         )
     } else {
@@ -1053,7 +1053,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                 .padding(horizontal = 16.dp)
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
                 ),
             verticalArrangement = Arrangement.spacedBy(32.dp),
         ) {

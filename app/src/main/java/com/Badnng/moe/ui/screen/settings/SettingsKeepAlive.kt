@@ -22,9 +22,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -221,7 +221,7 @@ fun KeepAliveSettingsContent(
             sections = sections,
             contentPadding = PaddingValues(
                 top = topPadding,
-                bottom = 48.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                bottom = 48.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
         )
     } else {
@@ -230,7 +230,7 @@ fun KeepAliveSettingsContent(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
                 .verticalScroll(scrollState)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             Spacer(Modifier.height(topPadding))

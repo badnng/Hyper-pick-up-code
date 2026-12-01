@@ -666,7 +666,8 @@ private fun OobePageScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
+                .widthIn(max = 720.dp)
+                .imePadding(),
         ) {
             AndroidView(
                 factory = { context -> OobeContentHeaderView(context) },
@@ -690,7 +691,11 @@ private fun OobePageScaffold(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars
+                                .exclude(WindowInsets.ime)
+                                .only(WindowInsetsSides.Bottom),
+                        )
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {

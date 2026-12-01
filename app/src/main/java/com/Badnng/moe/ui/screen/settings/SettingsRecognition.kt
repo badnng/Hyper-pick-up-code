@@ -20,13 +20,24 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -510,10 +521,15 @@ fun RecognitionSettingsContent(
                 performHaptic = performHaptic,
                 onNavigateToPromptEditor = onNavigateToPromptEditor,
             )
+        val bottomInset = WindowInsets.systemBars
+            .union(WindowInsets.displayCutout)
+            .exclude(WindowInsets.ime)
+            .asPaddingValues()
+            .calculateBottomPadding()
         MiuixSettingsLazyColumn(
             sections = sections,
-            contentPadding = PaddingValues(top = topPadding, bottom = 32.dp),
-            modifier = clearFocusModifier,
+            contentPadding = PaddingValues(top = topPadding, bottom = 32.dp + bottomInset),
+            modifier = clearFocusModifier.imePadding(),
         )
     } else {
         Column(
@@ -521,6 +537,7 @@ fun RecognitionSettingsContent(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
                 .then(clearFocusModifier)
+                .imePadding()
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -575,7 +592,16 @@ fun RecognitionSettingsContent(
                 performHaptic = performHaptic,
                 onNavigateToPromptEditor = onNavigateToPromptEditor,
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(
+                Modifier
+                    .height(32.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.systemBars
+                            .union(WindowInsets.displayCutout)
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
         }
     }
 

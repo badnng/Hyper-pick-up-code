@@ -22,9 +22,12 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,8 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -72,6 +77,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -200,11 +206,27 @@ fun MiuixNotificationAppsSearchOverlay(
     blurEnabled: Boolean,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val statusBars = WindowInsets.statusBars
+    val safeDrawing = WindowInsets.safeDrawing
     val overlayListState = rememberLazyListState()
     val scrollOffset by remember(overlayListState) {
         derivedStateOf {
             (overlayListState.firstVisibleItemIndex * 300 +
                 overlayListState.firstVisibleItemScrollOffset).toFloat()
+        }
+    }
+    val searchBarSpace = GlassSearchOverlayDefaults.BarHeight +
+        GlassSearchOverlayDefaults.VerticalPadding * 2 +
+        8.dp
+    val resultContentPadding = remember(density, statusBars, safeDrawing, searchBarSpace) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+            override fun calculateTopPadding() =
+                with(density) { statusBars.getTop(this).toDp() } + searchBarSpace
+            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+            override fun calculateBottomPadding() =
+                16.dp + with(density) { safeDrawing.getBottom(this).toDp() }
         }
     }
 
@@ -215,25 +237,26 @@ fun MiuixNotificationAppsSearchOverlay(
         scrollOffset = { scrollOffset },
         blurEnabled = blurEnabled,
     ) { query ->
-        if (state.isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        LaunchedEffect(query) {
+            overlayListState.scrollToItem(0)
+        }
+        if (query.isBlank()) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (state.isLoading) {
+            Box(modifier = Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
                 MiuixLoadingIndicator(size = 36.dp)
             }
         } else {
             val filtered = remember(state.appList, query) {
-                if (query.isBlank()) {
-                    state.appList
-                } else {
-                    state.appList.filter { (packageName, label) ->
-                        label.contains(query, ignoreCase = true) ||
-                            packageName.contains(query, ignoreCase = true)
-                    }
+                state.appList.filter { (packageName, label) ->
+                    label.contains(query, ignoreCase = true) ||
+                        packageName.contains(query, ignoreCase = true)
                 }
             }
             val activeApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] == true }
             val inactiveApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] != true }
             if (filtered.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
                     MiuixText(
                         text = "未找到匹配的应用",
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -243,10 +266,7 @@ fun MiuixNotificationAppsSearchOverlay(
                 LazyColumn(
                     state = overlayListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = 12.dp,
-                        bottom = 16.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
-                    ),
+                    contentPadding = resultContentPadding,
                 ) {
                     if (activeApps.isNotEmpty()) {
                         item { SmallTitle(text = "已启用 (${activeApps.size})") }
@@ -290,7 +310,7 @@ private fun MiuixNotificationAppsList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = topPadding,
-            bottom = 16.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+            bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         )
     ) {
         item {

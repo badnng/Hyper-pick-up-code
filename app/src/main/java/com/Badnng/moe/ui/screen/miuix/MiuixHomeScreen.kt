@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -69,7 +70,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -1210,7 +1213,7 @@ private fun MiuixMainContent(
     }
     val density = LocalDensity.current
     val safeBottomInset = with(density) {
-        WindowInsets.safeDrawing.getBottom(this).toDp()
+        WindowInsets.systemBars.union(WindowInsets.displayCutout).getBottom(this).toDp()
     }
     var rootBottomInRootPx by remember { mutableIntStateOf(0) }
     var rootPositionInWindow by remember {
@@ -2043,7 +2046,11 @@ private fun MiuixMainContent(
                     }
                     Box(
                         modifier = Modifier
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                            .windowInsetsPadding(
+                                WindowInsets.systemBars
+                                    .union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Bottom),
+                            )
                             .padding(horizontal = 24.dp)
                             .offset(
                                 x = animatedFloatingBarOffsetX,
@@ -2363,17 +2370,25 @@ private fun MiuixSettingsSubPageDirect(
         )
     } else {
         // 顶栏采样层只录正文内容，BottomSheet 由根 MiuixPageBackdropBox + GlassBottomSheet 自带遮罩处理。
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.surface),
+        ) {
             Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         if (page == SettingsPage.NotificationApps) {
-                            Modifier.glassSearchBarTransition(
-                                expanded = notificationAppsSearchExpanded,
-                                blurEnabled = blurEnabled,
-                                barAlpha = { searchBarAlpha.value },
-                            )
+                            Modifier
+                                .graphicsLayer { alpha = searchBarAlpha.value }
+                                .then(
+                                    if (notificationAppsSearchExpanded) {
+                                        Modifier.clearAndSetSemantics { }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                         } else {
                             Modifier
                         },
@@ -2386,6 +2401,15 @@ private fun MiuixSettingsSubPageDirect(
                     ) {
                         com.Badnng.moe.ui.miuix.MiuixTopBar(
                             title = title,
+                            modifier = if (page == SettingsPage.NotificationApps) {
+                                Modifier.glassSearchBarTransition(
+                                    expanded = notificationAppsSearchExpanded,
+                                    blurEnabled = blurEnabled,
+                                    barAlpha = { 1f },
+                                )
+                            } else {
+                                Modifier
+                            },
                             color = Color.Transparent,
                             scrollBehavior = topAppBarScrollBehavior,
                             expandedTitleTopPadding = if (supportingPane) 0.dp else 12.dp,

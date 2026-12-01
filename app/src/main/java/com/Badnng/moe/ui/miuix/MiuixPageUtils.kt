@@ -527,6 +527,7 @@ fun ShadowSafeAnimatedVisibility(
 fun MiuixTopBar(
     title: String,
     scrollBehavior: ScrollBehavior,
+    modifier: Modifier = Modifier,
     color: Color = MiuixTheme.colorScheme.surface,
     expandedTitleTopPadding: Dp = 0.dp,
     navigationIcon: @Composable () -> Unit = {},
@@ -536,6 +537,7 @@ fun MiuixTopBar(
         MiuixTopBarContent(
             title = title,
             scrollBehavior = scrollBehavior,
+            modifier = modifier,
             color = color,
             expandedTitleTopPadding = expandedTitleTopPadding,
             navigationIcon = navigationIcon,
@@ -548,6 +550,7 @@ fun MiuixTopBar(
 private fun MiuixTopBarContent(
     title: String,
     scrollBehavior: ScrollBehavior,
+    modifier: Modifier,
     color: Color,
     expandedTitleTopPadding: Dp,
     navigationIcon: @Composable () -> Unit,
@@ -556,6 +559,7 @@ private fun MiuixTopBarContent(
     if (expandedTitleTopPadding <= 0.dp) {
         TopAppBar(
             title = title,
+            modifier = modifier,
             color = color,
             scrollBehavior = scrollBehavior,
             navigationIcon = navigationIcon,
@@ -567,7 +571,7 @@ private fun MiuixTopBarContent(
     val extraTitleSpace = remember(scrollBehavior, expandedTitleTopPadding) {
         { expandedTitleTopPadding * (1f - scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)) }
     }
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth()) {
         // TopAppBar 未开放大标题顶部间距。保留原标题的测量、折叠和无障碍语义，
         // 只把可见的大标题下移；bottomContent 同步占位，让 Scaffold 带动正文下移。
         TopAppBar(

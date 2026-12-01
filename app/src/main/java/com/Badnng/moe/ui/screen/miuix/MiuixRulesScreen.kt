@@ -3,7 +3,9 @@ package com.Badnng.moe.ui.screen.miuix
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -125,6 +127,7 @@ fun MiuixRuleSubPageScreen(
         },
     ) { innerPadding ->
         val navigationBarPadding = WindowInsets.navigationBars
+            .exclude(WindowInsets.ime)
             .asPaddingValues()
             .calculateBottomPadding()
         SimpleRuleCenterContent(

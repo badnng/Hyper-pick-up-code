@@ -709,7 +709,11 @@ fun CaptureScreenContent(
                 fadeOut(animationSpec = effectsFloatSpec),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .windowInsetsPadding(
+                    WindowInsets.systemBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom),
+                )
                 .padding(horizontal = Md3eSpacing.ScreenHorizontal, vertical = 16.dp),
         ) {
             Surface(

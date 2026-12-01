@@ -1402,7 +1402,7 @@ fun CreditsSettingsContent(
             sections = sections,
             contentPadding = PaddingValues(
                 top = topPadding,
-                bottom = 32.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
         )
     } else {

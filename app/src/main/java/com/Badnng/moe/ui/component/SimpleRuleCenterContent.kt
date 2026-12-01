@@ -586,7 +586,7 @@ fun SimpleRuleCenterContent(
 
         SimpleRuleCenterPage.BlockedWords -> {
             val blockedState = rememberBlockedWordsEditorState()
-            LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding) {
+            LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding) {
                 item {
                     RuleSectionTitle("过滤短信与通知", isMiuix)
                     Box(Modifier.padding(horizontal = 12.dp)) {
@@ -669,7 +669,7 @@ private fun CreateBrandPage(
     var packageNames by rememberSaveable { mutableStateOf("") }
     var qrPatterns by rememberSaveable { mutableStateOf("") }
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -720,7 +720,7 @@ private fun BrandPage(
     val brand = pack.brands.firstOrNull { it.id == brandId } ?: return
     fun update(value: SimpleBrandRule) = onChange(pack.updateBrand(value))
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("品牌", isMiuix)
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -802,7 +802,7 @@ private fun CreateTemplatePage(
     val valid = name.isNotBlank() && codePlaceholderCount == 1 && locationPlaceholderCount <= 1 && templateSyntaxValid
 
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -876,7 +876,7 @@ private fun TemplatePage(
         templates = brand.templates.map { if (it.id == templateId) value else it }
     )))
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("模板内容", isMiuix)
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -932,7 +932,7 @@ private fun CustomLocationsPage(
     val state = rememberCustomPickupLocationsEditorState()
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -971,7 +971,7 @@ private fun CustomIconsPage(
         pickingIndex = -1
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("图标规则", isMiuix)
         }
@@ -1280,7 +1280,7 @@ private fun WordCategoryPage(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {

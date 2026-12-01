@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -238,11 +240,15 @@ fun RulesScreen(
                         },
                         label = "md3eRuleSubPage",
                     ) { (_, page) ->
+                        val subPageBottomInset = WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .asPaddingValues()
+                            .calculateBottomPadding()
                         SimpleRuleCenterContent(
                             state = state,
                             contentPadding = PaddingValues(
                                 top = innerPadding.calculateTopPadding() + 8.dp,
-                                bottom = navigationBarBottom + 32.dp,
+                                bottom = subPageBottomInset + 32.dp,
                             ),
                             isMiuix = false,
                             modifier = Modifier.fillMaxSize(),
