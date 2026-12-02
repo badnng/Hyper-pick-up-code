@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import com.Badnng.moe.receiver.ScheduledNotificationReceiver
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.ui.draw.clipToBounds
@@ -43,19 +44,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -90,6 +94,7 @@ import com.Badnng.moe.helper.GroupScreenshotPaths
 import com.Badnng.moe.helper.NotificationHelper
 import com.Badnng.moe.helper.NotificationScheduler
 import com.Badnng.moe.helper.ScreenshotStorage
+import com.Badnng.moe.ui.component.rememberCustomBrandIcon
 
 import com.Badnng.moe.viewmodel.OrderViewModel
 import com.google.zxing.BarcodeFormat
@@ -97,7 +102,9 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -119,23 +126,6 @@ fun CaptureScreen(
     val completedOrders by viewModel.completedOrders.collectAsStateWithLifecycle()
     val incompleteGroups by viewModel.incompleteGroups.collectAsStateWithLifecycle()
     val completedGroups by viewModel.completedGroups.collectAsStateWithLifecycle()
-
-    // 🚀 监听分享识别完成的广播，刷新数据
-    val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == "com.Badnng.moe.REFRESH_ORDERS") {
-                    // 广播会自动触发StateFlow更新，无需手动刷新
-                }
-            }
-        }
-        val filter = IntentFilter("com.Badnng.moe.REFRESH_ORDERS")
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose {
-            context.unregisterReceiver(receiver)
-        }
-    }
 
     CaptureScreenContent(
         incompleteOrders = incompleteOrders,
@@ -236,6 +226,48 @@ fun CaptureScreenContent(
     }
 
     val context = LocalContext.current
+    LaunchedEffect(incompleteOrders, completedOrders, incompleteOrderGroups, completedOrderGroups) {
+        BrandIconResolver.prewarmCustomIconBitmaps(
+            context,
+            buildList {
+                incompleteOrders.forEach { add(it.brandName) }
+                completedOrders.forEach { add(it.brandName) }
+                incompleteOrderGroups.forEach { add(it.brandName) }
+                completedOrderGroups.forEach { add(it.brandName) }
+            },
+        )
+    }
+    // 定时推送状态集中到屏幕级维护：卡片只读自己 requestCode 的派生态，广播到达时定点更新。
+    var scheduledCodes by remember { mutableStateOf(emptySet<Int>()) }
+    // 每次本地增删定时都递增，IO 扫描完成后若版本已变化会重新触发扫描，避免旧结果覆盖新状态。
+    var scheduledSyncVersion by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val requestCode = intent?.getIntExtra("request_code", 0) ?: 0
+                if (intent?.hasExtra("request_code") == true) {
+                    scheduledCodes = scheduledCodes - requestCode
+                    scheduledSyncVersion++
+                }
+            }
+        }
+        val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    val knownScheduledRequestCodes = remember(incompleteOrders, incompleteOrderGroups) {
+        buildSet {
+            incompleteOrders.forEach { add(NotificationScheduler.getOrderRequestCode(it.id)) }
+            incompleteOrderGroups.forEach { add(NotificationScheduler.getGroupRequestCode(it.id)) }
+        }
+    }
+    LaunchedEffect(knownScheduledRequestCodes, scheduledSyncVersion) {
+        scheduledCodes = withContext(Dispatchers.IO) {
+            knownScheduledRequestCodes.filterTo(mutableSetOf()) { code ->
+                NotificationScheduler.isScheduled(context, code)
+            }
+        }
+    }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
@@ -251,11 +283,7 @@ fun CaptureScreenContent(
     val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
     val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val totalSelectedCount = selectedIds.size + selectedGroupIds.size
     val hasSelectableItems = standaloneOrders.isNotEmpty() || allGroups.isNotEmpty()
-    val isAllSelected = hasSelectableItems &&
-        selectedIds.size == standaloneOrders.size &&
-        selectedGroupIds.size == allGroups.size
 
     val completedListState = rememberLazyListState()
     val incompleteListState = rememberLazyListState()
@@ -354,11 +382,8 @@ fun CaptureScreenContent(
         }
     }
 
-    val headerContainerColor = lerp(
-        MaterialTheme.colorScheme.background,
-        MaterialTheme.colorScheme.surfaceContainer,
-        topBarScrollBehavior.state.overlappedFraction.coerceIn(0f, 1f),
-    )
+    val headerBackgroundColor = MaterialTheme.colorScheme.background
+    val headerScrolledColor = MaterialTheme.colorScheme.surfaceContainer
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -368,8 +393,14 @@ fun CaptureScreenContent(
                 .nestedScroll(topBarScrollBehavior.nestedScrollConnection)
         ) {
             Surface(
-                color = headerContainerColor,
-                modifier = Modifier.fillMaxWidth(),
+                color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val fraction = topBarScrollBehavior.state.overlappedFraction.coerceIn(0f, 1f)
+                        drawRect(lerp(headerBackgroundColor, headerScrolledColor, fraction))
+                    },
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -380,10 +411,11 @@ fun CaptureScreenContent(
                             .widthIn(max = Md3eSpacing.MaxContentWidth)
                             .fillMaxWidth(),
                         title = {
+                            val selectedCount = selectedIds.size + selectedGroupIds.size
                             Text(
                                 text = when {
                                     !isEditMode -> "澎湃记"
-                                    totalSelectedCount > 0 -> "已选择 $totalSelectedCount 项"
+                                    selectedCount > 0 -> "已选择 $selectedCount 项"
                                     else -> "选择项目"
                                 },
                                 style = MaterialTheme.typography.headlineMediumEmphasized,
@@ -410,6 +442,9 @@ fun CaptureScreenContent(
                         },
                         actions = {
                             if (isEditMode) {
+                                val isAllSelected = hasSelectableItems &&
+                                    selectedIds.size == standaloneOrders.size &&
+                                    selectedGroupIds.size == allGroups.size
                                 TextButton(
                                     enabled = hasSelectableItems,
                                     onClick = {
@@ -614,7 +649,7 @@ fun CaptureScreenContent(
                         ) {
                             if (currentAllGroups.isNotEmpty()) {
                                 if (currentShowCompletedOnly) {
-                                    item(key = "completed_groups_header") {
+                                    item(key = "completed_groups_header", contentType = "header") {
                                         Text(
                                             text = "已完成订单组",
                                             style = MaterialTheme.typography.titleSmall,
@@ -626,7 +661,15 @@ fun CaptureScreenContent(
                                         )
                                     }
                                 }
-                                items(items = currentAllGroups, key = { "group_${it.id}" }) { group ->
+                                items(
+                                    items = currentAllGroups,
+                                    key = { "group_${it.id}" },
+                                    contentType = { "order_group" },
+                                ) { group ->
+                                    val groupRequestCode = NotificationScheduler.getGroupRequestCode(group.id)
+                                    val isScheduledState = remember(groupRequestCode) {
+                                        derivedStateOf { groupRequestCode in scheduledCodes }
+                                    }
                                     OrderGroupCard(
                                         group = group,
                                         onClick = { onNavigateToDetail(group) },
@@ -641,7 +684,7 @@ fun CaptureScreenContent(
                                         },
                                         isEditMode = isEditMode,
                                         isSelectable = isEditMode,
-                                        isSelected = selectedGroupIds.contains(group.id),
+                                        isSelectedProvider = { selectedGroupIds.contains(group.id) },
                                         onSelectionChange = { checked ->
                                             performHaptic()
                                             if (checked) {
@@ -649,6 +692,15 @@ fun CaptureScreenContent(
                                             } else {
                                                 selectedGroupIds = selectedGroupIds - group.id
                                             }
+                                        },
+                                        isScheduledProvider = { isScheduledState.value },
+                                        onScheduledChange = { scheduled ->
+                                            scheduledCodes = if (scheduled) {
+                                                scheduledCodes + groupRequestCode
+                                            } else {
+                                                scheduledCodes - groupRequestCode
+                                            }
+                                            scheduledSyncVersion++
                                         },
                                         modifier = constrainedRowModifier.animateItem(
                                             placementSpec = spatialOffsetSpec,
@@ -659,7 +711,7 @@ fun CaptureScreenContent(
 
                             if (currentStandaloneOrders.isNotEmpty()) {
                                 if (currentShowCompletedOnly) {
-                                    item(key = "completed_orders_header") {
+                                    item(key = "completed_orders_header", contentType = "header") {
                                         Text(
                                             text = "已完成订单",
                                             style = MaterialTheme.typography.titleSmall,
@@ -671,21 +723,41 @@ fun CaptureScreenContent(
                                         )
                                     }
                                 }
-                                items(items = currentStandaloneOrders, key = { it.id }) { order ->
-                                    val isOrderSelected = selectedIds.contains(order.id)
+                                items(
+                                    items = currentStandaloneOrders,
+                                    key = { it.id },
+                                    contentType = { "order" },
+                                ) { order ->
+                                    val orderRequestCode = NotificationScheduler.getOrderRequestCode(order.id)
+                                    val isScheduledState = remember(orderRequestCode) {
+                                        derivedStateOf { orderRequestCode in scheduledCodes }
+                                    }
                                     OrderCard(
                                         order = order,
                                         onMarkCompleted = { performHaptic(); onMarkCompleted(order.id) },
                                         onDelete = { performHaptic(); orderToDelete = order },
-                                        onShowQr = { performHaptic(); selectedOrderForQr = order },
+                                        onShowQr = {
+                                            performHaptic()
+                                            prewarmQrCode(order.qrCodeData)
+                                            selectedOrderForQr = order
+                                        },
                                         isCompleted = currentShowCompletedOnly,
                                         isHighlighted = highlightOrderId == order.id,
                                         isEditMode = isEditMode,
-                                        isSelected = isOrderSelected,
+                                        isSelectedProvider = { selectedIds.contains(order.id) },
                                         onSelectionChange = { checked ->
                                             performHaptic()
                                             if (checked) selectedIds += order.id
                                             else selectedIds -= order.id
+                                        },
+                                        isScheduledProvider = { isScheduledState.value },
+                                        onScheduledChange = { scheduled ->
+                                            scheduledCodes = if (scheduled) {
+                                                scheduledCodes + orderRequestCode
+                                            } else {
+                                                scheduledCodes - orderRequestCode
+                                            }
+                                            scheduledSyncVersion++
                                         },
                                         onNavigateToDetail = onNavigateToDetail,
                                         modifier = constrainedRowModifier.animateItem(
@@ -701,102 +773,34 @@ fun CaptureScreenContent(
         }
 
         // MD3E 底部悬浮多选操作栏（参考 MiuixSelectionOverlay，避免顶部挤压列表）
-        AnimatedVisibility(
-            visible = isEditMode,
-            enter = slideInVertically(animationSpec = spatialOffsetSpec) { it } +
-                fadeIn(animationSpec = effectsFloatSpec),
-            exit = slideOutVertically(animationSpec = spatialOffsetSpec) { it } +
-                fadeOut(animationSpec = effectsFloatSpec),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(
-                    WindowInsets.systemBars
-                        .union(WindowInsets.displayCutout)
-                        .only(WindowInsetsSides.Bottom),
-                )
-                .padding(horizontal = Md3eSpacing.ScreenHorizontal, vertical = 16.dp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth(),
-                shape = Md3eShapes.FloatingBar,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 4.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (totalSelectedCount > 0) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (!showCompletedOnly) {
-                                Button(
-                                    onClick = {
-                                        performHaptic()
-                                        onMarkMultipleCompleted(selectedIds)
-                                        selectedGroupIds.forEach { groupId -> onMarkGroupCompleted(groupId) }
-                                        selectedIds = emptySet()
-                                        selectedGroupIds = emptySet()
-                                        isEditMode = false
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                ) {
-                                    Text("完成($totalSelectedCount)")
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { performHaptic(); showMultiDeleteConfirm = true },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                                shapes = ButtonDefaults.shapes(),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            ) {
-                                Text("删除($totalSelectedCount)")
-                            }
-                        }
-                        if (selectedIds.size > 1 && !showCompletedOnly) {
-                            OutlinedButton(
-                                onClick = { performHaptic(); showMergeGroupDialog = true },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Text("合并为组(${selectedIds.size})")
-                            }
-                        }
-                    } else if (showCompletedOnly && completedOrders.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = { performHaptic(); showClearAllConfirm = true },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            shapes = ButtonDefaults.shapes(),
-                        ) {
-                            Text("清空全部已完成记录")
-                        }
-                    } else {
-                        Text(
-                            text = "点击卡片即可选择项目",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                        )
-                    }
-                }
-            }
-        }
+        Md3eCaptureSelectionBar(
+            isEditMode = isEditMode,
+            showCompletedOnly = showCompletedOnly,
+            hasCompletedOrders = completedOrders.isNotEmpty(),
+            selectedIdsProvider = { selectedIds },
+            selectedGroupIdsProvider = { selectedGroupIds },
+            onCompleteSelected = {
+                performHaptic()
+                onMarkMultipleCompleted(selectedIds)
+                selectedGroupIds.forEach { groupId -> onMarkGroupCompleted(groupId) }
+                selectedIds = emptySet()
+                selectedGroupIds = emptySet()
+                isEditMode = false
+            },
+            onDeleteSelected = {
+                performHaptic()
+                showMultiDeleteConfirm = true
+            },
+            onMergeSelected = {
+                performHaptic()
+                showMergeGroupDialog = true
+            },
+            onClearAllCompleted = {
+                performHaptic()
+                showClearAllConfirm = true
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
 
         if (orderToDelete != null) {
             DeleteConfirmDialog(onDismiss = { orderToDelete = null }, onConfirm = { orderToDelete?.let { onDeleteOrder(it) }; orderToDelete = null })
@@ -902,8 +906,124 @@ fun CaptureScreenContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun Md3eCaptureSelectionBar(
+    isEditMode: Boolean,
+    showCompletedOnly: Boolean,
+    hasCompletedOrders: Boolean,
+    selectedIdsProvider: () -> Set<String>,
+    selectedGroupIdsProvider: () -> Set<Long>,
+    onCompleteSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onMergeSelected: () -> Unit,
+    onClearAllCompleted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    AnimatedVisibility(
+        visible = isEditMode,
+        enter = slideInVertically(animationSpec = spatialOffsetSpec) { it } +
+            fadeIn(animationSpec = effectsFloatSpec),
+        exit = slideOutVertically(animationSpec = spatialOffsetSpec) { it } +
+            fadeOut(animationSpec = effectsFloatSpec),
+        modifier = modifier
+            .windowInsetsPadding(
+                WindowInsets.systemBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Bottom),
+            )
+            .padding(horizontal = Md3eSpacing.ScreenHorizontal, vertical = 16.dp),
+    ) {
+        // 选择集合只在这里读取，避免屏幕顶层随每次勾选重组。
+        val selectedIds = selectedIdsProvider()
+        val selectedGroupIds = selectedGroupIdsProvider()
+        val totalSelectedCount = selectedIds.size + selectedGroupIds.size
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth(),
+            shape = Md3eShapes.FloatingBar,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 4.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (totalSelectedCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!showCompletedOnly) {
+                            Button(
+                                onClick = onCompleteSelected,
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text("完成($totalSelectedCount)")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onDeleteSelected,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text("删除($totalSelectedCount)")
+                        }
+                    }
+                    if (selectedIds.size > 1 && !showCompletedOnly) {
+                        OutlinedButton(
+                            onClick = onMergeSelected,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text("合并为组(${selectedIds.size})")
+                        }
+                    }
+                } else if (showCompletedOnly && hasCompletedOrders) {
+                    FilledTonalButton(
+                        onClick = onClearAllCompleted,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text("清空全部已完成记录")
+                    }
+                } else {
+                    Text(
+                        text = "点击卡片即可选择项目",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 fun QrCodeDialog(order: OrderEntity, onDismiss: () -> Unit) {
-    val qrBitmap = remember(order.qrCodeData) { if (!order.qrCodeData.isNullOrEmpty()) { try { generateQrCode(order.qrCodeData, 512) } catch (e: Exception) { null } } else null }
+    val qrData = order.qrCodeData?.takeIf { it.isNotEmpty() }
+    var qrBitmap by remember(qrData) {
+        mutableStateOf(qrData?.let { peekQrCode(it, 512) })
+    }
+    LaunchedEffect(qrData) {
+        qrData?.let { qrBitmap = loadQrCode(it, 512) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -940,9 +1060,10 @@ fun QrCodeDialog(order: OrderEntity, onDismiss: () -> Unit) {
                         .padding(12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (qrBitmap != null) {
+                    val bitmap = qrBitmap
+                    if (bitmap != null) {
                         Image(
-                            bitmap = qrBitmap.asImageBitmap(),
+                            bitmap = bitmap.asImageBitmap(),
                             contentDescription = "二维码",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit
@@ -995,6 +1116,12 @@ private val AVAILABLE_GROUP_ICONS = listOf(
     "ic_restaurant" to "餐食"
 )
 
+private data class GroupIconOption(
+    val resName: String,
+    val displayName: String,
+    val resId: Int,
+)
+
 @Composable
 fun MergeGroupDialog(
     existingGroups: List<OrderGroup>,
@@ -1006,6 +1133,17 @@ fun MergeGroupDialog(
     var groupName by remember { mutableStateOf("") }
     var selectedExistingGroupId by remember { mutableStateOf<Long?>(null) }
     var selectedIcon by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    // 资源 ID 一次性预映射，避免网格每个 item 反复 getIdentifier。
+    val iconOptions = remember(context) {
+        AVAILABLE_GROUP_ICONS.map { (resName, displayName) ->
+            GroupIconOption(
+                resName = resName,
+                displayName = displayName,
+                resId = context.resources.getIdentifier(resName, "drawable", context.packageName),
+            )
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1048,16 +1186,21 @@ fun MergeGroupDialog(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val context = LocalContext.current
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.heightIn(max = 200.dp),
                     ) {
-                        items(AVAILABLE_GROUP_ICONS.size) { index ->
-                            val (resName, displayName) = AVAILABLE_GROUP_ICONS[index]
-                            val resId = context.resources.getIdentifier(resName, "drawable", context.packageName)
+                        items(
+                            count = iconOptions.size,
+                            key = { iconOptions[it].resName },
+                            contentType = { "group_icon" },
+                        ) { index ->
+                            val option = iconOptions[index]
+                            val resName = option.resName
+                            val displayName = option.displayName
+                            val resId = option.resId
                             val isSelected = selectedIcon == resName
 
                             Surface(
@@ -1184,20 +1327,13 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    var customIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-                    LaunchedEffect(order.brandName) {
-                        withContext(Dispatchers.IO) {
-                            var bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-                            if (bmp == null) { kotlinx.coroutines.delay(200); bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName) }
-                            if (bmp != null) customIconBitmap = bmp
-                        }
-                    }
+                    val customIconBitmap = rememberCustomBrandIcon(order.brandName)
                     val brandIconRes = remember(order.brandName, order.orderType) {
                         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
                     }
                     if (customIconBitmap != null) {
                         Image(
-                            bitmap = customIconBitmap!!.asImageBitmap(),
+                            bitmap = customIconBitmap,
                             contentDescription = null,
                             modifier = Modifier.size(28.dp)
                         )
@@ -1318,6 +1454,35 @@ fun OrderQuickViewDialog(order: OrderEntity, onDismiss: () -> Unit) {
     )
 }
 
+private data class QrCacheKey(val content: String, val size: Int)
+
+// 小容量内存 LRU：只服务于当前点开的二维码，不为列表全量订单预生成。
+private val qrCodeCache = LruCache<QrCacheKey, Bitmap>(8)
+
+private val qrCodeWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+internal fun peekQrCode(content: String, size: Int = 512): Bitmap? =
+    qrCodeCache.get(QrCacheKey(content, size))
+
+/** 点击二维码入口时先预热，弹层动画开始时通常已命中缓存。 */
+internal fun prewarmQrCode(content: String?, size: Int = 512) {
+    if (content.isNullOrEmpty() || peekQrCode(content, size) != null) return
+    qrCodeWarmupScope.launch {
+        loadQrCode(content, size)
+    }
+}
+
+internal suspend fun loadQrCode(content: String, size: Int = 512): Bitmap? {
+    peekQrCode(content, size)?.let { return it }
+    return withContext(Dispatchers.Default) {
+        qrCodeCache.get(QrCacheKey(content, size)) ?: runCatching {
+            generateQrCode(content, size)
+        }.getOrNull()?.also { bitmap ->
+            qrCodeCache.put(QrCacheKey(content, size), bitmap)
+        }
+    }
+}
+
 fun generateQrCode(content: String, size: Int): Bitmap {
     val hints: MutableMap<EncodeHintType, Any> = EnumMap(EncodeHintType::class.java)
     hints[EncodeHintType.CHARACTER_SET] = "UTF-8"; hints[EncodeHintType.MARGIN] = 0
@@ -1328,7 +1493,8 @@ fun generateQrCode(content: String, size: Int): Bitmap {
         val offset = y * width
         for (x in 0 until width) { pixels[offset + x] = if (bitMatrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
     }
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888); bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    // 二维码只有黑白两色，RGB_565 足够且内存减半。
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565); bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     return bitmap
 }
 
@@ -1344,12 +1510,17 @@ fun OrderGroupCard(
     onInitialExpandConsumed: () -> Unit = {},
     isEditMode: Boolean = false,
     isSelectable: Boolean = false,
-    isSelected: Boolean = false,
+    isSelectedProvider: () -> Boolean = { false },
     onSelectionChange: (Boolean) -> Unit = {},
+    isScheduledProvider: () -> Boolean = { false },
+    onScheduledChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val viewModel: OrderViewModel = viewModel()
+    // 选择态在卡片内部读取，避免屏幕顶层随勾选集合重组。
+    val isSelected = isSelectedProvider()
+    val isScheduled = isScheduledProvider()
     val effectsColorSpec = rememberExpressiveEffectsSpec<Color>()
     val groupCardColor by animateColorAsState(
         targetValue = if (isEditMode && isSelected) {
@@ -1368,18 +1539,7 @@ fun OrderGroupCard(
         }
     }
     val timeStr = remember(group.createdAt) { val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()); sdf.format(Date(group.createdAt)) }
-    var groupIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(group.brandName, group.iconResName) {
-        withContext(Dispatchers.IO) {
-            if (group.iconResName != null) {
-                val customResId = context.resources.getIdentifier(group.iconResName, "drawable", context.packageName)
-                if (customResId != 0) return@withContext
-            }
-            var bmp = BrandIconResolver.resolveCustomIconBitmap(context, group.brandName)
-            if (bmp == null) { kotlinx.coroutines.delay(200); bmp = BrandIconResolver.resolveCustomIconBitmap(context, group.brandName) }
-            if (bmp != null) groupIconBitmap = bmp
-        }
-    }
+    val groupIconBitmap = rememberCustomBrandIcon(group.brandName, group.iconResName)
     val groupIconRes = remember(group.brandName, group.orderType, group.iconResName) {
         if (group.iconResName != null) {
             val customResId = context.resources.getIdentifier(group.iconResName, "drawable", context.packageName)
@@ -1434,7 +1594,7 @@ fun OrderGroupCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (groupIconBitmap != null) {
-                    Image(bitmap = groupIconBitmap!!.asImageBitmap(), contentDescription = null, modifier = Modifier.size(32.dp))
+                    Image(bitmap = groupIconBitmap, contentDescription = null, modifier = Modifier.size(32.dp))
                 } else {
                     Icon(painter = painterResource(id = groupIconRes), contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Unspecified)
                 }
@@ -1618,17 +1778,6 @@ fun OrderGroupCard(
                     if (!group.isCompleted) {
                         var showGroupTimePicker by remember { mutableStateOf(false) }
                         val groupRequestCode = remember(group.id) { NotificationScheduler.getGroupRequestCode(group.id) }
-                        var isGroupScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, groupRequestCode)) }
-                        DisposableEffect(groupRequestCode) {
-                            val receiver = object : BroadcastReceiver() {
-                                override fun onReceive(ctx: Context?, intent: Intent?) {
-                                    isGroupScheduled = NotificationScheduler.isScheduled(context, groupRequestCode)
-                                }
-                            }
-                            val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
-                            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                            onDispose { context.unregisterReceiver(receiver) }
-                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1663,12 +1812,12 @@ fun OrderGroupCard(
                                 Text("再次推送实时通知", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             SplitButtonDefaults.TrailingButton(
-                                checked = isGroupScheduled,
+                                checked = isScheduled,
                                 onCheckedChange = {
                                     performHaptic()
-                                    if (isGroupScheduled) {
+                                    if (isScheduled) {
                                         NotificationScheduler.cancel(context, groupRequestCode)
-                                        isGroupScheduled = false
+                                        onScheduledChange(false)
                                         Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
                                     } else {
                                         showGroupTimePicker = true
@@ -1676,13 +1825,13 @@ fun OrderGroupCard(
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = if (isGroupScheduled) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = if (isGroupScheduled) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    containerColor = if (isScheduled) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (isScheduled) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                                 ),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Alarm,
-                                    contentDescription = if (isGroupScheduled) "取消定时推送" else "设置定时推送",
+                                    contentDescription = if (isScheduled) "取消定时推送" else "设置定时推送",
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -1693,7 +1842,7 @@ fun OrderGroupCard(
                                 onDismiss = { showGroupTimePicker = false },
                                 onSchedule = { triggerAtMillis ->
                                     NotificationScheduler.scheduleGroup(context, group, triggerAtMillis)
-                                    isGroupScheduled = true
+                                    onScheduledChange(true)
                                     val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
                                     val timeStr2 = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
                                     Toast.makeText(context, "已设置 $timeStr2 推送", Toast.LENGTH_SHORT).show()
@@ -1793,13 +1942,18 @@ fun OrderCard(
     isCompleted: Boolean,
     isHighlighted: Boolean = false,
     isEditMode: Boolean = false,
-    isSelected: Boolean = false,
+    isSelectedProvider: () -> Boolean = { false },
     onSelectionChange: (Boolean) -> Unit = {},
+    isScheduledProvider: () -> Boolean = { false },
+    onScheduledChange: (Boolean) -> Unit = {},
     showRealtimeNotification: Boolean = true,
     modifier: Modifier = Modifier,
     onNavigateToDetail: (Any) -> Unit = {}
 ) {
     val context = LocalContext.current
+    // 选择态在卡片内部读取，避免屏幕顶层随勾选集合重组。
+    val isSelected = isSelectedProvider()
+    val isScheduled = isScheduledProvider()
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
     val performHaptic = {
@@ -1820,14 +1974,7 @@ fun OrderCard(
         label = "md3eOrderCardColor",
     )
     val timeStr = remember(order.createdAt) { val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()); sdf.format(Date(order.createdAt)) }
-    var orderIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(order.brandName) {
-        withContext(Dispatchers.IO) {
-            var bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-            if (bmp == null) { kotlinx.coroutines.delay(200); bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName) }
-            if (bmp != null) orderIconBitmap = bmp
-        }
-    }
+    val orderIconBitmap = rememberCustomBrandIcon(order.brandName)
     val orderIconRes = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
@@ -1870,7 +2017,7 @@ fun OrderCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     if (orderIconBitmap != null) {
-                        Image(bitmap = orderIconBitmap!!.asImageBitmap(), contentDescription = null, modifier = Modifier.size(32.dp))
+                        Image(bitmap = orderIconBitmap, contentDescription = null, modifier = Modifier.size(32.dp))
                     } else {
                         Icon(painter = painterResource(id = orderIconRes), contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Unspecified)
                     }
@@ -1997,17 +2144,6 @@ fun OrderCard(
                     if (!isCompleted && showRealtimeNotification) {
                         var showTimePicker by remember { mutableStateOf(false) }
                         val orderRequestCode = remember(order.id) { NotificationScheduler.getOrderRequestCode(order.id) }
-                        var isScheduled by remember { mutableStateOf(NotificationScheduler.isScheduled(context, orderRequestCode)) }
-                        DisposableEffect(orderRequestCode) {
-                            val receiver = object : BroadcastReceiver() {
-                                override fun onReceive(ctx: Context?, intent: Intent?) {
-                                    isScheduled = NotificationScheduler.isScheduled(context, orderRequestCode)
-                                }
-                            }
-                            val filter = IntentFilter(ScheduledNotificationReceiver.ACTION_SCHEDULED_NOTIFICATION_FIRED)
-                            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                            onDispose { context.unregisterReceiver(receiver) }
-                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2038,7 +2174,7 @@ fun OrderCard(
                                     performHaptic()
                                     if (isScheduled) {
                                         NotificationScheduler.cancel(context, orderRequestCode)
-                                        isScheduled = false
+                                        onScheduledChange(false)
                                         Toast.makeText(context, "已取消定时", Toast.LENGTH_SHORT).show()
                                     } else {
                                         showTimePicker = true
@@ -2063,7 +2199,7 @@ fun OrderCard(
                                 onDismiss = { showTimePicker = false },
                                 onSchedule = { triggerAtMillis ->
                                     NotificationScheduler.schedule(context, order, triggerAtMillis)
-                                    isScheduled = true
+                                    onScheduledChange(true)
                                     val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
                                     val timeStr2 = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
                                     Toast.makeText(context, "已设置 $timeStr2 推送", Toast.LENGTH_SHORT).show()
@@ -2122,19 +2258,44 @@ fun DeleteConfirmDialog(
     )
 }
 
-fun Modifier.verticalScrollbar(state: LazyListState, width: Dp = 6.dp, color: Color = Color.Unspecified): Modifier = composed {
+@Composable
+fun Modifier.verticalScrollbar(state: LazyListState, width: Dp = 6.dp, color: Color = Color.Unspecified): Modifier {
     val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.outlineVariant else color
-    drawWithContent {
+    return this then VerticalScrollbarElement(state, width, resolvedColor)
+}
+
+private data class VerticalScrollbarElement(
+    val state: LazyListState,
+    val width: Dp,
+    val color: Color,
+) : ModifierNodeElement<VerticalScrollbarNode>() {
+    override fun create(): VerticalScrollbarNode = VerticalScrollbarNode(state, width, color)
+
+    override fun update(node: VerticalScrollbarNode) {
+        node.state = state
+        node.width = width
+        node.color = color
+        node.invalidateDraw()
+    }
+}
+
+private class VerticalScrollbarNode(
+    var state: LazyListState,
+    var width: Dp,
+    var color: Color,
+) : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() {
         drawContent()
         val layoutInfo = state.layoutInfo
         if ((state.canScrollForward || state.canScrollBackward) && layoutInfo.visibleItemsInfo.isNotEmpty()) {
             val viewportHeight = size.height; val totalItemsCount = layoutInfo.totalItemsCount
+            val gapPx = 12.dp.toPx(); val barWidthPx = width.toPx()
             val averageItemHeight = layoutInfo.visibleItemsInfo.sumOf { it.size } / layoutInfo.visibleItemsInfo.size.toFloat()
-            val totalContentHeight = (averageItemHeight * totalItemsCount) + (12.dp.toPx() * (totalItemsCount - 1)) + layoutInfo.beforeContentPadding + layoutInfo.afterContentPadding
-            val scrollOffset = state.firstVisibleItemIndex * (averageItemHeight + 12.dp.toPx()) + state.firstVisibleItemScrollOffset
+            val totalContentHeight = (averageItemHeight * totalItemsCount) + (gapPx * (totalItemsCount - 1)) + layoutInfo.beforeContentPadding + layoutInfo.afterContentPadding
+            val scrollOffset = state.firstVisibleItemIndex * (averageItemHeight + gapPx) + state.firstVisibleItemScrollOffset
             val scrollbarHeight = ((viewportHeight / totalContentHeight) * viewportHeight).coerceIn(32.dp.toPx(), viewportHeight)
             val scrollProgress = (scrollOffset / (totalContentHeight - viewportHeight).coerceAtLeast(1f)).coerceIn(0f, 1f)
-            drawRoundRect(color = resolvedColor.copy(alpha = 0.6f), topLeft = Offset(size.width - width.toPx() - 2.dp.toPx(), (viewportHeight - scrollbarHeight) * scrollProgress), size = Size(width.toPx(), scrollbarHeight), cornerRadius = CornerRadius(width.toPx() / 2))
+            drawRoundRect(color = color.copy(alpha = 0.6f), topLeft = Offset(size.width - barWidthPx - 2.dp.toPx(), (viewportHeight - scrollbarHeight) * scrollProgress), size = Size(barWidthPx, scrollbarHeight), cornerRadius = CornerRadius(barWidthPx / 2))
         }
     }
 }
@@ -2155,9 +2316,14 @@ fun ScheduledNotificationSheet(
     }
 
     var showCustomTimePicker by remember { mutableStateOf(false) }
+    val initialNotificationTime = remember {
+        java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.MINUTE, 5)
+        }
+    }
     val timePickerState = rememberTimePickerState(
-        initialHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
-        initialMinute = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) + 5
+        initialHour = initialNotificationTime.get(java.util.Calendar.HOUR_OF_DAY),
+        initialMinute = initialNotificationTime.get(java.util.Calendar.MINUTE)
     )
 
     val sheetState = rememberModalBottomSheetState(

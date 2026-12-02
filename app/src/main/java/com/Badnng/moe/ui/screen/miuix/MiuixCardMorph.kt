@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -512,6 +511,31 @@ class CardMorphController internal constructor(
     }
 
     /**
+     * [session] **之上**（叠加层里后绘制、压住它）的会话中最靠前的进度。
+     *
+     * 这条查询在每条会话的 `drawWithContent` / `graphicsLayer` 里逐帧读取；原来的
+     * `sessions.dropWhile { ... }.drop(1).maxOfOrNull { ... }` 每次都会生成两个中间列表和迭代器，
+     * 动画期间就是稳定的 GC 抖动源。改成手写索引循环，除读取本身外零分配。
+     */
+    internal fun coverProgressAbove(session: CardMorphSession): Float {
+        val count = sessions.size
+        var index = -1
+        for (i in 0 until count) {
+            if (sessions[i] === session) {
+                index = i
+                break
+            }
+        }
+        if (index < 0) return 0f
+        var maxProgress = 0f
+        for (i in index + 1 until count) {
+            val progress = sessions[i].progress
+            if (progress > maxProgress) maxProgress = progress
+        }
+        return maxProgress
+    }
+
+    /**
      * 进入详情：从卡片状态铺开到全屏；铺满后才真正入栈。
      *
      * 第一次创建叠加层要先画出 t=0 的源卡片，避免首帧组合详情时动画进度跳过起点。
@@ -853,6 +877,58 @@ private class MorphFrame(
 )
 
 /**
+ * 容器圆角矩形的 Path 缓存（每条会话一份）。
+ *
+ * 转场容器的 `drawWithContent` 在动画期间每帧都跑；同一进度上也可能因为压暗、阴影等状态重绘。
+ * 几何没变时直接复用上一帧的 Path，连 `addRoundRect` 都不再执行；需要重建时用 `rewind()` 清空
+ * 但保留内部缓冲，避免每帧重新分配 native 路径。
+ *
+ * 注意：这**只是** drawWithContent 内部的容器路径。帧几何（`morphFrame`）仍在上面的
+ * `drawWithContent` 与下面两处 `graphicsLayer` 里各算一次——绘制与图层变换没有同帧顺序契约，
+ * 参数也不相同（clearance / cornerSquareProgress / size 来源），严禁合并缓存。
+ */
+private class MorphContainerPath {
+    val path = Path()
+    private var hasGeometry = false
+    private var x = 0f
+    private var y = 0f
+    private var width = 0f
+    private var height = 0f
+    private var radius = 0f
+
+    fun update(frame: MorphFrame): Path {
+        if (
+            hasGeometry &&
+            x == frame.curX &&
+            y == frame.curY &&
+            width == frame.curW &&
+            height == frame.curH &&
+            radius == frame.radius
+        ) {
+            return path
+        }
+        x = frame.curX
+        y = frame.curY
+        width = frame.curW
+        height = frame.curH
+        radius = frame.radius
+        hasGeometry = true
+        path.rewind()
+        path.addRoundRect(
+            RoundRect(
+                left = x,
+                top = y,
+                right = x + width,
+                bottom = y + height,
+                radiusX = radius,
+                radiusY = radius,
+            ),
+        )
+        return path
+    }
+}
+
+/**
  * [sink] 为下层会话的下沉系数（栈顶会话恒传 1f = 不下沉）。
  * 矩形与圆角一起按 [sink] 做绕屏幕中心的相似变换，因此容器路径、裁剪路径、
  * 内容层的可见边界三者始终重合（`clip(w·s, r·s) ≡ scale(s) ∘ clip(w, r)`），
@@ -982,10 +1058,7 @@ fun MiuixCardMorphOverlay(
                         if (session === topSession) {
                             0f
                         } else {
-                            controller.sessions
-                                .dropWhile { it !== session }
-                                .drop(1)
-                                .maxOfOrNull { it.progress } ?: 0f
+                            controller.coverProgressAbove(session)
                         }
                     },
                 ) {
@@ -1114,6 +1187,7 @@ private fun CardMorphLayer(
     val shadowRadiusPx = with(density) { MiuixCardShadowRadius.toPx() }
     val shadowOffsetYPx = with(density) { MiuixCardShadowOffsetY.toPx() }
     val morphShadowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val containerPath = remember { MorphContainerPath() }
     val cornerSquareProgress = animateFloatAsState(
         targetValue = if (session.pushRequested && !session.collapsing) 1f else 0f,
         animationSpec = tween(CARD_MORPH_CORNER_SQUARE_MILLIS),
@@ -1140,19 +1214,8 @@ private fun CardMorphLayer(
                 )
                 if (frame.curW <= 0.01f || frame.curH <= 0.01f) return@drawWithContent
 
-                val container = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            rect = Rect(
-                                frame.curX,
-                                frame.curY,
-                                frame.curX + frame.curW,
-                                frame.curY + frame.curH,
-                            ),
-                            cornerRadius = CornerRadius(frame.radius, frame.radius),
-                        ),
-                    )
-                }
+                // 几何未变时复用上一帧的 Path；变化时 rewind() 保留内部缓冲，不重建 native 路径。
+                val container = containerPath.update(frame)
                 // 原卡片在活跃会话期间收起自身阴影；这里沿同一个 frame 的位置、尺寸和圆角
                 // 绘制阴影，避免卡片已铺开、阴影仍停在列表原位。满屏后阴影自然落在视口外。
                 if (!isDarkTheme) {
@@ -1203,6 +1266,8 @@ private fun CardMorphLayer(
                     val cover = coverProgressProvider().coerceIn(0f, 1f)
                     val coverBlurCurve = Math.pow(cover.toDouble(), 0.70).toFloat()
                     val coverScale = if (session.collapsing) 1f else 1f - 0.06f * coverBlurCurve
+                    // 这里必须独立计算 frame：graphicsLayer 与上面的 drawWithContent 没有同帧顺序契约，
+                    // 参数也不同（此处不含 cornerSquareProgress、size 取内容层）。禁止与另外两处合并。
                     val frame = morphFrame(from, size.width, size.height, sourceRadiusPx, targetRadiusPx, t, sink = 1f, horizontalClearancePx)
                     val contentScale = frame.contentScale * coverScale
                     scaleX = contentScale
@@ -1239,6 +1304,8 @@ private fun CardMorphLayer(
                         val t = session.progress.coerceIn(0f, 1f)
                         val fullWidth = if (overlaySize.width > 0) overlaySize.width.toFloat() else size.width
                         val fullHeight = if (overlaySize.height > 0) overlaySize.height.toFloat() else size.height
+                        // 源卡片层同样独立计算 frame：它用 overlaySize（而非本层 size）做整屏基准，
+                        // 与内容层 / drawWithContent 的参数不同，三处不共享缓存。
                         val frame = morphFrame(from, fullWidth, fullHeight, sourceRadiusPx, targetRadiusPx, t, clearancePx = horizontalClearancePx)
                         val w0 = from.width
                         val srcScale = if (w0 > 0f) frame.curW / w0 else 1f

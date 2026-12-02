@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,8 +26,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -85,7 +90,6 @@ fun SettingsScreen(
 ) {
     var pageStack by remember(rootPage) { mutableStateOf(listOf<SettingsPage>()) }
     val currentPage = pageStack.lastOrNull() ?: rootPage
-    var previousPage by remember(rootPage) { mutableStateOf(rootPage) }
     var isGoingBack by remember { mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -125,9 +129,8 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(currentPage) {
+    SideEffect(currentPage) {
         onSubPageStatusChange(pageStack.isNotEmpty())
-        if (pageStack.isNotEmpty()) previousPage = currentPage
     }
 
     DisposableEffect(prefs) {
@@ -164,12 +167,13 @@ fun SettingsScreen(
         navigateBack()
     }
 
-    val currentScale = if (isPredictiveBackInProgress) 1f - (backProgress * 0.08f) else 1f
-    val currentTranslationX = if (isPredictiveBackInProgress) {
-        val multiplier = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-        backProgress * 100f * multiplier
-    } else 0f
-    val currentCornerRadius = if (isPredictiveBackInProgress) (backProgress * 32).dp else 0.dp
+    val backProgressProvider: () -> Float = { backProgress }
+    val backSwipeEdgeProvider: () -> Int = { backSwipeEdge }
+    val predictiveBorderColor = if (isMiuix) {
+        MiuixTheme.colorScheme.outline
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (rootPage == SettingsPage.About) {
@@ -210,17 +214,40 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = currentScale
-                        scaleY = currentScale
-                        translationX = currentTranslationX
-                        shape = RoundedCornerShape(currentCornerRadius)
+                        val progress = backProgressProvider()
+                        val scale = if (isPredictiveBackInProgress) 1f - progress * 0.08f else 1f
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = if (isPredictiveBackInProgress) {
+                            val multiplier = if (backSwipeEdgeProvider() == BackEventCompat.EDGE_LEFT) 1f else -1f
+                            progress * 100f * multiplier
+                        } else {
+                            0f
+                        }
+                        shape = RoundedCornerShape(
+                            (if (isPredictiveBackInProgress) progress * 32f else 0f).dp,
+                        )
                         clip = true
                     }
-                    .border(
-                        width = if (isPredictiveBackInProgress) 1.dp else 0.dp,
-                        color = if (isMiuix) MiuixTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant.copy(alpha = backProgress),
-                        shape = RoundedCornerShape(currentCornerRadius)
-                    )
+                    .drawWithContent {
+                        drawContent()
+                        if (isPredictiveBackInProgress) {
+                            val progress = backProgressProvider()
+                            val strokeWidth = 1.dp.toPx()
+                            val radius = (progress * 32).dp.toPx()
+                            drawRoundRect(
+                                color = predictiveBorderColor.copy(
+                                    alpha = if (isMiuix) 1f else progress,
+                                ),
+                                topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                                size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                                cornerRadius = CornerRadius(
+                                    (radius - strokeWidth / 2f).coerceAtLeast(0f),
+                                ),
+                                style = Stroke(strokeWidth),
+                            )
+                        }
+                    }
                     .background(if (isMiuix) MiuixTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
             ) {
                 // 嵌套页面切换用 AnimatedContent
@@ -363,39 +390,51 @@ fun MainSettingsList(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                Box(
+                val topBarBackgroundColor = MaterialTheme.colorScheme.background
+                val topBarScrolledColor = MaterialTheme.colorScheme.surfaceContainer
+                Surface(
+                    color = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            androidx.compose.ui.graphics.lerp(
-                                MaterialTheme.colorScheme.background,
-                                MaterialTheme.colorScheme.surfaceContainer,
-                                topBarScrollBehavior.state.overlappedFraction.coerceIn(0f, 1f),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MediumFlexibleTopAppBar(
-                        modifier = Modifier
-                            .widthIn(max = Md3eSpacing.MaxContentWidth)
-                            .fillMaxWidth(),
-                        title = {
-                            Text(
-                                text = "设置",
-                                style = MaterialTheme.typography.headlineMediumEmphasized,
+                        .drawBehind {
+                            val fraction = topBarScrollBehavior.state.overlappedFraction
+                                .coerceIn(0f, 1f)
+                            drawRect(
+                                androidx.compose.ui.graphics.lerp(
+                                    topBarBackgroundColor,
+                                    topBarScrolledColor,
+                                    fraction,
+                                ),
                             )
                         },
-                        navigationIcon = {
-                            onExpandNavigationRail?.let { onExpand ->
-                                Md3eNavigationRailExpandButton(onClick = onExpand)
-                            }
-                        },
-                        scrollBehavior = topBarScrollBehavior,
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = Color.Transparent,
-                        ),
-                    )
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MediumFlexibleTopAppBar(
+                            modifier = Modifier
+                                .widthIn(max = Md3eSpacing.MaxContentWidth)
+                                .fillMaxWidth(),
+                            title = {
+                                Text(
+                                    text = "设置",
+                                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                                )
+                            },
+                            navigationIcon = {
+                                onExpandNavigationRail?.let { onExpand ->
+                                    Md3eNavigationRailExpandButton(onClick = onExpand)
+                                }
+                            },
+                            scrollBehavior = topBarScrollBehavior,
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent,
+                            ),
+                        )
+                    }
                 }
             },
         ) { innerPadding ->

@@ -1,5 +1,6 @@
 package com.Badnng.moe.ui.miuix
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.LocalIndication
@@ -13,10 +14,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.requiredSize
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -52,6 +58,16 @@ internal val LocalMiuixTopBarCenterObstructionStart = compositionLocalOf { Dp.Un
 internal val LocalMiuixNavigationRailActive = staticCompositionLocalOf { false }
 internal val LocalMiuixTopBarTitleAlpha = staticCompositionLocalOf<() -> Float> { { 1f } }
 internal val LocalMiuixRailStartInsetModifier = staticCompositionLocalOf<Modifier> { Modifier }
+
+/**
+ * 折叠进度到玻璃底座进度的映射：0.18–0.52 之间走 smoothstep 双向过渡，其余区间夹紧。
+ * 抽成纯函数供 snapshotFlow、首帧初值与单元测试共用，避免三处曲线漂移。
+ */
+internal fun miuixTopBarGlassTarget(collapseProgress: Float, alwaysShowGlass: Boolean): Float {
+    if (alwaysShowGlass) return 1f
+    val raw = ((collapseProgress - 0.18f) / 0.34f).coerceIn(0f, 1f)
+    return raw * raw * (3f - 2f * raw)
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -85,22 +101,36 @@ internal fun MiuixTopBarGlassIconButton(
     // 最新规范：大标题展开期间仅保留平面图标；滚动收起进入小标题态时平滑浮现圆形高光玻璃底座。
     // 与 TopAppBar 大标题淡出/小标题切入区间（collapsedFraction ≈ 0.33）对齐：
     // 用连续跟手的 smoothstep 曲线替代 0.65 二值突变，圆形玻璃与平面图标双向过渡自然顺滑。
-    val targetGlassProgress by remember(collapseProgress, alwaysShowGlass) {
-        derivedStateOf {
-            if (alwaysShowGlass) {
-                1f
-            } else {
-                val raw = ((collapseProgress() - 0.18f) / 0.34f).coerceIn(0f, 1f)
-                raw * raw * (3f - 2f * raw)
+    // 目标值改由 snapshotFlow 在组合外计算，滚动折叠时不再让按钮逐帧重组。
+    val collapseProgressState = rememberUpdatedState(collapseProgress)
+    val alwaysShowGlassState = rememberUpdatedState(alwaysShowGlass)
+    // 初值取首帧目标值：恢复到已收起页面时直接以 1f 挂载，避免多出 0→1 淡入。
+    // 这次读取不注册快照观察，否则 collapsedFraction 仍会进入首帧重组作用域。
+    val glassProgress = remember {
+        Animatable(
+            Snapshot.withoutReadObservation {
+                miuixTopBarGlassTarget(collapseProgress(), alwaysShowGlass)
+            },
+        )
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            miuixTopBarGlassTarget(
+                collapseProgress = collapseProgressState.value(),
+                alwaysShowGlass = alwaysShowGlassState.value,
+            )
+        }.collect { target ->
+            // 新目标会取消旧动画；animateTo 默认继承当前 velocity，手感与原 animateFloatAsState 一致。
+            launch {
+                glassProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
+                )
             }
         }
     }
-    val glassProgress by animateFloatAsState(
-        targetValue = targetGlassProgress,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-        label = "TopBarGlassButtonProgress",
-    )
-    val glassScale = 0.86f + 0.14f * glassProgress
+    // 布尔门控只在跨越 0.005f 时失效重组；动画帧本身只驱动绘制层。
+    val showGlass by remember { computedStateOf { glassProgress.value > 0.005f } }
     val colorScheme = MiuixTheme.colorScheme
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
     val buttonColor = if (isDarkTheme) colorScheme.surfaceContainer else Color.White
@@ -114,7 +144,8 @@ internal fun MiuixTopBarGlassIconButton(
         offset = Offset.Zero
         color = shadowColor
         // 收起时仍保留 75% 强度；进度只在绘制阶段读取，滚动不会逐帧重组按钮。
-        alpha = shadowAlpha * glassProgress * (1f - 0.25f * collapseProgress().coerceIn(0f, 1f))
+        alpha = shadowAlpha * glassProgress.value *
+            (1f - 0.25f * collapseProgressState.value().coerceIn(0f, 1f))
     }
     val glassModifier = if (backdrop != null) {
         Modifier.textureBlur(
@@ -147,14 +178,15 @@ internal fun MiuixTopBarGlassIconButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (glassProgress > 0.005f) {
+            if (showGlass) {
                 Box(
                     modifier = Modifier
                         .requiredSize(shadowLayerSize)
                         .graphicsLayer {
-                            alpha = glassProgress
-                            scaleX = glassScale
-                            scaleY = glassScale
+                            val progress = glassProgress.value
+                            alpha = progress
+                            scaleX = 0.86f + 0.14f * progress
+                            scaleY = 0.86f + 0.14f * progress
                         },
                     contentAlignment = Alignment.Center,
                 ) {

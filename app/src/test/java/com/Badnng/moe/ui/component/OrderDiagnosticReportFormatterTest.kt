@@ -4,9 +4,12 @@ import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.recognition.RecognitionInputType
 import com.Badnng.moe.recognition.RecognitionMode
 import com.Badnng.moe.recognition.RecognitionTrigger
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
+import java.util.TimeZone
 
 class OrderDiagnosticReportFormatterTest {
     @Test
@@ -78,6 +81,22 @@ class OrderDiagnosticReportFormatterTest {
         assertTrue(report.contains("Unsupported parameter"))
         assertFalse(report.contains(apiKey))
         assertTrue(report.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun formatOrderTimeUsesSystemTimeZoneAndLocaleAtCallTime() {
+        val originalTimeZone = TimeZone.getDefault()
+        val originalLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+
+            assertEquals("2023-11-14 22:13:20", formatOrderTime(1_700_000_000_000))
+            assertEquals("未完成", formatOrderTime(null))
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test

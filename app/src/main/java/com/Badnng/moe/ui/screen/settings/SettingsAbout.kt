@@ -41,6 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.R
 import com.Badnng.moe.BuildConfig
 import com.Badnng.moe.helper.AppLogger
@@ -81,7 +84,10 @@ import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
@@ -93,6 +99,10 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val DEVELOPER_OPTIONS_TAP_THRESHOLD = 7
+
+/** 下载进度的整数百分比分桶；null 表示不确定态。 */
+internal fun downloadProgressPercent(progress: Float?): Int? =
+    progress?.let { (it.coerceIn(0f, 1f) * 100f).toInt() }
 
 @Composable
 private fun AboutBuildGitHashItem(performHaptic: () -> Unit) {
@@ -135,6 +145,7 @@ fun AboutSettingsContent(
     val appContext = context.applicationContext
     val uriHandler = LocalUriHandler.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val versionName = remember { getVersionName(context) }
     val versionCode = remember { getVersionCode(context) }
 
@@ -379,12 +390,18 @@ fun AboutSettingsContent(
 
     // 下载进度弹窗
     if (showProgressDialog) {
-        LaunchedEffect(showProgressDialog, isStartingDownload) {
-            while (showProgressDialog) {
-                downloadProgress = UpdateHelper.currentProgress
-                isPaused = UpdateHelper.isPaused
-                if (!isStartingDownload && !UpdateHelper.isDownloading) break
-                kotlinx.coroutines.delay(100)
+        LaunchedEffect(showProgressDialog, isStartingDownload, lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (showProgressDialog) {
+                    // 按整数百分比节流，避免每 100ms 的无变化状态写入触发重组。
+                    val latestProgress = UpdateHelper.currentProgress
+                    if (downloadProgressPercent(downloadProgress) != downloadProgressPercent(latestProgress)) {
+                        downloadProgress = latestProgress
+                    }
+                    isPaused = UpdateHelper.isPaused
+                    if (!isStartingDownload && !UpdateHelper.isDownloading) break
+                    kotlinx.coroutines.delay(100)
+                }
             }
         }
     }
@@ -459,11 +476,7 @@ private fun MiuixAboutPage(
     var logoHeightPx by rememberSaveable(density.density, density.fontScale) {
         mutableIntStateOf(with(density) { 300.dp.roundToPx() })
     }
-    var aboutContentHeightPx by rememberSaveable(density.density, density.fontScale) {
-        mutableIntStateOf(0)
-    }
     val logoHeightDp = with(density) { logoHeightPx.toDp() }
-    val aboutContentHeightDp = with(density) { aboutContentHeightPx.toDp() }
 
     val scrollProgress by remember(iconFadeEndPx) {
         derivedStateOf {
@@ -479,9 +492,13 @@ private fun MiuixAboutPage(
     val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
     val fullBlurAllowed = rememberMiuixBlurAllowed()
     val performanceTier = rememberMiuixDevicePerformanceTier()
-    val collapsed by remember { derivedStateOf { scrollProgress >= 0.999f } }
-    val blurActive by remember(backdrop) {
-        derivedStateOf { backdrop != null && scrollProgress >= 0.999f }
+    // 连续性进度只在 Draw/Lambda 中读取；这里只派生「是否收起到顶」这类离散布尔，
+    // 用 computedStateOf 保证仅在跨越阈值时失效一次，而不是每个像素都驱动整页重组。
+    val collapsed by remember(iconFadeEndPx) {
+        computedStateOf { scrollProgress >= 0.999f }
+    }
+    val blurActive by remember(backdrop, iconFadeEndPx) {
+        computedStateOf { backdrop != null && scrollProgress >= 0.999f }
     }
     val navigationRailActive = com.Badnng.moe.ui.miuix.LocalMiuixNavigationRailActive.current
     val railTitleAlpha = com.Badnng.moe.ui.miuix.LocalMiuixTopBarTitleAlpha.current
@@ -511,46 +528,16 @@ private fun MiuixAboutPage(
                 )
             }
         } else {
-            val titleColor = MiuixTheme.colorScheme.onSurface.copy(
-                alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
+            // 顶栏颜色随滚动渐变，必须把逐像素重组隔离在这段微型顶栏内，避免整页（含 LazyColumn/AndroidView）重组。
+            AboutSmallTopBar(
+                scrollProgressProvider = { scrollProgress },
+                backdrop = backdrop,
+                scrollBehavior = topAppBarScrollBehavior,
+                showBackButton = showBackButton,
+                supportingPane = supportingPane,
+                onBack = onBack,
+                onExpandNavigationRail = onExpandNavigationRail,
             )
-            val topBarContent: @Composable () -> Unit = {
-                top.yukonga.miuix.kmp.basic.SmallTopAppBar(
-                    title = "关于",
-                    scrollBehavior = topAppBarScrollBehavior,
-                    color = Color.Transparent,
-                    titleColor = titleColor,
-                    defaultWindowInsetsPadding = false,
-                    centerObstructionStart = com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart.current,
-                    navigationIcon = {
-                        CompositionLocalProvider(
-                            LocalMiuixTopBarBackdrop provides backdrop,
-                            LocalMiuixTopBarCollapseProgress provides { scrollProgress },
-                        ) {
-                            when {
-                                onExpandNavigationRail != null -> {
-                                    MiuixNavigationRailExpandButton(onClick = onExpandNavigationRail)
-                                }
-                                showBackButton -> {
-                                    LocalAppUi.current.topBarBackButton(onBack, supportingPane)
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-
-            if (!collapsed) {
-                // 首屏保持透明顶栏，让动态背景延伸到页面顶部。
-                MiuixTopBarButtonOverlay(content = topBarContent)
-            } else {
-                com.Badnng.moe.ui.miuix.MiuixBlurredBar(
-                    backdrop = backdrop,
-                    blurEnabled = blurActive,
-                ) {
-                    MiuixTopBarButtonOverlay(content = topBarContent)
-                }
-            }
         }
     }
     val headerScrollOffsetPx by remember {
@@ -578,6 +565,10 @@ private fun MiuixAboutPage(
             ((headerScrollOffsetPx - iconFadeStartPx) / (iconFadeEndPx - iconFadeStartPx))
                 .coerceIn(0f, 1f)
         }
+    }
+    // 点击阈值只关心「是否已淡出到 0.95 以上」，用离散布尔避免组合期每像素读取连续进度。
+    val versionTapEnabled by remember(versionFadeEndPx) {
+        computedStateOf { versionFadeProgress < 0.95f }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -638,12 +629,16 @@ private fun MiuixAboutPage(
                     val listBottomPadding = pageBottomPadding + 32.dp
                     val logoSpacerHeight =
                         (logoHeightDp - listTopPadding + 8.dp).coerceAtLeast(0.dp)
-                    val collapseReserveHeight = (
+                    // 单位全部为 Dp。LazyColumn 最多只能滚到「内容总高 - 视口高」，
+                    // 要让（176dp 的）头部折叠动画走完，内容总高必须 ≥ 视口高 + headerCollapseDistance + 1dp：
+                    //   内容总高 = listTopPadding + logoSpacerHeight + aboutContent + listBottomPadding
+                    // 由此反推 aboutContent 的最小高度，直接给 Column 加 heightIn，
+                    // 不再用 onSizeChanged 反向写高度、也不用额外的 headerCollapseReserve item 兜底。
+                    val minAboutContentHeight = (
                         maxHeight + headerCollapseDistance + 1.dp -
                             listTopPadding -
                             listBottomPadding -
-                            logoSpacerHeight -
-                            aboutContentHeightDp
+                            logoSpacerHeight
                         ).coerceAtLeast(0.dp)
 
                     // 可滚动内容（先声明，Z 轴较低）
@@ -669,9 +664,7 @@ private fun MiuixAboutPage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onSizeChanged { size ->
-                                        aboutContentHeightPx = size.height
-                                    },
+                                    .heightIn(min = minAboutContentHeight),
                             ) {
                                 GlassCard(
                                     modifier = aboutCardModifier,
@@ -766,11 +759,6 @@ private fun MiuixAboutPage(
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
-                            }
-                        }
-                        if (collapseReserveHeight > 0.dp) {
-                            item(key = "headerCollapseReserve") {
-                                Spacer(modifier = Modifier.height(collapseReserveHeight))
                             }
                         }
                     }
@@ -893,7 +881,7 @@ private fun MiuixAboutPage(
                                     scaleY = 1f - (versionFadeProgress * 0.05f)
                                 }
                                 .clickable(
-                                    enabled = versionFadeProgress < 0.95f,
+                                    enabled = versionTapEnabled,
                                     indication = null,
                                     interactionSource = remember { MutableInteractionSource() },
                                     onClick = onVersionTap,
@@ -938,6 +926,74 @@ private fun MiuixAboutPage(
             }
 
             }
+        }
+    }
+}
+
+/**
+ * 关于页窄屏顶栏（滚动颜色重组隔离容器）。
+ *
+ * 滚动进度只通过 [scrollProgressProvider] 读取：标题颜色渐变引起的重组被限制在这条微型顶栏内，
+ * 外层 [MiuixAboutPage] 不再因滚动每像素重组（含 Scaffold / LazyColumn / AndroidView）。
+ *
+ * 注意：`SmallTopAppBar` 只接受 `title: String` + `titleColor: Color`，没有 composable title 槽位，
+ * 因此**不能**对整栏套 `graphicsLayer`（否则返回按钮会跟标题一起淡出）。
+ */
+@Composable
+private fun AboutSmallTopBar(
+    scrollProgressProvider: () -> Float,
+    backdrop: LayerBackdrop?,
+    scrollBehavior: ScrollBehavior,
+    showBackButton: Boolean,
+    supportingPane: Boolean,
+    onBack: () -> Unit,
+    onExpandNavigationRail: (() -> Unit)?,
+) {
+    // 0.35 → 1.0 之间标题由透明渐显；只在本微型组件内做组合期读取。
+    val titleColor = MiuixTheme.colorScheme.onSurface.copy(
+        alpha = ((scrollProgressProvider() - 0.35f) / 0.65f).coerceIn(0f, 1f),
+    )
+    // 是否收起到顶是离散布尔：只在跨越 0.999 时失效一次，不随像素失效。
+    // 用 rememberUpdatedState 持有最新 provider，避免密度变化重建进度的 State 后仍读旧引用。
+    val latestScrollProgress = rememberUpdatedState(scrollProgressProvider)
+    val collapsed by remember {
+        computedStateOf { latestScrollProgress.value() >= 0.999f }
+    }
+    val topBarContent: @Composable () -> Unit = {
+        top.yukonga.miuix.kmp.basic.SmallTopAppBar(
+            title = "关于",
+            scrollBehavior = scrollBehavior,
+            color = Color.Transparent,
+            titleColor = titleColor,
+            defaultWindowInsetsPadding = false,
+            centerObstructionStart = com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart.current,
+            navigationIcon = {
+                CompositionLocalProvider(
+                    LocalMiuixTopBarBackdrop provides backdrop,
+                    LocalMiuixTopBarCollapseProgress provides scrollProgressProvider,
+                ) {
+                    when {
+                        onExpandNavigationRail != null -> {
+                            MiuixNavigationRailExpandButton(onClick = onExpandNavigationRail)
+                        }
+                        showBackButton -> {
+                            LocalAppUi.current.topBarBackButton(onBack, supportingPane)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    if (!collapsed) {
+        // 首屏保持透明顶栏，让动态背景延伸到页面顶部。
+        MiuixTopBarButtonOverlay(content = topBarContent)
+    } else {
+        com.Badnng.moe.ui.miuix.MiuixBlurredBar(
+            backdrop = backdrop,
+            blurEnabled = backdrop != null,
+        ) {
+            MiuixTopBarButtonOverlay(content = topBarContent)
         }
     }
 }

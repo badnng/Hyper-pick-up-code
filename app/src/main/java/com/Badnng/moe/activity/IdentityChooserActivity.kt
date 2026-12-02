@@ -153,12 +153,13 @@ private fun IdentityChooserScreen(
     } else {
         rememberExpressiveEffectsSpec<Float>()
     }
-    val scale by animateFloatAsState(
+    // 不在这里解包：动画值只在 graphicsLayer 的 lambda 里读取，避免逐帧重组。
+    val scale = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0.88f,
         animationSpec = scaleSpec,
         label = "chooser_scale"
     )
-    val alpha by animateFloatAsState(
+    val alpha = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0f,
         animationSpec = alphaSpec,
         label = "chooser_alpha"
@@ -183,11 +184,11 @@ private fun IdentityChooserScreen(
         val cardModifier = Modifier
             .fillMaxWidth(0.82f)
             .widthIn(max = 360.dp)
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                alpha = alpha
-            )
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                this.alpha = alpha.value
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null

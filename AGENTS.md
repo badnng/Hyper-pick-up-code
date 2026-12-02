@@ -27,7 +27,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 Compose UI → StateFlow ← OrderViewModel → Repository → DAO → Room DB
 ```
 
-- **Room 数据库**（v5，含迁移路径 2→3→4→5）：`OrderEntity`（orders 表）和 `OrderGroup`（order_groups 表），外键设置级联删除
+- **Room 数据库**（v11，含迁移路径 2→3→…→10→11）：`OrderEntity`（orders 表）和 `OrderGroup`（order_groups 表），外键设置级联删除
 - **PaddleOcrHelper**：单例，封装 PaddleOCR 官方 Android SDK 与 PP-OCRv6 Tiny ONNX 模型用于本地文字识别
 - **TextRecognitionHelper**：核心 OCR + 条码逻辑，`recognizeMultipleCodes()` 可从单张截图中返回多个取餐码
 - **前台服务**：`ScreenCaptureService`（MediaProjection）、`ShareRecognitionService`（共享图片）、`ProcessTextRecognitionService`（文本选择）
@@ -50,7 +50,7 @@ Compose UI → StateFlow ← OrderViewModel → Repository → DAO → Room DB
 - `textureBlur(backdrop)` 采样 backdrop 做毛玻璃效果
 - **⚠️ 严禁递归渲染**：`layerBackdrop` 和 `textureBlur(backdrop)` 不能在同一渲染子树中。底栏等覆盖层必须作为 Scaffold 的兄弟节点，不能放在 Scaffold 内部的 `bottomBar` 中使用 `textureBlur`
 - 模糊需要 `isRenderEffectSupported()` / `isRuntimeShaderSupported()` 检查
-- `BlurState` 全局单例管理 BottomSheet 模糊进度，通过 `snapshotFlow { blurProgress.value }.collect` 同步
+- `BlurState` 全局单例管理 BottomSheet 模糊进度：进度由挂在 `GlassBottomSheet` 上的 `Modifier.miuixBottomSheetBlurTracker()` 在 layout 阶段跟踪面板实际位移写入（卸载自动清零），`MiuixPageBackdropBox` 只在退出时用 `Animatable` 做 120–200ms 收尾淡出；`MainActivity.processHomeIntent()` 在 widget `OPEN_HOME` 回主页时调用 `BlurState.hide()` 兜底归零
 
 ## Miuix UI 规范
 - **修改Miuix UI相关代码前**，请先阅读 [docs/Miuix-ui-guidelines.md](docs/Miuix-ui-guidelines.md)，以符合Miux的规范，其中十余条属于「不读就会写错、写错了编译器不报错」的情况，**如无特殊说明，不要动大屏适配**
@@ -58,8 +58,8 @@ Compose UI → StateFlow ← OrderViewModel → Repository → DAO → Room DB
 ## 关键约定
 
 - **100% Compose UI** — 无 XML 布局文件
-- **Kotlin 2.2.10**，Java 17 兼容
-- **minSdk 35**（Android 15+），compileSdk 37，targetSdk 36
+- **Kotlin 2.4.21**，Java 21（`jvmToolchain(21)`）
+- **minSdk 35**（Android 15+），compileSdk 37，targetSdk 37
 - **NDK**：仅支持 arm64-v8a
 - **版本目录**：依赖版本统一在 `gradle/libs.versions.toml` 中管理
 - **KSP** 用于 Room 注解处理
@@ -165,4 +165,4 @@ GitHub Actions 使用 JDK 21，与当前项目 JVM toolchain 一致。
 - Shizuku 特权操作需要用户已安装并授权 Shizuku
 - 建议将应用加入电池优化白名单，以保障后台服务稳定运行
 - 如果页面手势线未沉浸时，问题是外层 `Column` 有 `windowInsetsPadding` 挡住了底部导航栏区域，需要去掉，改由 `LazyColumn` 的 `contentPadding` 处理
-- Miuix BottomSheet 模糊使用 `Animatable` + `snapshotFlow` 同步，`onDismissFinished` 统一调用 `BlurState.hide()`，不要在 `LaunchedEffect(show=false)` 中重复调用
+- Miuix BottomSheet 模糊进度由 `Modifier.miuixBottomSheetBlurTracker()` 在 layout 阶段写入 `BlurState.progress`，弹层卸载时自动清零；不要再用 `Animatable` + `snapshotFlow` 手工同步，也不要在 `onDismissFinished` 里重复调用 `BlurState.hide()`（只有 `MainActivity.processHomeIntent()` 在 widget `OPEN_HOME` 回主页时兜底归零）

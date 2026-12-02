@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -58,7 +58,7 @@ internal fun <T> MiuixGroupExpansion(
         }
     }
     val retainContent by remember(expanded, itemStates) {
-        derivedStateOf {
+        computedStateOf {
             expanded || itemStates.any {
                 it.progress.value > 0f || it.opacity.value > 0f ||
                     it.progress.isRunning || it.opacity.isRunning
@@ -66,7 +66,7 @@ internal fun <T> MiuixGroupExpansion(
         }
     }
     val isAnimating by remember(expanded, itemStates) {
-        derivedStateOf {
+        computedStateOf {
             val target = if (expanded) 1f else 0f
             itemStates.any {
                 it.progress.isRunning || it.opacity.isRunning ||

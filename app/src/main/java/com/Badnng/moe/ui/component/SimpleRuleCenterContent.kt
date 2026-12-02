@@ -1,6 +1,9 @@
 package com.Badnng.moe.ui.component
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -12,7 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -50,6 +54,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -66,12 +71,18 @@ import com.Badnng.moe.rules.*
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.GroupPosition
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -250,7 +261,7 @@ fun SimpleRuleCenterContent(
         state.updateTitle(state.page.title(pack))
         loading = false
     }
-    LaunchedEffect(state.page, pack) { state.updateTitle(state.page.title(pack)) }
+    SideEffect(state.page, pack) { state.updateTitle(state.page.title(pack)) }
 
     BackHandler(enabled = onBackPage == null && state.canGoBack) { backPage() }
 
@@ -957,26 +968,45 @@ private fun CustomIconsPage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var mappings by remember { mutableStateOf(BrandIconResolver.getCustomMappings(context)) }
+    val scope = rememberCoroutineScope()
+    val iconSizePx = with(LocalDensity.current) {
+        58.dp.roundToPx().coerceAtMost(RULE_CENTER_ICON_MAX_PX)
+    }
+    var mappings by remember { mutableStateOf<List<BrandIconResolver.IconMapping>>(emptyList()) }
+    var mappingsLoaded by remember { mutableStateOf(false) }
     var pickingIndex by remember { mutableIntStateOf(-1) }
+    val mappingKeys = remember(mappings) { customIconMappingKeys(mappings) }
+
+    LaunchedEffect(Unit) {
+        mappings = withContext(Dispatchers.IO) { RuleCenterIconStore.loadMappings(context) }
+        mappingsLoaded = true
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val index = pickingIndex
-        if (uri != null && index in mappings.indices) {
-            BrandIconResolver.saveCustomIcon(context, uri)?.let { path ->
-                val old = mappings[index]
-                mappings = mappings.toMutableList().also { it[index] = old.copy(iconPath = path) }
-                BrandIconResolver.saveCustomMappings(context, mappings)
-            }
-        }
         pickingIndex = -1
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                BrandIconResolver.saveCustomIcon(context, uri)
+            } ?: return@launch
+            val old = mappings.getOrNull(index) ?: return@launch
+            RuleCenterIconStore.evict(old.iconPath)
+            val updated = mappings.toMutableList().also { it[index] = old.copy(iconPath = path) }
+            mappings = updated
+            RuleCenterIconStore.saveMappings(context, updated)
+        }
     }
 
     LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("图标规则", isMiuix)
         }
-        items(mappings.indices.toList(), key = { index -> "$index-${mappings[index].iconPath}" }) { index ->
-            val mapping = mappings[index]
+        itemsIndexed(
+            items = mappings,
+            key = { index, _ -> mappingKeys[index] },
+            contentType = { _, _ -> CUSTOM_ICON_CONTENT_TYPE },
+        ) { index, mapping ->
             RuleSurface(isMiuix, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -999,9 +1029,9 @@ private fun CustomIconsPage(
                         },
                         contentAlignment = Alignment.Center,
                     ) {
-                        val bitmap = remember(mapping.iconPath) { mapping.iconPath.takeIf(String::isNotBlank)?.let { BitmapFactory.decodeFile(it) } }
+                        val bitmap = rememberRuleCenterIcon(mapping.iconPath, iconSizePx)
                         if (bitmap != null) {
-                            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+                            Image(bitmap, null, Modifier.fillMaxSize())
                         } else if (isMiuix) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Photos,
@@ -1014,12 +1044,14 @@ private fun CustomIconsPage(
                     Spacer(Modifier.width(12.dp))
                     RuleTextField("品牌关键词", mapping.keywords, isMiuix, Modifier.weight(1f), singleLine = true) { value ->
                         mappings = mappings.toMutableList().also { it[index] = mapping.copy(keywords = value) }
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                        RuleCenterIconStore.saveMappings(context, mappings)
                     }
                     val deleteMapping = {
-                        performHaptic(); BrandIconResolver.deleteCustomIcon(mapping.iconPath)
-                        mappings = mappings.filterIndexed { i, _ -> i != index }
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                        performHaptic()
+                        RuleCenterIconStore.deleteIcon(mapping.iconPath)
+                        val updated = mappings.filterIndexed { i, _ -> i != index }
+                        mappings = updated
+                        RuleCenterIconStore.saveMappings(context, updated)
                     }
                     if (isMiuix) {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = deleteMapping) {
@@ -1039,9 +1071,11 @@ private fun CustomIconsPage(
         item {
             Column {
                 Box(if (isMiuix) Modifier else Modifier.padding(horizontal = 12.dp)) {
-                    LocalAppUi.current.primaryActionButton("添加图标规则", true) {
-                        performHaptic(); mappings = mappings + BrandIconResolver.IconMapping("", "")
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                    LocalAppUi.current.primaryActionButton("添加图标规则", mappingsLoaded) {
+                        performHaptic()
+                        val updated = mappings + BrandIconResolver.IconMapping("", "")
+                        mappings = updated
+                        RuleCenterIconStore.saveMappings(context, updated)
                     }
                 }
                 RuleHelp(
@@ -1448,6 +1482,111 @@ private fun MiuixWordChip(
         )
     }
 }
+
+/** 规则中心自定义图标独立缓存：按文件路径 + 目标尺寸缓存降采样后的 ImageBitmap。 */
+private object RuleCenterIconStore {
+    private val cache = LruCache<String, ImageBitmap>(32)
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveMutex = Mutex()
+    private var pendingSave: Job? = null
+
+    fun loadMappings(context: Context): List<BrandIconResolver.IconMapping> =
+        BrandIconResolver.getCustomMappings(context)
+
+    fun saveMappings(context: Context, mappings: List<BrandIconResolver.IconMapping>) {
+        pendingSave?.cancel()
+        val appContext = context.applicationContext
+        val snapshot = mappings.toList()
+        pendingSave = saveScope.launch {
+            saveMutex.withLock {
+                BrandIconResolver.saveCustomMappings(appContext, snapshot)
+            }
+        }
+    }
+
+    fun deleteIcon(path: String) {
+        evict(path)
+        if (path.isBlank()) return
+        saveScope.launch { BrandIconResolver.deleteCustomIcon(path) }
+    }
+
+    fun peek(path: String, sizePx: Int): ImageBitmap? = cache.get(key(path, sizePx))
+
+    fun evict(path: String) {
+        if (path.isBlank()) return
+        val prefix = "$path@"
+        cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach(cache::remove)
+    }
+
+    fun loadIcon(path: String, sizePx: Int): ImageBitmap? {
+        val cacheKey = key(path, sizePx)
+        cache.get(cacheKey)?.let { return it }
+        val image = runCatching { decodeIcon(path, sizePx) }.getOrNull() ?: return null
+        cache.put(cacheKey, image)
+        return image
+    }
+
+    private fun key(path: String, sizePx: Int) = "$path@$sizePx"
+
+    private fun decodeIcon(path: String, sizePx: Int): ImageBitmap? {
+        if (!File(path).isFile) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (bounds.outWidth / (sampleSize * 2) >= sizePx &&
+            bounds.outHeight / (sampleSize * 2) >= sizePx
+        ) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(path, options) ?: return null
+        val maxSide = maxOf(decoded.width, decoded.height)
+        val scaled = if (maxSide > sizePx) {
+            val scale = sizePx.toFloat() / maxSide
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).roundToInt().coerceAtLeast(1),
+                (decoded.height * scale).roundToInt().coerceAtLeast(1),
+                true,
+            ).also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+        return scaled.asImageBitmap()
+    }
+}
+
+internal fun customIconMappingKeys(
+    mappings: List<BrandIconResolver.IconMapping>,
+): List<String> {
+    val used = HashSet<String>(mappings.size)
+    return mappings.mapIndexed { index, mapping ->
+        val preferred = mapping.iconPath.takeIf { it.isNotBlank() }
+            ?.let { "path:$it" }
+            ?: "draft:$index"
+        if (used.add(preferred)) preferred else "duplicate:$index"
+    }
+}
+
+@Composable
+private fun rememberRuleCenterIcon(path: String, sizePx: Int): ImageBitmap? {
+    var icon by remember(path, sizePx) {
+        mutableStateOf(if (path.isBlank()) null else RuleCenterIconStore.peek(path, sizePx))
+    }
+    LaunchedEffect(path, sizePx) {
+        if (path.isNotBlank() && icon == null) {
+            icon = withContext(Dispatchers.IO) { RuleCenterIconStore.loadIcon(path, sizePx) }
+        }
+    }
+    return icon
+}
+
+private const val RULE_CENTER_ICON_MAX_PX = 224
+private const val CUSTOM_ICON_CONTENT_TYPE = "custom_icon_rule"
 
 /** 每个分类最多可添加的词汇条数（与「自定义取件地点」上限一致）。 */
 private const val MAX_WORDS_PER_TYPE = 50

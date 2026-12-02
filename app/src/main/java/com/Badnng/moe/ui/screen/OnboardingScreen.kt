@@ -41,7 +41,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
@@ -1136,11 +1135,9 @@ private fun WelcomeSinkScrim(
     backdrop: LayerBackdrop?,
     progress: () -> Float,
 ) {
-    val value = progress().coerceIn(0f, 1f)
-    if (value <= 0.003f) return
     MiuixModalScrim(
         backdrop = backdrop,
-        progress = value,
+        progress = progress,
         applyBackdropScale = false,
     )
 }
@@ -1543,7 +1540,8 @@ private fun OobeFeatureRow(
     val haptic = LocalHapticFeedback.current
     val motionScheme = MaterialTheme.motionScheme
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
+    // 保持为 State 而非 by 解包：旋转角只在 graphicsLayer 的 lambda 里读取。
+    val arrowRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = motionScheme.defaultSpatialSpec<Float>(),
         label = "oobe_feature_arrow",
@@ -1601,7 +1599,7 @@ private fun OobeFeatureRow(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(24.dp)
-                        .rotate(arrowRotation),
+                        .graphicsLayer { rotationZ = arrowRotationState.value },
                 )
             }
 

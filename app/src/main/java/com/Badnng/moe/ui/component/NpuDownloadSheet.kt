@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -180,8 +181,11 @@ private fun MiuixNpuDownloadSheet(
                 }
 
                 // 文件列表
-                items(progress.size) { index ->
-                    val item = progress[index]
+                itemsIndexed(
+                    items = progress,
+                    key = { _, item -> item.fileName },
+                    contentType = { _, _ -> NPU_DOWNLOAD_FILE_CONTENT_TYPE },
+                ) { index, item ->
                     NpuDownloadFileItem(
                         fileName = item.fileName,
                         progress = item.fraction,
@@ -539,6 +543,8 @@ private fun NpuPendingFileListMd3e(arch: Int) {
         }
     }
 }
+
+private const val NPU_DOWNLOAD_FILE_CONTENT_TYPE = "npu_download_file"
 
 /** 架构专属文件大小未知时的占位符 —— 未知优于显示错误的 "0 B"。 */
 private const val NPU_UNKNOWN_SIZE = "—"

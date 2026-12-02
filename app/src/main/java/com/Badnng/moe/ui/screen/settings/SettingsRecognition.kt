@@ -75,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,7 +126,9 @@ import com.Badnng.moe.ui.component.rememberOnlineRecognitionModels
 import com.Badnng.moe.ui.component.PrivacyConsentBottomSheet
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -206,9 +209,10 @@ fun RecognitionSettingsContent(
         mutableStateOf(TextFieldValue(savedUrl, TextRange(savedUrl.length)))
     }
     var apiKeyInput by remember(provider) {
-        val savedKey = keyStore.get(provider).orEmpty()
-        mutableStateOf(TextFieldValue(savedKey, TextRange(savedKey.length)))
+        mutableStateOf(TextFieldValue("", TextRange(0)))
     }
+    var apiKeyLoaded by remember(provider) { mutableStateOf(false) }
+    var apiKeyEdited by remember(provider) { mutableStateOf(false) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var privacyAccepted by remember {
         mutableStateOf(PrivacyConsent.isCurrentPolicyAccepted(preferences))
@@ -220,7 +224,8 @@ fun RecognitionSettingsContent(
         mimoBillingMode = mimoBillingMode,
         customBaseUrl = customBaseUrl.text,
         apiKey = apiKeyInput.text,
-        enabled = recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
+        enabled = apiKeyLoaded &&
+            recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
             privacyAccepted,
     )
 
@@ -236,11 +241,15 @@ fun RecognitionSettingsContent(
     var npuDownloadProgress by remember { mutableStateOf<List<NpuModelDownloader.FileProgress>>(emptyList()) }
     var npuDownloading by remember { mutableStateOf(false) }
     var npuUpdateResult by remember { mutableStateOf<NpuModelDownloader.UpdateCheckResult?>(null) }
+    var npuDetecting by remember { mutableStateOf(false) }
 
-    // 查询 NPU 设备信息
+    // 查询 NPU 设备信息（系统属性与私有目录扫描，全部在 IO 线程执行）
     LaunchedEffect(Unit) {
-        npuDeviceInfo = NpuDeviceQuery.query()
-        npuCapability = NpuSupport.detect(context)
+        val (deviceInfo, capability) = withContext(Dispatchers.IO) {
+            NpuDeviceQuery.query() to NpuSupport.detect(context)
+        }
+        npuDeviceInfo = deviceInfo
+        npuCapability = capability
     }
 
     // 进入识别方式页面且开启 NPU 开关时，若已同意用户协议则自动比对本地与远端 manifest.json 的 MD5；
@@ -281,7 +290,7 @@ fun RecognitionSettingsContent(
                     is NpuModelDownloader.Result.Success -> {
                         Log.i("NpuDownload", "下载成功: ${result.files.size} 个文件")
                         npuDownloading = false
-                        val cap = NpuSupport.detect(context)
+                        val cap = withContext(Dispatchers.IO) { NpuSupport.detect(context) }
                         npuCapability = cap
                         if (cap.supported) {
                             NpuAccelerator.setEnabled(context, true)
@@ -346,7 +355,7 @@ fun RecognitionSettingsContent(
         }
     }
 
-    LaunchedEffect(preferences) {
+    SideEffect(preferences) {
         if (!PrivacyConsent.isCurrentPolicyAccepted(preferences) &&
             preferences.getString(
                 OnlineRecognitionPreferences.MODE_KEY,
@@ -364,9 +373,12 @@ fun RecognitionSettingsContent(
 
     LaunchedEffect(provider) {
         model = OnlineRecognitionPreferences.model(context, provider)
-        val savedKey = keyStore.get(provider).orEmpty()
-        apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
+        val savedKey = withContext(Dispatchers.IO) { keyStore.get(provider) }.orEmpty()
+        if (!apiKeyEdited) {
+            apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
+        }
         apiKeyVisible = false
+        apiKeyLoaded = true
     }
 
     fun setMode(mode: String) {
@@ -397,6 +409,7 @@ fun RecognitionSettingsContent(
     }
 
     fun updateApiKey(value: TextFieldValue) {
+        apiKeyEdited = true
         apiKeyInput = value
         keyStore.save(provider, value.text)
     }
@@ -433,27 +446,36 @@ fun RecognitionSettingsContent(
     val onNpuEnabledChange: (Boolean) -> Unit = { checked ->
         performHaptic()
         if (checked) {
-            val cap = NpuSupport.detect(context)
-            if (cap.supported) {
-                NpuAccelerator.setEnabled(context, true)
-                npuEnabled = true
-            } else {
-                when (cap.status) {
-                    NpuStatusCode.RUNTIME_NOT_DOWNLOADED,
-                    NpuStatusCode.HTP_ARCH_LIB_MISSING,
-                    NpuStatusCode.MODEL_NOT_FOUND -> {
-                        if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
-                            pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
-                            showPrivacyDialog = true
+            if (!npuDetecting) {
+                npuDetecting = true
+                scope.launch {
+                    try {
+                        val cap = withContext(Dispatchers.IO) { NpuSupport.detect(context) }
+                        if (cap.supported) {
+                            NpuAccelerator.setEnabled(context, true)
+                            npuEnabled = true
                         } else {
-                            npuSheetIsUpdate = false
-                            npuDownloadProgress = emptyList()
-                            showNpuDownloadSheet = true
+                            when (cap.status) {
+                                NpuStatusCode.RUNTIME_NOT_DOWNLOADED,
+                                NpuStatusCode.HTP_ARCH_LIB_MISSING,
+                                NpuStatusCode.MODEL_NOT_FOUND -> {
+                                    if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
+                                        pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
+                                        showPrivacyDialog = true
+                                    } else {
+                                        npuSheetIsUpdate = false
+                                        npuDownloadProgress = emptyList()
+                                        showNpuDownloadSheet = true
+                                    }
+                                }
+                                else -> {
+                                    npuCapability = cap
+                                    Toast.makeText(context, cap.message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         }
-                    }
-                    else -> {
-                        npuCapability = cap
-                        Toast.makeText(context, cap.message, Toast.LENGTH_SHORT).show()
+                    } finally {
+                        npuDetecting = false
                     }
                 }
             }

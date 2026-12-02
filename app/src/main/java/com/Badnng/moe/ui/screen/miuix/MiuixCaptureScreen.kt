@@ -1,10 +1,6 @@
 package com.Badnng.moe.ui.screen.miuix
 
-import android.app.Application
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -78,6 +74,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
@@ -92,17 +89,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.helper.BrandIconResolver
 import com.Badnng.moe.ui.component.BlurState
 import com.Badnng.moe.ui.component.miuixBottomSheetBlurTracker
+import com.Badnng.moe.ui.component.rememberCustomBrandIcon
 import com.Badnng.moe.ui.miuix.EmptyMiuixBackdrop
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.miuixScrollModifiers
@@ -110,13 +106,13 @@ import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
 import com.Badnng.moe.ui.miuix.rememberMiuixConcentricCardCornerRadius
 import com.Badnng.moe.ui.miuix.rememberMiuixNestedCardCornerRadius
 import com.Badnng.moe.ui.miuix.unclippedShadowBounds
+import com.Badnng.moe.ui.screen.loadQrCode
 import com.Badnng.moe.ui.screen.openTaobaoIdentityEntry
 import com.Badnng.moe.ui.screen.openPddIdentityEntry
+import com.Badnng.moe.ui.screen.peekQrCode
+import com.Badnng.moe.ui.screen.prewarmQrCode
 import com.Badnng.moe.viewmodel.OrderViewModel
 import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.BadgedBox
@@ -175,6 +171,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MiuixCaptureScreen(
+    viewModel: OrderViewModel,
     bottomLayoutInfo: MiuixHomeBottomLayoutInfo,
     onExpandNavigationRail: (() -> Unit)? = null,
     onScrollStateChange: (Boolean) -> Unit = {},
@@ -202,16 +199,22 @@ fun MiuixCaptureScreen(
     onExpandedGroupsChange: (Set<Long>) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val orderViewModelFactory = remember(context) {
-        ViewModelProvider.AndroidViewModelFactory.getInstance(
-            context.applicationContext as Application,
-        )
-    }
-    val viewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
     val incompleteOrders by viewModel.incompleteOrders.collectAsStateWithLifecycle()
     val completedOrders by viewModel.completedOrders.collectAsStateWithLifecycle()
     val incompleteGroups by viewModel.incompleteGroups.collectAsStateWithLifecycle()
     val completedGroups by viewModel.completedGroups.collectAsStateWithLifecycle()
+
+    LaunchedEffect(incompleteOrders, completedOrders, incompleteGroups, completedGroups) {
+        BrandIconResolver.prewarmCustomIconBitmaps(
+            context,
+            buildList {
+                incompleteOrders.forEach { add(it.brandName) }
+                completedOrders.forEach { add(it.brandName) }
+                incompleteGroups.forEach { add(it.brandName) }
+                completedGroups.forEach { add(it.brandName) }
+            },
+        )
+    }
 
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
@@ -227,6 +230,8 @@ fun MiuixCaptureScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedOrderForQr by remember { mutableStateOf<OrderEntity?>(null) }
     val showQrCode: (OrderEntity) -> Unit = { order ->
+        // 弹层动画开始前就在后台预热，命中 LRU 时首帧直出。
+        prewarmQrCode(order.qrCodeData)
         onQrDialogVisibilityChange(true)
         selectedOrderForQr = order
     }
@@ -249,6 +254,10 @@ fun MiuixCaptureScreen(
         if (selectedCategory == "全部") incompleteOrders
         else incompleteOrders.filter { it.orderType == selectedCategory }
     }
+    // 待取列表与多选可选项共享同一份实例，保持下游 remember 的 O(1) 引用短路。
+    val standaloneIncompleteOrders = remember(filteredIncompleteOrders) {
+        filteredIncompleteOrders.filter { it.groupId == null }
+    }
     val standaloneCompletedOrders = remember(completedOrders) {
         completedOrders.filter { it.groupId == null }
     }
@@ -258,7 +267,7 @@ fun MiuixCaptureScreen(
     val groupExpansionRunning = animatingGroups.isNotEmpty()
 
     val currentSelectableOrders = if (selectedTab == 0) {
-        filteredIncompleteOrders.filter { it.groupId == null }
+        standaloneIncompleteOrders
     } else {
         standaloneCompletedOrders
     }
@@ -285,10 +294,11 @@ fun MiuixCaptureScreen(
 
     val density = LocalDensity.current
     var homeToolbarHeightPx by remember(useFloatingNavBar) { mutableIntStateOf(0) }
-    val homeToolbarHeight = if (homeToolbarHeightPx > 0) {
-        with(density) { homeToolbarHeightPx.toDp() }
-    } else {
-        if (useFloatingNavBar) 152.dp else 56.dp
+    // 悬浮工具栏是 Scaffold 兄弟覆盖层，innerPadding 不含其高度；这里只把实测值留给
+    // 列表末尾占位项在测量阶段读取，组合期不再反向读取高度。
+    val toolbarReserveFallbackPx = with(density) { (if (useFloatingNavBar) 152.dp else 56.dp).roundToPx() }
+    val toolbarReserveSpacingPx = with(density) {
+        MiuixHomeBottomLayoutDefaults.ContentSpacing.roundToPx()
     }
     var selectionOverlayHeightPx by remember { mutableIntStateOf(0) }
     val selectionOverlayHeight = if (selectionOverlayHeightPx > 0) {
@@ -303,22 +313,10 @@ fun MiuixCaptureScreen(
     val pageContentBottomPadding = if (isEditMode) {
         editContentBottomPadding
     } else if (reserveToolbarSpace && selectedTab == 0) {
-        // 留白随内容滚动，让末尾按钮能滚到工具栏上方；不能缩短整个列表视口。
-        // 工具栏临时隐藏时仍保持此值，避免滚动中或详情返回时内容跳位。
-        bottomLayoutInfo.toolbarBottomPadding + homeToolbarHeight +
-            MiuixHomeBottomLayoutDefaults.ContentSpacing
+        // 工具栏高度由列表末尾的占位项在布局期补足，这里只保留工具栏底部间距。
+        bottomLayoutInfo.toolbarBottomPadding
     } else {
         bottomLayoutInfo.pageContentBottomPadding
-    }
-
-    // 监听广播刷新
-    DisposableEffect(Unit) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {}
-        }
-        val filter = IntentFilter("com.Badnng.moe.REFRESH_ORDERS")
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { context.unregisterReceiver(receiver) }
     }
 
     val topAppBarScrollBehavior = MiuixScrollBehavior()
@@ -334,11 +332,6 @@ fun MiuixCaptureScreen(
                 lazyListState.canScrollBackward
         }
     }
-    val tabSurfaceAlpha by animateFloatAsState(
-        targetValue = if (blurEnabled && isContentScrolled) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>(),
-        label = "captureTabSurfaceAlpha",
-    )
     val isListScrolling by remember {
         derivedStateOf { lazyListState.isScrollInProgress }
     }
@@ -355,6 +348,12 @@ fun MiuixCaptureScreen(
     Scaffold(
         topBar = {
             val captureBottomTabs: @Composable () -> Unit = {
+                // Alpha 动画只在这个顶栏 lambda 内读取，不驱动整页重组；也不给 TabRow 整体套 alpha。
+                val tabSurfaceAlpha by animateFloatAsState(
+                    targetValue = if (blurEnabled && isContentScrolled) 1f else 0f,
+                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>(),
+                    label = "captureTabSurfaceAlpha",
+                )
                 Column {
                     Spacer(modifier = Modifier.height(4.dp))
                     GlassSegmentedTabRow(
@@ -538,10 +537,17 @@ fun MiuixCaptureScreen(
             if (selectedTab == 0) {
                 // 待取页面
                 if (filteredIncompleteGroups.isNotEmpty()) {
-                    items(items = filteredIncompleteGroups, key = { "group_${it.id}" }) { group ->
+                    items(
+                        items = filteredIncompleteGroups,
+                        key = { "group_${it.id}" },
+                        contentType = { "order_group" },
+                    ) { group ->
+                        val isSelectedProvider = remember(group.id) {
+                            { selectionState.isGroupSelected(group.id) }
+                        }
                         MiuixSelectableRow(
                             isEditMode = isEditMode,
-                            selected = selectionState.isGroupSelected(group.id),
+                            isSelectedProvider = isSelectedProvider,
                             onToggleSelect = {
                                 performHaptic()
                                 selectionState.toggleGroup(group.id)
@@ -592,7 +598,7 @@ fun MiuixCaptureScreen(
                                         viewModel.deleteGroup(group)
                                     },
                                     isEditMode = isEditMode,
-                                    isSelected = selectionState.isGroupSelected(group.id),
+                                    isSelectedProvider = isSelectedProvider,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -601,12 +607,14 @@ fun MiuixCaptureScreen(
                 }
 
                 // 单个订单（不属于任何组的）
-                val standaloneOrders = filteredIncompleteOrders.filter { it.groupId == null }
-                if (standaloneOrders.isNotEmpty()) {
-                    items(items = standaloneOrders, key = { it.id }) { order ->
+                if (standaloneIncompleteOrders.isNotEmpty()) {
+                    items(items = standaloneIncompleteOrders, key = { it.id }, contentType = { "order" }) { order ->
+                        val isSelectedProvider = remember(order.id) {
+                            { selectionState.isOrderSelected(order.id) }
+                        }
                         MiuixSelectableRow(
                             isEditMode = isEditMode,
-                            selected = selectionState.isOrderSelected(order.id),
+                            isSelectedProvider = isSelectedProvider,
                             onToggleSelect = {
                                 performHaptic()
                                 selectionState.toggleOrder(order.id)
@@ -644,7 +652,7 @@ fun MiuixCaptureScreen(
                                     },
                                     onShowQr = { showQrCode(order) },
                                     isEditMode = isEditMode,
-                                    isSelected = selectionState.isOrderSelected(order.id),
+                                    isSelectedProvider = isSelectedProvider,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -653,8 +661,8 @@ fun MiuixCaptureScreen(
                 }
 
                 // 空状态
-                if (standaloneOrders.isEmpty() && filteredIncompleteGroups.isEmpty()) {
-                    item {
+                if (standaloneIncompleteOrders.isEmpty() && filteredIncompleteGroups.isEmpty()) {
+                    item(key = "incomplete_empty", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -669,16 +677,47 @@ fun MiuixCaptureScreen(
                         }
                     }
                 }
+
+                // 悬浮工具栏高度在布局期由占位项补足，组合期不再反向读取 onSizeChanged。
+                if (reserveToolbarSpace && !isEditMode) {
+                    item(key = "toolbar_scroll_reserve", contentType = "toolbar_reserve") {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .layout { measurable, constraints ->
+                                    val measuredPx = if (homeToolbarHeightPx > 0) {
+                                        homeToolbarHeightPx
+                                    } else {
+                                        toolbarReserveFallbackPx
+                                    }
+                                    val reservePx = measuredPx + toolbarReserveSpacingPx
+                                    val placeable = measurable.measure(
+                                        Constraints.fixed(constraints.maxWidth, reservePx),
+                                    )
+                                    layout(constraints.maxWidth, reservePx) {
+                                        placeable.place(0, 0)
+                                    }
+                                },
+                        )
+                    }
+                }
             } else {
                 // 已取页面
                 if (completedGroups.isNotEmpty()) {
-                    item {
+                    item(key = "completed_groups_header", contentType = "header") {
                         SmallTitle(text = "已完成订单组")
                     }
-                    items(items = completedGroups, key = { "completed_group_${it.id}" }) { group ->
+                    items(
+                        items = completedGroups,
+                        key = { "completed_group_${it.id}" },
+                        contentType = { "order_group" },
+                    ) { group ->
+                        val isSelectedProvider = remember(group.id) {
+                            { selectionState.isGroupSelected(group.id) }
+                        }
                         MiuixSelectableRow(
                             isEditMode = isEditMode,
-                            selected = selectionState.isGroupSelected(group.id),
+                            isSelectedProvider = isSelectedProvider,
                             onToggleSelect = {
                                 performHaptic()
                                 selectionState.toggleGroup(group.id)
@@ -725,7 +764,7 @@ fun MiuixCaptureScreen(
                                     },
                                     isCompleted = true,
                                     isEditMode = isEditMode,
-                                    isSelected = selectionState.isGroupSelected(group.id)
+                                    isSelectedProvider = isSelectedProvider
                                 )
                             }
                         }
@@ -733,13 +772,20 @@ fun MiuixCaptureScreen(
                 }
 
                 if (standaloneCompletedOrders.isNotEmpty()) {
-                    item {
+                    item(key = "completed_orders_header", contentType = "header") {
                         SmallTitle(text = "已完成订单")
                     }
-                    items(items = standaloneCompletedOrders, key = { "completed_${it.id}" }) { order ->
+                    items(
+                        items = standaloneCompletedOrders,
+                        key = { "completed_${it.id}" },
+                        contentType = { "order" },
+                    ) { order ->
+                        val isSelectedProvider = remember(order.id) {
+                            { selectionState.isOrderSelected(order.id) }
+                        }
                         MiuixSelectableRow(
                             isEditMode = isEditMode,
-                            selected = selectionState.isOrderSelected(order.id),
+                            isSelectedProvider = isSelectedProvider,
                             onToggleSelect = {
                                 performHaptic()
                                 selectionState.toggleOrder(order.id)
@@ -768,7 +814,7 @@ fun MiuixCaptureScreen(
                                 onShowQr = { showQrCode(order) },
                                 isCompleted = true,
                                 isEditMode = isEditMode,
-                                isSelected = selectionState.isOrderSelected(order.id)
+                                isSelectedProvider = isSelectedProvider
                             )
                         }
                     }
@@ -776,7 +822,7 @@ fun MiuixCaptureScreen(
 
                 // 空状态
                 if (standaloneCompletedOrders.isEmpty() && completedGroups.isEmpty()) {
-                    item {
+                    item(key = "completed_empty", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -994,29 +1040,19 @@ private fun MiuixQrCodeBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val qrBitmap = remember(order.qrCodeData) {
-        order.qrCodeData
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { data ->
-                runCatching {
-                    com.Badnng.moe.ui.screen.generateQrCode(data, 512)
-                }.getOrNull()
-            }
+    val qrData = order.qrCodeData?.takeIf { it.isNotEmpty() }
+    var qrBitmap by remember(qrData) {
+        mutableStateOf(qrData?.let { peekQrCode(it, 512) })
+    }
+    LaunchedEffect(qrData) {
+        qrData?.let { qrBitmap = loadQrCode(it, 512) }
     }
     val brandIconRes = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
     var showSheet by remember(order.id) { mutableStateOf(true) }
     var completeAfterDismiss by remember(order.id) { mutableStateOf(false) }
-    var customBrandIcon by remember(order.brandName) {
-        mutableStateOf<android.graphics.Bitmap?>(null)
-    }
-
-    LaunchedEffect(order.brandName) {
-        customBrandIcon = withContext(Dispatchers.IO) {
-            BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-        }
-    }
+    val customBrandIcon = rememberCustomBrandIcon(order.brandName)
 
     val scrollState = rememberScrollState()
 
@@ -1052,7 +1088,7 @@ private fun MiuixQrCodeBottomSheet(
             ) {
                 if (customBrandIcon != null) {
                     Image(
-                        bitmap = customBrandIcon!!.asImageBitmap(),
+                        bitmap = customBrandIcon,
                         contentDescription = null,
                         modifier = Modifier.size(36.dp),
                     )
@@ -1093,9 +1129,10 @@ private fun MiuixQrCodeBottomSheet(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (qrBitmap != null) {
+                val bitmap = qrBitmap
+                if (bitmap != null) {
                     Image(
-                        bitmap = qrBitmap.asImageBitmap(),
+                        bitmap = bitmap.asImageBitmap(),
                         contentDescription = "二维码",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
@@ -1159,7 +1196,7 @@ private fun MiuixOrderGroupCard(
     onDeleteGroup: () -> Unit = {},
     isCompleted: Boolean = false,
     isEditMode: Boolean = false,
-    isSelected: Boolean = false,
+    isSelectedProvider: () -> Boolean = { false },
     /** 展开态由外部持有：列表卡片与一镜到底叠加层里的镜像卡片必须共用同一份状态。 */
     isExpanded: Boolean = group.id in LocalCardMorphExpandedGroups.current,
     onExpandedChange: (Boolean) -> Unit = {},
@@ -1167,6 +1204,7 @@ private fun MiuixOrderGroupCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isSelected = isSelectedProvider()
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val hapticEnabled = remember(prefs) { prefs.getBoolean("haptic_enabled", true) }
@@ -1187,18 +1225,7 @@ private fun MiuixOrderGroupCard(
         BrandIconResolver.resolveBuiltinFallbackResId(context, group.brandName, group.orderType)
     }
 
-    var groupIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(group.brandName, group.iconResName) {
-        withContext(Dispatchers.IO) {
-            if (group.iconResName != null) {
-                val customResId = context.resources.getIdentifier(group.iconResName, "drawable", context.packageName)
-                if (customResId != 0) return@withContext
-            }
-            var bmp = BrandIconResolver.resolveCustomIconBitmap(context, group.brandName)
-            if (bmp == null) { delay(200); bmp = BrandIconResolver.resolveCustomIconBitmap(context, group.brandName) }
-            if (bmp != null) groupIconBitmap = bmp
-        }
-    }
+    val groupIconBitmap = rememberCustomBrandIcon(group.brandName, group.iconResName)
 
     // 展开态改由主页下发（见 LocalCardMorphExpandedGroups）：同一张卡在列表与叠加层里有
     // 两份 Compose 实例，实例私有的 rememberSaveable 不共享，叠加层那份永远画收起态。
@@ -1226,7 +1253,7 @@ private fun MiuixOrderGroupCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (groupIconBitmap != null) {
                     Image(
-                        bitmap = groupIconBitmap!!.asImageBitmap(),
+                        bitmap = groupIconBitmap,
                         contentDescription = null,
                         modifier = Modifier.size(32.dp)
                     )
@@ -1495,10 +1522,11 @@ private fun MiuixOrderCard(
     onShowQr: () -> Unit,
     isCompleted: Boolean = false,
     isEditMode: Boolean = false,
-    isSelected: Boolean = false,
+    isSelectedProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isSelected = isSelectedProvider()
     val timeStr = remember(order.createdAt) {
         val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         sdf.format(Date(order.createdAt))
@@ -1525,17 +1553,7 @@ private fun MiuixOrderCard(
         }
     }
 
-    var orderIconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(order.brandName) {
-        withContext(Dispatchers.IO) {
-            var bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-            if (bmp == null) {
-                delay(200)
-                bmp = BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-            }
-            if (bmp != null) orderIconBitmap = bmp
-        }
-    }
+    val orderIconBitmap = rememberCustomBrandIcon(order.brandName)
 
     val cardCornerRadius = rememberMiuixConcentricCardCornerRadius()
     val baseCardColor = MiuixTheme.colorScheme.surfaceContainer
@@ -1561,7 +1579,7 @@ private fun MiuixOrderCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (orderIconBitmap != null) {
                         Image(
-                            bitmap = orderIconBitmap!!.asImageBitmap(),
+                            bitmap = orderIconBitmap,
                             contentDescription = null,
                             modifier = Modifier.size(32.dp)
                         )

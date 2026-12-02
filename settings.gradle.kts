@@ -34,3 +34,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "澎湃记"
 include(":app")
+include(":baselineprofile")

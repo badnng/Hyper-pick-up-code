@@ -24,7 +24,13 @@ class ScheduledNotificationReceiver : BroadcastReceiver() {
         val isGroup = intent.getBooleanExtra("is_group", false)
 
         NotificationScheduler.removeScheduledTime(context, requestCode)
-        context.sendBroadcast(Intent(ACTION_SCHEDULED_NOTIFICATION_FIRED).setPackage(context.packageName))
+        context.sendBroadcast(
+            Intent(ACTION_SCHEDULED_NOTIFICATION_FIRED)
+                .setPackage(context.packageName)
+                .putExtra("request_code", requestCode)
+                .putExtra("is_group", isGroup)
+                .putExtra("order_id", intent.getStringExtra("order_id")),
+        )
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {

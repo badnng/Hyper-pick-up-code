@@ -1,5 +1,6 @@
 package com.Badnng.moe.ui.screen.settings
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -7,15 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,18 +21,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -43,22 +48,13 @@ fun SponsorSettingsContent(
     topPadding: Dp = 0.dp,
     scrollState: androidx.compose.foundation.ScrollState = rememberScrollState()
 ) {
-    val context = LocalContext.current
     val isMiuix = rememberMiuixStyle()
-    val alipayImage = remember {
-        runCatching {
-            context.assets.open("sponsor/Alipay.jpg").use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
-            }
-        }.getOrNull()
-    }
-    val wechatImage = remember {
-        runCatching {
-            context.assets.open("sponsor/Wechat.png").use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
-            }
-        }.getOrNull()
-    }
+    val alipayState by rememberSponsorImage("Alipay.jpg")
+    val wechatState by rememberSponsorImage("Wechat.png")
+    val alipayImage = alipayState.image
+    val wechatImage = wechatState.image
+    val sponsorImagesLoading = alipayState.loading || wechatState.loading
+    val navigationBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val introSection: @Composable () -> Unit = {
         if (isMiuix) {
@@ -101,7 +97,7 @@ fun SponsorSettingsContent(
     }
 
     val emptySection: @Composable () -> Unit = {
-        if (alipayImage == null && wechatImage == null) {
+        if (!sponsorImagesLoading && alipayImage == null && wechatImage == null) {
             if (!isMiuix) Spacer(modifier = Modifier.height(12.dp))
             if (isMiuix) {
                 MiuixText(
@@ -123,7 +119,7 @@ fun SponsorSettingsContent(
             sections = sections,
             contentPadding = PaddingValues(
                 top = topPadding,
-                bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                bottom = 32.dp + navigationBarsBottom,
             ),
         )
     } else {
@@ -131,13 +127,13 @@ fun SponsorSettingsContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
-                .verticalScroll(scrollState)
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+                .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(topPadding))
             sections.forEach { it() }
-            Spacer(modifier = Modifier.height(32.dp))
+            // 手势线沉浸：底部留白由内容承担，外层不再 windowInsetsPadding 挡住导航栏区域。
+            Spacer(modifier = Modifier.height(32.dp + navigationBarsBottom))
         }
     }
 }
@@ -167,4 +163,58 @@ private fun SponsorImageCard(image: ImageBitmap?, contentDescription: String, is
             )
         }
     }
+}
+
+private data class SponsorImageUiState(
+    val image: ImageBitmap? = null,
+    val loading: Boolean = true,
+)
+
+@Composable
+private fun rememberSponsorImage(assetName: String): State<SponsorImageUiState> {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val targetWidthPx = remember(configuration.screenWidthDp, density) {
+        with(density) { (configuration.screenWidthDp.dp - 48.dp).roundToPx() }.coerceAtLeast(1)
+    }
+    return produceState(
+        initialValue = SponsorImageUiState(),
+        context,
+        assetName,
+        targetWidthPx,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            SponsorImageUiState(
+                image = decodeSponsorAsset(context, assetName, targetWidthPx),
+                loading = false,
+            )
+        }
+    }
+}
+
+/** 仅在 IO 线程调用；按显示宽度做 2 的幂次降采样，避免主线程解码整张大图。 */
+private fun decodeSponsorAsset(context: Context, assetName: String, targetWidthPx: Int): ImageBitmap? =
+    runCatching {
+        val assetPath = "sponsor/$assetName"
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.assets.open(assetPath).use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sponsorInSampleSize(bounds.outWidth, targetWidthPx)
+        }
+        context.assets.open(assetPath).use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        }?.asImageBitmap()
+    }.getOrNull()
+
+internal fun sponsorInSampleSize(sourceWidth: Int, targetWidth: Int): Int {
+    if (sourceWidth <= 0 || targetWidth <= 0) return 1
+    var sampleSize = 1
+    while (sourceWidth / (sampleSize * 2) >= targetWidth) {
+        sampleSize *= 2
+    }
+    return sampleSize
 }

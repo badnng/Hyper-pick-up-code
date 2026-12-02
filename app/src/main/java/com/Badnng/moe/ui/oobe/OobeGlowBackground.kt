@@ -23,7 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -526,20 +526,42 @@ internal fun Modifier.oobeCircularReveal(
     center: () -> Offset,
     initialRadiusPx: () -> Float = { 0f },
 ): Modifier = this.then(
-    Modifier.drawWithContent {
-        val origin = center()
-        val maxRadius = maxOf(
-            hypot(origin.x, origin.y),
-            hypot(size.width - origin.x, origin.y),
-            hypot(origin.x, size.height - origin.y),
-            hypot(size.width - origin.x, size.height - origin.y),
-        )
-        val startRadius = initialRadiusPx().coerceIn(0f, maxRadius)
-        val fraction = progress().coerceIn(0f, 1f)
-        val radius = startRadius + (maxRadius - startRadius) * fraction
-        val path = Path().apply {
-            addOval(Rect(origin - Offset(radius, radius), origin + Offset(radius, radius)))
+    Modifier.drawWithCache {
+        // Path 跟绘制范围一起缓存，后续帧只 rewind() 清空、保留已分配的 native 缓冲。
+        val path = Path()
+        // 最大半径只由尺寸与圆心决定；启动圆角揭示的整个动画里两者通常不变，
+        // 缓存后不再每帧重算 4 次 hypot()（progress / initialRadius 仍逐帧读取）。
+        var cachedWidth = Float.NaN
+        var cachedHeight = Float.NaN
+        var cachedOrigin = Offset.Unspecified
+        var cachedMaxRadius = 0f
+        onDrawWithContent {
+            val origin = center()
+            if (cachedWidth != size.width || cachedHeight != size.height || cachedOrigin != origin) {
+                cachedWidth = size.width
+                cachedHeight = size.height
+                cachedOrigin = origin
+                cachedMaxRadius = maxOf(
+                    hypot(origin.x, origin.y),
+                    hypot(size.width - origin.x, origin.y),
+                    hypot(origin.x, size.height - origin.y),
+                    hypot(size.width - origin.x, size.height - origin.y),
+                )
+            }
+            val maxRadius = cachedMaxRadius
+            val startRadius = initialRadiusPx().coerceIn(0f, maxRadius)
+            val fraction = progress().coerceIn(0f, 1f)
+            val radius = startRadius + (maxRadius - startRadius) * fraction
+            path.rewind()
+            path.addOval(
+                Rect(
+                    origin.x - radius,
+                    origin.y - radius,
+                    origin.x + radius,
+                    origin.y + radius,
+                ),
+            )
+            clipPath(path) { this@onDrawWithContent.drawContent() }
         }
-        clipPath(path) { this@drawWithContent.drawContent() }
     },
 )

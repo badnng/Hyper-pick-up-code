@@ -105,6 +105,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -112,7 +113,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -156,12 +156,12 @@ import com.Badnng.moe.rules.SimpleRuleCategory
 import com.Badnng.moe.rules.WordType
 import com.Badnng.moe.ui.component.SimpleRuleCenterPage
 import com.Badnng.moe.viewmodel.OrderViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
@@ -309,6 +309,23 @@ fun MiuixHomeScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    // 详情路由在 NavDisplay 的 Main entry 之外，拿不到 entry 作用域的 ViewModel；
+    // 这里统一持有 activity 作用域的 OrderViewModel，再显式传给 Main 内容与详情分支，
+    // 保证全屏只有一个实例（避免重复订阅与 WearableSyncManager 重复 attach/detach）。
+    val viewModelFactory = remember(context) {
+        ViewModelProvider.AndroidViewModelFactory.getInstance(
+            context.applicationContext as Application,
+        )
+    }
+    val orderViewModel: OrderViewModel = viewModel(factory = viewModelFactory)
+    // 常规跳转/分栏展开的 0 帧数据：直接从内存流按 ID 查找，未命中返回 null，
+    // 由详情页走冷恢复异步查询，绝不用列表首项兜底。
+    val initialOrderFor: (String) -> OrderEntity? = remember(orderViewModel) {
+        { orderId -> orderViewModel.orders.value.findOrderInMemory(orderId) }
+    }
+    val initialGroupFor: (Long) -> OrderGroup? = remember(orderViewModel) {
+        { groupId -> orderViewModel.orderGroups.value.findGroupInMemory(groupId) }
+    }
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.screenHeightDp > configuration.screenWidthDp
     val windowInfoTracker = remember(context) { WindowInfoTracker.getOrCreate(context) }
@@ -348,6 +365,13 @@ fun MiuixHomeScreen(
 
     val backStack = rememberNavBackStack<HomeRoute>(HomeRoute.Main)
     val hasOpenSubPage = backStack.size > 1
+    // 组详情「全部完成」的写入在 IO 线程完成，回调时用户可能已经手动返回；
+    // 只有当前栈顶仍是这一组时才出栈/收卡片，避免异步收尾把别的页面弹掉。
+    val finishGroupDetail: (Long) -> Unit = { groupId ->
+        if (backStack.lastOrNull() == HomeRoute.GroupDetail(groupId)) {
+            backStack.removeLastOrNull()
+        }
+    }
 
     LaunchedEffect(isLargeScreenWindow, hasOpenSubPage) {
         if (!isLargeScreenWindow || !hasOpenSubPage) {
@@ -522,6 +546,7 @@ fun MiuixHomeScreen(
     val mainContent: @Composable () -> Unit = {
         MiuixMainContent(
             modifier = if (supportsSupportingPane) Modifier.fillMaxSize() else latestModifier,
+            viewModel = orderViewModel,
             intentToProcess = latestIntentToProcess,
             hapticEnabled = latestHapticEnabled,
             useFloatingNavBar = latestUseFloatingNavBar,
@@ -584,6 +609,12 @@ fun MiuixHomeScreen(
             detailContent = { target ->
                 MiuixHomeDetailContent(
                     target = target,
+                    initialOrder = (target.route as? HomeRoute.OrderDetail)
+                        ?.let { route -> initialOrderFor(route.orderId) },
+                    initialGroup = (target.route as? HomeRoute.GroupDetail)
+                        ?.let { route -> initialGroupFor(route.groupId) },
+                    orderViewModel = orderViewModel,
+                    onMarkGroupCompletedDone = finishGroupDetail,
                     supportingPane = true,
                     onBack = { backStack.removeLastOrNull() },
                     onNavigateToSettingsSubPage = { page ->
@@ -680,6 +711,7 @@ fun MiuixHomeScreen(
                 if (!cardMorph.overlayVisible && backStack.lastOrNull() == route) {
                     MiuixOrderDetailContent(
                         orderId = route.orderId,
+                        initialOrder = initialOrderFor(route.orderId),
                         supportingPane = latestSupportsSupportingPane,
                         // 这一页可能是「一镜到底」铺开后的落点：返回按钮也走收回动画。
                         onBack = {
@@ -709,7 +741,9 @@ fun MiuixHomeScreen(
                 if (!cardMorph.overlayVisible && backStack.lastOrNull() == route) {
                     MiuixGroupDetailRouteContent(
                         groupId = route.groupId,
+                        initialGroup = initialGroupFor(route.groupId),
                         supportingPane = latestSupportsSupportingPane,
+                        orderViewModel = orderViewModel,
                         // 这一页可能是「一镜到底」铺开后的落点：返回按钮也走收回动画。
                         onBack = {
                             if (cardMorphSource != null && cardMorph.canMorph(groupMorphKey(route.groupId))) {
@@ -719,7 +753,7 @@ fun MiuixHomeScreen(
                             }
                         },
                         onOpenOrder = { order -> openOrderDetail(order.id) },
-                        onMarkAllCompletedDone = { backStack.removeLastOrNull() },
+                        onMarkAllCompletedDone = { finishGroupDetail(route.groupId) },
                     )
                 }
             }
@@ -748,11 +782,18 @@ fun MiuixHomeScreen(
                             groupId = groupId,
                             initialGroup = session.payload as? OrderGroup,
                             supportingPane = false,
+                            orderViewModel = orderViewModel,
                             onBack = { cardMorph.beginCollapse() },
                             // 组详情里的子订单卡片：能一镜到底就再开一条会话（叠在组详情上，
                             // 引擎按「并行动画」处理），否则按原来的方式入栈。
                             onOpenOrder = { order -> openOrderDetail(order.id) },
-                            onMarkAllCompletedDone = { cardMorph.beginCollapse() },
+                            onMarkAllCompletedDone = {
+                                // 写入是异步的：仅当这次组卡片会话仍在（用户没有先收回）才收卡片，
+                                // 避免收尾把已经回到主页/另一页的界面再动一次。
+                                if (cardMorph.canMorph(groupMorphKey(groupId))) {
+                                    cardMorph.beginCollapse()
+                                }
+                            },
                         )
                     }
                 } else {
@@ -807,16 +848,36 @@ private fun MiuixOrderDetailContent(
     supportingPane: Boolean,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val order = remember(orderId, initialOrder) {
-        initialOrder ?: runBlocking { OrderDatabase.getDatabase(context).orderDao().getOrderById(orderId) }
-    }
+    // 常规跳转：initialOrder 由主页内存流按 ID 同步查得，第 0 帧直出；
+    // 仅进程冷恢复未命中时才异步查库，查不到保持 null（不渲染），不新增 Loading。
+    val order = rememberMiuixOrderDetailRecord(orderId, initialOrder)
     if (order != null) {
         com.Badnng.moe.ui.screen.miuix.MiuixOrderDetailScreen(
             order = order,
             supportingPane = supportingPane,
             onBack = onBack,
         )
+    }
+}
+
+@Composable
+private fun rememberMiuixOrderDetailRecord(
+    orderId: String,
+    initialOrder: OrderEntity?,
+): OrderEntity? {
+    val context = LocalContext.current
+    // produceState 的 remember 不随 key 重置，这里用 key(orderId) 隔离不同订单的实例，
+    // 避免横向切换详情时把上一条订单的快照留在 State 里。
+    return key(orderId) {
+        val orderState = produceState(initialValue = initialOrder, initialOrder) {
+            value = resolveDetailInitial(initialOrder) {
+                // 只有内存未命中才碰数据库，且建库/查询都在 IO；命中时第 0 帧不产生任何 IO。
+                withContext(Dispatchers.IO) {
+                    OrderDatabase.getDatabase(context).orderDao().getOrderById(orderId)
+                }
+            }
+        }
+        orderState.value
     }
 }
 
@@ -940,6 +1001,10 @@ private fun MiuixAnimatedDetailContent(
 @Composable
 private fun MiuixHomeDetailContent(
     target: MiuixHomeDetailTarget,
+    initialOrder: OrderEntity?,
+    initialGroup: OrderGroup?,
+    orderViewModel: OrderViewModel,
+    onMarkGroupCompletedDone: (Long) -> Unit,
     supportingPane: Boolean,
     onBack: () -> Unit,
     onNavigateToSettingsSubPage: (SettingsPage) -> Unit,
@@ -964,6 +1029,7 @@ private fun MiuixHomeDetailContent(
         is HomeRoute.OrderDetail -> {
             MiuixOrderDetailContent(
                 orderId = route.orderId,
+                initialOrder = initialOrder,
                 supportingPane = supportingPane,
                 onBack = onBack,
             )
@@ -971,10 +1037,12 @@ private fun MiuixHomeDetailContent(
         is HomeRoute.GroupDetail -> {
             MiuixGroupDetailRouteContent(
                 groupId = route.groupId,
+                initialGroup = initialGroup,
                 supportingPane = supportingPane,
+                orderViewModel = orderViewModel,
                 onBack = onBack,
                 onOpenOrder = { order -> onOpenOrderDetail(order.id) },
-                onMarkAllCompletedDone = onBack,
+                onMarkAllCompletedDone = { onMarkGroupCompletedDone(route.groupId) },
             )
         }
         HomeRoute.Main -> Unit
@@ -992,16 +1060,16 @@ private fun MiuixGroupDetailRouteContent(
     groupId: Long,
     initialGroup: OrderGroup? = null,
     supportingPane: Boolean,
+    orderViewModel: OrderViewModel,
     onBack: () -> Unit,
     onOpenOrder: (OrderEntity) -> Unit,
     /** 「全部完成」之后去哪：并排面板与普通入口是出栈，一镜到底叠加层是收回卡片。 */
     onMarkAllCompletedDone: () -> Unit,
 ) {
     val context = LocalContext.current
-    val db = remember { OrderDatabase.getDatabase(context) }
-    val group = remember(groupId, initialGroup) {
-        initialGroup ?: runBlocking { db.orderGroupDao().getGroupById(groupId) }
-    }
+    val db = remember(context) { OrderDatabase.getDatabase(context) }
+    // 与识别详情同一边界：内存命中第 0 帧直出，冷恢复未命中才异步查库，查不到不渲染。
+    val group = rememberMiuixGroupDetailRecord(groupId, initialGroup)
     val orders by db.orderGroupDao()
         .getOrdersByGroupId(groupId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -1017,19 +1085,31 @@ private fun MiuixGroupDetailRouteContent(
             onBack = onBack,
             onOpenOrder = onOpenOrder,
             onMarkOrderCompleted = { order ->
-                runBlocking {
-                    db.orderDao().markAsCompleted(order.id, System.currentTimeMillis())
-                }
+                orderViewModel.markOrderAsCompleted(order.id)
             },
             onMarkAllCompleted = {
-                runBlocking {
-                    val now = System.currentTimeMillis()
-                    db.orderGroupDao().markGroupAsCompleted(groupId, now)
-                    db.orderGroupDao().markAllOrdersInGroupCompleted(groupId, now)
-                }
-                onMarkAllCompletedDone()
+                // 写入挂在 viewModelScope + NonCancellable IO：快速返回只取消等待，不会半写；
+                // 全部落库后回主线程再走 onMarkAllCompletedDone，保持「写完再关页」。
+                orderViewModel.markGroupAndAllOrdersCompleted(groupId, onMarkAllCompletedDone)
             }
         )
+    }
+}
+
+@Composable
+private fun rememberMiuixGroupDetailRecord(
+    groupId: Long,
+    initialGroup: OrderGroup?,
+): OrderGroup? {
+    val context = LocalContext.current
+    val db = remember(context) { OrderDatabase.getDatabase(context) }
+    return key(groupId) {
+        val groupState = produceState(initialValue = initialGroup, initialGroup) {
+            value = resolveDetailInitial(initialGroup) {
+                withContext(Dispatchers.IO) { db.orderGroupDao().getGroupById(groupId) }
+            }
+        }
+        groupState.value
     }
 }
 
@@ -1037,6 +1117,7 @@ private fun MiuixGroupDetailRouteContent(
 @Composable
 private fun MiuixMainContent(
     modifier: Modifier,
+    viewModel: OrderViewModel,
     intentToProcess: Intent?,
     hapticEnabled: Boolean,
     useFloatingNavBar: Boolean,
@@ -1100,12 +1181,6 @@ private fun MiuixMainContent(
         }
     }
     val haptic = LocalHapticFeedback.current
-    val orderViewModelFactory = remember(context) {
-        ViewModelProvider.AndroidViewModelFactory.getInstance(
-            context.applicationContext as Application,
-        )
-    }
-    val viewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
 
     var currentNavAlignment by remember { mutableStateOf(navAlignment) }
     DisposableEffect(prefs) {
@@ -1191,7 +1266,9 @@ private fun MiuixMainContent(
         "right" -> 1f
         else -> 0f
     }
-    val animatedBottomBarBias by animateFloatAsState(
+    // 只保留 State，不 by 解包：bias 在 layout/placement 阶段读取，
+    // 动画期间不再逐帧触发组合与 BiasAlignment 重建。
+    val bottomBarBiasState = animateFloatAsState(
         targetValue = targetBottomBarBias,
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
         label = "bottomBarBias"
@@ -1201,7 +1278,7 @@ private fun MiuixMainContent(
         "right" -> 5.dp
         else -> 0.dp
     }
-    val animatedFloatingBarOffsetX by androidx.compose.animation.core.animateDpAsState(
+    val floatingBarOffsetXState = androidx.compose.animation.core.animateDpAsState(
         targetValue = targetFloatingBarOffsetX,
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
         label = "floatingBarOffsetX"
@@ -1459,6 +1536,7 @@ private fun MiuixMainContent(
                         when (page) {
                             0 -> Box(modifier = Modifier.fillMaxSize().then(railContentStartInsetModifier)) {
                                 MiuixCaptureScreen(
+                                    viewModel = viewModel,
                                     bottomLayoutInfo = bottomLayoutInfo,
                                     onExpandNavigationRail = onExpandNavigationRail,
                                     onScrollStateChange = { isScrollingDown = it },
@@ -1648,7 +1726,6 @@ private fun MiuixMainContent(
                 )
             }
         }
-        val quickActionPressScale = quickActionPressScaleAnim.value
         val quickActionIndication = remember(quickActionPressedColor) {
             MiuixIndication(
                 color = quickActionPressedColor.copy(alpha = 1f),
@@ -1707,8 +1784,8 @@ private fun MiuixMainContent(
                             backdrop = backdrop,
                             isBlurActive = blurEnabled,
                             modifier = Modifier.graphicsLayer {
-                                scaleX = quickActionPressScale
-                                scaleY = quickActionPressScale
+                                scaleX = quickActionPressScaleAnim.value
+                                scaleY = quickActionPressScaleAnim.value
                             },
                             size = quickActionButtonSize,
                             interactionSource = quickActionButtonInteractionSource,
@@ -1727,8 +1804,8 @@ private fun MiuixMainContent(
                         GlassIconButton(
                             onClick = {},
                             modifier = Modifier.graphicsLayer {
-                                scaleX = quickActionPressScale
-                                scaleY = quickActionPressScale
+                                scaleX = quickActionPressScaleAnim.value
+                                scaleY = quickActionPressScaleAnim.value
                             },
                             inheritTopBarMaterial = false,
                             backdrop = backdrop,
@@ -1792,11 +1869,12 @@ private fun MiuixMainContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = cardMorph.homeBottomAlpha() }
-                    .offset(x = if (isLargeScreen) animatedFloatingBarOffsetX else 0.dp),
-                contentAlignment = BiasAlignment(
-                    if (isLargeScreen) animatedBottomBarBias else 0f,
-                    1f,
-                ),
+                    .offset {
+                        IntOffset(
+                            x = if (isLargeScreen) floatingBarOffsetXState.value.roundToPx() else 0,
+                            y = 0,
+                        )
+                    },
             ) {
                 GlassNavigationBar(
                     items = glassNavigationItems,
@@ -1806,7 +1884,9 @@ private fun MiuixMainContent(
                     },
                     backdrop = backdrop,
                     visible = showFloatingBottomNav,
-                    modifier = glassBarModifier,
+                    modifier = glassBarModifier.bottomBarBiasAlignment {
+                        if (isLargeScreen) bottomBarBiasState.value else 0f
+                    },
                     trailingAction = quickActionTrailingButton,
                 )
             }
@@ -1818,7 +1898,7 @@ private fun MiuixMainContent(
             isDefaultFloatingBar && effectiveNavAlignment == "left" -> -1f
             else -> 1f
         }
-        val standaloneBias by animateFloatAsState(
+        val standaloneBiasState = animateFloatAsState(
             targetValue = standaloneTargetBias,
             animationSpec = spring(dampingRatio = 0.92f, stiffness = 260f),
             label = "standaloneQuickActionBias",
@@ -1829,7 +1909,7 @@ private fun MiuixMainContent(
             hideImmediately = isQrDialogVisible,
             clearance = 24.dp,
             modifier = Modifier
-                .align(BiasAlignment(standaloneBias, 1f))
+                .bottomBarBiasAlignment { standaloneBiasState.value }
                 .padding(
                     start = standaloneHorizontalPad,
                     end = standaloneHorizontalPad,
@@ -1943,8 +2023,8 @@ private fun MiuixMainContent(
                                 }
                                 .size(quickActionButtonSize)
                                 .graphicsLayer {
-                                    scaleX = quickActionPressScale
-                                    scaleY = quickActionPressScale
+                                    scaleX = quickActionPressScaleAnim.value
+                                    scaleY = quickActionPressScaleAnim.value
                                 }
                                 .clip(CircleShape)
                                 .clickable(
@@ -1965,18 +2045,27 @@ private fun MiuixMainContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(x = if (isLargeScreen && isIosLikeFloatingBar) animatedFloatingBarOffsetX else 0.dp),
-            contentAlignment = BiasAlignment(
-                if (isLargeScreen) animatedBottomBarBias else 0f,
-                1f,
-            ),
+                .offset {
+                    IntOffset(
+                        x = if (isLargeScreen && isIosLikeFloatingBar) {
+                            floatingBarOffsetXState.value.roundToPx()
+                        } else {
+                            0
+                        },
+                        y = 0,
+                    )
+                },
         ) {
             NavigationOverlayVisibility(
                 visible = showFloatingBottomNav && !isGlassFloatingBar,
                 hideImmediately = isQrDialogVisible,
                 // 同上（悬浮 / iOS 两种样式共用这一处）：一镜到底铺开时先淡出，避免被容器底边切一半，
                 // 退出时等收回动画走完再淡回来。
-                modifier = Modifier.graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
+                modifier = Modifier
+                    .bottomBarBiasAlignment {
+                        if (isLargeScreen) bottomBarBiasState.value else 0f
+                    }
+                    .graphicsLayer { alpha = cardMorph.homeBottomAlpha() },
             ) {
                 if (isIosLikeFloatingBar) {
                     val navigationItems = remember {
@@ -2030,15 +2119,18 @@ private fun MiuixMainContent(
                     } else {
                         Modifier
                     }
-                    val animatedHorizontalAlignment = remember(animatedBottomBarBias) {
+                    val animatedHorizontalAlignment = remember {
                         object : Alignment.Horizontal {
                             override fun align(size: Int, space: Int, layoutDirection: LayoutDirection): Int {
+                                // 只在这里读 bias：FloatingNavigationBar 的 Column 在 placement 阶段调用 align，
+                                // 组合期不再解包动画值，也不会每帧新建 Alignment 对象。
+                                val bias = bottomBarBiasState.value
                                 val start = 0
                                 val center = (space - size) / 2
                                 val end = space - size
                                 return when {
-                                    animatedBottomBarBias < 0f -> (center + (center - start) * animatedBottomBarBias).toInt()
-                                    animatedBottomBarBias > 0f -> (center + (end - center) * animatedBottomBarBias).toInt()
+                                    bias < 0f -> (center + (center - start) * bias).toInt()
+                                    bias > 0f -> (center + (end - center) * bias).toInt()
                                     else -> center
                                 }
                             }
@@ -2052,10 +2144,12 @@ private fun MiuixMainContent(
                                     .only(WindowInsetsSides.Bottom),
                             )
                             .padding(horizontal = 24.dp)
-                            .offset(
-                                x = animatedFloatingBarOffsetX,
-                                y = floatingBarVerticalOffset
-                            ),
+                            .offset {
+                                IntOffset(
+                                    x = floatingBarOffsetXState.value.roundToPx(),
+                                    y = floatingBarVerticalOffset.roundToPx(),
+                                )
+                            },
                         contentAlignment = Alignment.BottomCenter
                     ) {
                         FloatingNavigationBar(
@@ -2096,10 +2190,9 @@ private fun MiuixMainContent(
         }
 
         // 添加记录底部弹窗
-        val addOrderViewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
         com.Badnng.moe.ui.component.AddOrderBottomSheet(
             show = showBottomSheet,
-            viewModel = addOrderViewModel,
+            viewModel = viewModel,
             onDismiss = { showBottomSheet = false }
         )
 
@@ -2276,6 +2369,27 @@ internal fun MiuixNavigationRailExpandButton(
             imageVector = MiuixIcons.Basic.Sidebar,
             contentDescription = "展开侧边导航",
             tint = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/**
+ * 底栏横向 bias 对齐：与 `Box(contentAlignment = BiasAlignment(bias, 1f))` 等价，
+ * 但 bias 只在 placement 阶段读取，组合期不再解包动画值，也不会逐帧重建 BiasAlignment。
+ */
+private fun Modifier.bottomBarBiasAlignment(
+    horizontalBias: () -> Float,
+): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+    val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height
+    val direction = layoutDirection
+    layout(width, height) {
+        val bias = if (direction == LayoutDirection.Ltr) horizontalBias() else -horizontalBias()
+        val centerX = (width - placeable.width) / 2f
+        placeable.place(
+            x = ((1f + bias) * centerX).roundToInt(),
+            y = height - placeable.height,
         )
     }
 }

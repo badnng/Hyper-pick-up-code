@@ -36,12 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -51,7 +57,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -73,6 +78,7 @@ import com.Badnng.moe.ui.screen.settings.SettingsPage
 import com.Badnng.moe.ui.screen.settings.SubPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlin.math.roundToInt
 
 /**
  * 辅助函数：支持 rememberSaveable 的 PagerState
@@ -244,9 +250,8 @@ fun HomeScreen(
     }
     val spatialDpSpec = rememberExpressiveSpatialSpec<Dp>()
     val spatialFloatSpec = rememberExpressiveSpatialSpec<Float>()
-    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
     val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
-    val compactNavigationRailOffset by animateDpAsState(
+    val compactNavigationRailOffset = animateDpAsState(
         targetValue = if (navigationRailExpanded) {
             0.dp
         } else {
@@ -255,36 +260,7 @@ fun HomeScreen(
         animationSpec = spatialDpSpec,
         label = "compactNavigationRailOffset",
     )
-    val fontScale = LocalDensity.current.fontScale
-    val largeFont = fontScale >= 1.2f
-    val bottomBarHeight = if (largeFont) 72.dp else 64.dp
     val dockFabBesideFloatingBar = !isLargeScreen && useFloatingNavBar
-    val targetFabAboveBottomBarPadding = when {
-        isLargeScreen -> 24.dp
-        dockFabBesideFloatingBar -> 4.dp
-        else -> bottomBarHeight + 24.dp
-    }
-    val fabAboveBottomBarPadding by animateDpAsState(
-        targetValue = targetFabAboveBottomBarPadding,
-        animationSpec = spatialDpSpec,
-        label = "md3eFabBottomPadding",
-    )
-    val fabHorizontalPadding by animateDpAsState(
-        targetValue = if (dockFabBesideFloatingBar) 0.dp else 16.dp,
-        animationSpec = spatialDpSpec,
-        label = "md3eFabHorizontalPadding",
-    )
-    val floatingBarStartPadding by animateDpAsState(
-        targetValue = if (dockFabBesideFloatingBar && selectedTopLevelPage == 0) 16.dp else 24.dp,
-        animationSpec = spatialDpSpec,
-        label = "md3eFloatingBarStartPadding",
-    )
-    val floatingBarEndPadding by animateDpAsState(
-        targetValue = if (dockFabBesideFloatingBar && selectedTopLevelPage == 0) 84.dp else 24.dp,
-        animationSpec = spatialDpSpec,
-        label = "md3eFloatingBarEndPadding",
-    )
-    val fabContentAlignment = Alignment.BottomEnd
 
     LaunchedEffect(detailGroup) {
         detailGroup?.let { group ->
@@ -343,13 +319,6 @@ fun HomeScreen(
     BackHandler(enabled = compactNavigationRail && navigationRailExpanded && !rulesSubPageOpen) {
         coroutineScope.launch { navigationRailState.collapse() }
     }
-
-    val currentScale = if (isPredictiveBackInProgress) 1f - (backProgress * 0.08f) else 1f
-    val currentTranslationX = if (isPredictiveBackInProgress) {
-        val multiplier = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-        backProgress * 100f * multiplier
-    } else 0f
-    val currentCornerRadius = if (isPredictiveBackInProgress) (backProgress * 32).dp else 0.dp
 
     LaunchedEffect(intentToProcess, orders) {
         if (intentToProcess?.getBooleanExtra("show_qr_detail", false) == true) {
@@ -654,63 +623,19 @@ fun HomeScreen(
             containerColor = homeBackgroundColor,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                androidx.compose.animation.AnimatedVisibility(
+                Md3eHomeBottomBar(
                     visible = !useSideNavigation &&
                         !isUiHidden &&
                         !isFolded &&
                         !isImeVisible &&
                         !hideChromeOnScroll,
-                    enter = fadeIn(
-                        animationSpec = effectsFloatSpec,
-                    ) + slideInVertically(
-                        animationSpec = spatialOffsetSpec,
-                    ) { it },
-                    exit = fadeOut(
-                        animationSpec = effectsFloatSpec,
-                    ) + slideOutVertically(
-                        animationSpec = spatialOffsetSpec,
-                    ) { it },
-                ) {
-                    AnimatedContent(
-                        targetState = useFloatingNavBar,
-                        transitionSpec = {
-                            fadeIn(animationSpec = effectsFloatSpec) togetherWith
-                                fadeOut(animationSpec = effectsFloatSpec)
-                        },
-                        label = "md3eBottomBarStyle",
-                    ) { floating ->
-                        if (floating) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .windowInsetsPadding(
-                                        androidx.compose.foundation.layout.WindowInsets.systemBars
-                                            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout)
-                                            .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
-                                    )
-                                    .padding(
-                                        start = floatingBarStartPadding,
-                                        end = floatingBarEndPadding,
-                                        top = 16.dp,
-                                        bottom = 16.dp,
-                                    ),
-                                contentAlignment = Alignment.BottomCenter,
-                            ) {
-                                Md3eFloatingNavigationBar(
-                                    selectedPage = selectedTopLevelPage,
-                                    onNavigate = navigateToTopLevel,
-                                )
-                            }
-                        } else {
-                            Md3eStandardNavigationBar(
-                                selectedPage = selectedTopLevelPage,
-                                widthClass = widthClass,
-                                onNavigate = navigateToTopLevel,
-                            )
-                        }
-                    }
-                }
-                },
+                    useFloatingNavBar = useFloatingNavBar,
+                    dockFabBesideFloatingBar = dockFabBesideFloatingBar,
+                    selectedTopLevelPage = selectedTopLevelPage,
+                    widthClass = widthClass,
+                    onNavigate = navigateToTopLevel,
+                )
+            },
         ) { _ ->
             Md3eSupportingPaneLayout(
                 detailTarget = if (useSideNavigation) currentDetailTarget else null,
@@ -734,7 +659,6 @@ fun HomeScreen(
                             .clipToBounds(),
                     ) {
                         val transition = directTopLevelTransition
-                        val transitionProgress = directTopLevelTransitionProgress.value
                         val transitionDirection = if (
                             transition != null && transition.targetPage > transition.sourcePage
                         ) {
@@ -751,7 +675,8 @@ fun HomeScreen(
                                     translationX = if (transition == null) {
                                         0f
                                     } else {
-                                        -transitionDirection * transitionProgress * size.width
+                                        -transitionDirection *
+                                            directTopLevelTransitionProgress.value * size.width
                                     }
                                 },
                             beyondViewportPageCount = 1,
@@ -766,7 +691,7 @@ fun HomeScreen(
                                     .matchParentSize()
                                     .graphicsLayer {
                                         translationX = transitionDirection *
-                                            (1f - transitionProgress) * size.width
+                                            (1f - directTopLevelTransitionProgress.value) * size.width
                                     }
                                     .background(homeBackgroundColor),
                             ) {
@@ -779,212 +704,47 @@ fun HomeScreen(
         }
 
         // MD3E 快捷菜单使用标准 scrim，不调用 Miuix 模糊组件。
-        val animatedScrimAlpha by animateFloatAsState(
-            targetValue = if (showMenu) 0.32f else 0f,
-            animationSpec = effectsFloatSpec,
-            label = "rulesMenuScrim",
+        Md3eQuickMenuOverlay(
+            showMenu = showMenu,
+            menuPosition = menuPosition,
+            menuRename = menuRename,
+            menuExport = menuExport,
+            menuDelete = menuDelete,
+            onDismiss = { showMenu = false },
         )
-        val animatedCardAlpha by animateFloatAsState(
-            targetValue = if (showMenu) 1f else 0f,
-            animationSpec = effectsFloatSpec,
-            label = "rulesMenuAlpha",
-        )
-        val animatedCardScale by animateFloatAsState(
-            targetValue = if (showMenu) 1f else 0.9f,
-            animationSpec = spatialFloatSpec,
-            label = "rulesMenuScale",
-        )
-        if (animatedScrimAlpha > 0f) {
-            val density = LocalDensity.current
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = animatedScrimAlpha))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { showMenu = false }
-                )
-                val configuration = LocalConfiguration.current
-                val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
-                val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-                val cardMaxHeightPx = with(density) { 160.dp.toPx() }
 
-                var cardWidthMeasured by remember { mutableIntStateOf(0) }
-                val cardXDp = with(density) {
-                    menuPosition.x.coerceIn(0f, screenWidthPx - cardWidthMeasured).toDp()
-                }
-                val cardYDp = with(density) {
-                    val rawY = menuPosition.y
-                    if (rawY + cardMaxHeightPx > screenHeightPx) {
-                        // 下方空间不够，卡片显示在长按位置上方
-                        (menuPosition.y - cardMaxHeightPx).coerceAtLeast(0f).toDp()
-                    } else {
-                        rawY.toDp()
-                    }
-                }
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    modifier = Modifier
-                        .offset(x = cardXDp, y = cardYDp)
-                        .onGloballyPositioned { cardWidthMeasured = it.size.width }
-                        .widthIn(max = 280.dp)
-                        .graphicsLayer {
-                            alpha = animatedCardAlpha
-                            scaleX = animatedCardScale
-                            scaleY = animatedCardScale
-                        }
-                ) {
-                    val menuItems = buildList {
-                        if (menuRename != null) add("rename")
-                        if (menuExport != null) add("export")
-                        if (menuDelete != null) add("delete")
-                    }
-                    Column {
-                        menuItems.forEachIndexed { index, item ->
-                            val isFirst = index == 0
-                            val isLast = index == menuItems.lastIndex
-                            val shape = when {
-                                isFirst && isLast -> RoundedCornerShape(16.dp)
-                                isFirst -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                                isLast -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
-                                else -> RoundedCornerShape(0.dp)
-                            }
-                            Surface(
-                                onClick = {
-                                    showMenu = false
-                                    when (item) {
-                                        "rename" -> menuRename?.invoke()
-                                        "export" -> menuExport?.invoke()
-                                        "delete" -> menuDelete?.invoke()
-                                    }
-                                },
-                                shape = shape,
-                                color = Color.Transparent
-                            ) {
-                                val (icon, label, color) = when (item) {
-                                    "rename" -> Triple(Icons.Default.Edit, "重命名", MaterialTheme.colorScheme.onSurface)
-                                    "export" -> Triple(Icons.Default.FileUpload, "导出规则", MaterialTheme.colorScheme.onSurface)
-                                    "delete" -> Triple(Icons.Default.Delete, "删除", MaterialTheme.colorScheme.error)
-                                    else -> Triple(Icons.Default.Edit, "", Color.Unspecified)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(icon, null, tint = color)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(label, color = color)
-                                }
-                            }
-                        }
-                    }
-                    }
-            }
-        }
-
-        androidx.compose.animation.AnimatedVisibility(
+        Md3eHomeFab(
             visible = selectedTopLevelPage == 0 && !isUiHidden && !hideChromeOnScroll && !isImeVisible,
-            enter = scaleIn(animationSpec = spatialFloatSpec) + fadeIn(animationSpec = effectsFloatSpec),
-            exit = scaleOut(animationSpec = spatialFloatSpec) + fadeOut(animationSpec = effectsFloatSpec),
-            modifier = Modifier.align(fabContentAlignment),
-        ) {
-            Box(
-                modifier = Modifier
-                    .windowInsetsPadding(
-                        androidx.compose.foundation.layout.WindowInsets.systemBars
-                            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout)
-                            .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
-                    )
-                    .padding(horizontal = fabHorizontalPadding)
-                    .padding(bottom = fabAboveBottomBarPadding)
-            ) {
-                FloatingActionButtonMenu(
-                    expanded = fabMenuExpanded,
-                    button = {
-                        ToggleFloatingActionButton(
-                            checked = fabMenuExpanded,
-                            onCheckedChange = {
-                                performHaptic()
-                                fabMenuExpanded = !fabMenuExpanded
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (fabMenuExpanded) Icons.Default.Close else Icons.Default.Add,
-                                contentDescription = if (fabMenuExpanded) "收起快捷操作" else "展开快捷操作",
-                            )
-                        }
-                    },
-                ) {
-                    FloatingActionButtonMenuItem(
-                        onClick = {
-                            performHaptic()
-                            fabMenuExpanded = false
-                            showBottomSheet = true
-                        },
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("添加记录") },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = {
-                            performHaptic()
-                            fabMenuExpanded = false
-                            openTaobaoIdentityEntry(context)
-                        },
-                        icon = {
-                            Box(
-                                modifier = Modifier.size(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Default.QrCode, contentDescription = null)
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .align(Alignment.BottomEnd)
-                                        .background(Color(0xFFFF8A00), CircleShape),
-                                )
-                            }
-                        },
-                        text = { Text("淘宝身份码") },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = {
-                            performHaptic()
-                            fabMenuExpanded = false
-                            openPddIdentityEntry(context)
-                        },
-                        icon = {
-                            Box(
-                                modifier = Modifier.size(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Default.QrCode, contentDescription = null)
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .align(Alignment.BottomEnd)
-                                        .background(Color(0xFFE53935), CircleShape),
-                                )
-                            }
-                        },
-                        text = { Text("拼多多身份码") },
-                    )
-                }
-            }
-        }
+            isLargeScreen = isLargeScreen,
+            dockFabBesideFloatingBar = dockFabBesideFloatingBar,
+            expanded = fabMenuExpanded,
+            onToggle = {
+                performHaptic()
+                fabMenuExpanded = !fabMenuExpanded
+            },
+            onAddRecord = {
+                performHaptic()
+                fabMenuExpanded = false
+                showBottomSheet = true
+            },
+            onOpenTaobao = {
+                performHaptic()
+                fabMenuExpanded = false
+                openTaobaoIdentityEntry(context)
+            },
+            onOpenPdd = {
+                performHaptic()
+                fabMenuExpanded = false
+                openPddIdentityEntry(context)
+            },
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
 
         Md3eMobileDetailOverlay(
             visible = !useSideNavigation && currentDetailTarget != null,
             detailTarget = currentDetailTarget,
-            scale = currentScale,
-            translationX = currentTranslationX,
-            cornerRadius = currentCornerRadius,
-            borderAlpha = backProgress,
+            backProgress = { backProgress },
+            backSwipeEdge = { backSwipeEdge },
             showPredictiveBorder = isPredictiveBackInProgress,
             detailContent = homeDetailContent,
         )
@@ -1033,7 +793,7 @@ fun HomeScreen(
             onToggle = performHaptic,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = compactNavigationRailOffset)
+                .offset { IntOffset(compactNavigationRailOffset.value.roundToPx(), 0) }
                 .fillMaxHeight(),
         )
     }
@@ -1320,6 +1080,328 @@ private fun Md3eStandardNavigationBar(
     }
 }
 
+@Composable
+private fun Md3eHomeBottomBar(
+    visible: Boolean,
+    useFloatingNavBar: Boolean,
+    dockFabBesideFloatingBar: Boolean,
+    selectedTopLevelPage: Int,
+    widthClass: Md3eWindowWidthClass,
+    onNavigate: (Int) -> Unit,
+) {
+    val spatialDpSpec = rememberExpressiveSpatialSpec<Dp>()
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val floatingBarStartPadding by animateDpAsState(
+        targetValue = if (dockFabBesideFloatingBar && selectedTopLevelPage == 0) 16.dp else 24.dp,
+        animationSpec = spatialDpSpec,
+        label = "md3eFloatingBarStartPadding",
+    )
+    val floatingBarEndPadding by animateDpAsState(
+        targetValue = if (dockFabBesideFloatingBar && selectedTopLevelPage == 0) 84.dp else 24.dp,
+        animationSpec = spatialDpSpec,
+        label = "md3eFloatingBarEndPadding",
+    )
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(
+            animationSpec = effectsFloatSpec,
+        ) + slideInVertically(
+            animationSpec = spatialOffsetSpec,
+        ) { it },
+        exit = fadeOut(
+            animationSpec = effectsFloatSpec,
+        ) + slideOutVertically(
+            animationSpec = spatialOffsetSpec,
+        ) { it },
+    ) {
+        AnimatedContent(
+            targetState = useFloatingNavBar,
+            transitionSpec = {
+                fadeIn(animationSpec = effectsFloatSpec) togetherWith
+                    fadeOut(animationSpec = effectsFloatSpec)
+            },
+            label = "md3eBottomBarStyle",
+        ) { floating ->
+            if (floating) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.systemBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Bottom),
+                        )
+                        .padding(
+                            start = floatingBarStartPadding,
+                            end = floatingBarEndPadding,
+                            top = 16.dp,
+                            bottom = 16.dp,
+                        ),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Md3eFloatingNavigationBar(
+                        selectedPage = selectedTopLevelPage,
+                        onNavigate = onNavigate,
+                    )
+                }
+            } else {
+                Md3eStandardNavigationBar(
+                    selectedPage = selectedTopLevelPage,
+                    widthClass = widthClass,
+                    onNavigate = onNavigate,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Md3eHomeFab(
+    visible: Boolean,
+    isLargeScreen: Boolean,
+    dockFabBesideFloatingBar: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onAddRecord: () -> Unit,
+    onOpenTaobao: () -> Unit,
+    onOpenPdd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spatialDpSpec = rememberExpressiveSpatialSpec<Dp>()
+    val spatialFloatSpec = rememberExpressiveSpatialSpec<Float>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val largeFont = LocalDensity.current.fontScale >= 1.2f
+    val bottomBarHeight = if (largeFont) 72.dp else 64.dp
+    val targetFabAboveBottomBarPadding = when {
+        isLargeScreen -> 24.dp
+        dockFabBesideFloatingBar -> 4.dp
+        else -> bottomBarHeight + 24.dp
+    }
+    val fabAboveBottomBarPadding by animateDpAsState(
+        targetValue = targetFabAboveBottomBarPadding,
+        animationSpec = spatialDpSpec,
+        label = "md3eFabBottomPadding",
+    )
+    val fabHorizontalPadding by animateDpAsState(
+        targetValue = if (dockFabBesideFloatingBar) 0.dp else 16.dp,
+        animationSpec = spatialDpSpec,
+        label = "md3eFabHorizontalPadding",
+    )
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(animationSpec = spatialFloatSpec) + fadeIn(animationSpec = effectsFloatSpec),
+        exit = scaleOut(animationSpec = spatialFloatSpec) + fadeOut(animationSpec = effectsFloatSpec),
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .windowInsetsPadding(
+                    WindowInsets.systemBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom),
+                )
+                .padding(horizontal = fabHorizontalPadding)
+                .padding(bottom = fabAboveBottomBarPadding),
+        ) {
+            FloatingActionButtonMenu(
+                expanded = expanded,
+                button = {
+                    ToggleFloatingActionButton(
+                        checked = expanded,
+                        onCheckedChange = { onToggle() },
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.Close else Icons.Default.Add,
+                            contentDescription = if (expanded) "收起快捷操作" else "展开快捷操作",
+                        )
+                    }
+                },
+            ) {
+                FloatingActionButtonMenuItem(
+                    onClick = onAddRecord,
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("添加记录") },
+                )
+                FloatingActionButtonMenuItem(
+                    onClick = onOpenTaobao,
+                    icon = {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.QrCode, contentDescription = null)
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .background(Color(0xFFFF8A00), CircleShape),
+                            )
+                        }
+                    },
+                    text = { Text("淘宝身份码") },
+                )
+                FloatingActionButtonMenuItem(
+                    onClick = onOpenPdd,
+                    icon = {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.QrCode, contentDescription = null)
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .background(Color(0xFFE53935), CircleShape),
+                            )
+                        }
+                    },
+                    text = { Text("拼多多身份码") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Md3eQuickMenuOverlay(
+    showMenu: Boolean,
+    menuPosition: Offset,
+    menuRename: (() -> Unit)?,
+    menuExport: (() -> Unit)?,
+    menuDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
+    val spatialFloatSpec = rememberExpressiveSpatialSpec<Float>()
+    val scrimAlpha = animateFloatAsState(
+        targetValue = if (showMenu) 0.32f else 0f,
+        animationSpec = effectsFloatSpec,
+        label = "rulesMenuScrim",
+    )
+    val cardAlpha = animateFloatAsState(
+        targetValue = if (showMenu) 1f else 0f,
+        animationSpec = effectsFloatSpec,
+        label = "rulesMenuAlpha",
+    )
+    val cardScale = animateFloatAsState(
+        targetValue = if (showMenu) 1f else 0.9f,
+        animationSpec = spatialFloatSpec,
+        label = "rulesMenuScale",
+    )
+    val menuVisible by remember { computedStateOf { scrimAlpha.value > 0f } }
+    if (!menuVisible) return
+
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+    val cardMaxHeightPx = with(density) { 160.dp.toPx() }
+    val scrimColor = MaterialTheme.colorScheme.scrim
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind { drawRect(scrimColor, alpha = scrimAlpha.value) }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onDismiss() },
+        )
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val x = md3eQuickMenuCardX(menuPosition.x, placeable.width, screenWidthPx)
+                    val y = md3eQuickMenuCardY(menuPosition.y, cardMaxHeightPx, screenHeightPx)
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(x, y)
+                    }
+                }
+                .widthIn(max = 280.dp)
+                .graphicsLayer {
+                    alpha = cardAlpha.value
+                    scaleX = cardScale.value
+                    scaleY = cardScale.value
+                },
+        ) {
+            val menuItems = buildList {
+                if (menuRename != null) add("rename")
+                if (menuExport != null) add("export")
+                if (menuDelete != null) add("delete")
+            }
+            Column {
+                menuItems.forEachIndexed { index, item ->
+                    val isFirst = index == 0
+                    val isLast = index == menuItems.lastIndex
+                    val shape = when {
+                        isFirst && isLast -> RoundedCornerShape(16.dp)
+                        isFirst -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                        isLast -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                        else -> RoundedCornerShape(0.dp)
+                    }
+                    Surface(
+                        onClick = {
+                            onDismiss()
+                            when (item) {
+                                "rename" -> menuRename?.invoke()
+                                "export" -> menuExport?.invoke()
+                                "delete" -> menuDelete?.invoke()
+                            }
+                        },
+                        shape = shape,
+                        color = Color.Transparent,
+                    ) {
+                        val (icon, label, color) = when (item) {
+                            "rename" -> Triple(Icons.Default.Edit, "重命名", MaterialTheme.colorScheme.onSurface)
+                            "export" -> Triple(Icons.Default.FileUpload, "导出规则", MaterialTheme.colorScheme.onSurface)
+                            "delete" -> Triple(Icons.Default.Delete, "删除", MaterialTheme.colorScheme.error)
+                            else -> Triple(Icons.Default.Edit, "", Color.Unspecified)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, tint = color)
+                            Spacer(Modifier.width(12.dp))
+                            Text(label, color = color)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun md3eQuickMenuCardX(anchorX: Float, cardWidthPx: Int, screenWidthPx: Float): Int {
+    val maxX = (screenWidthPx - cardWidthPx).coerceAtLeast(0f)
+    return anchorX.coerceIn(0f, maxX).roundToInt()
+}
+
+internal fun md3eQuickMenuCardY(
+    anchorY: Float,
+    cardMaxHeightPx: Float,
+    screenHeightPx: Float,
+): Int {
+    val y = if (anchorY + cardMaxHeightPx > screenHeightPx) {
+        // 下方空间不够，卡片显示在长按位置上方
+        (anchorY - cardMaxHeightPx).coerceAtLeast(0f)
+    } else {
+        anchorY
+    }
+    return y.roundToInt()
+}
+
 private sealed interface Md3eHomeDetailTarget {
     val depth: Int
     val contentKey: Any
@@ -1403,10 +1485,8 @@ private fun Md3eSupportingPaneLayout(
 private fun Md3eMobileDetailOverlay(
     visible: Boolean,
     detailTarget: Md3eHomeDetailTarget?,
-    scale: Float,
-    translationX: Float,
-    cornerRadius: androidx.compose.ui.unit.Dp,
-    borderAlpha: Float,
+    backProgress: () -> Float,
+    backSwipeEdge: () -> Int,
     showPredictiveBorder: Boolean,
     detailContent: @Composable (Md3eHomeDetailTarget) -> Unit,
 ) {
@@ -1417,6 +1497,7 @@ private fun Md3eMobileDetailOverlay(
         SideEffect { retainedTarget = detailTarget }
     }
     val renderedTarget = detailTarget ?: retainedTarget
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
 
     AnimatedVisibility(
         visible = visible,
@@ -1433,17 +1514,34 @@ private fun Md3eMobileDetailOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val progress = backProgress()
+                    val scale = 1f - progress * 0.08f
                     scaleX = scale
                     scaleY = scale
-                    this.translationX = translationX
-                    shape = RoundedCornerShape(cornerRadius)
+                    val multiplier = if (backSwipeEdge() == BackEventCompat.EDGE_LEFT) 1f else -1f
+                    translationX = progress * 100f * multiplier
+                    shape = RoundedCornerShape((progress * 32).dp)
                     clip = true
                 }
-                .border(
-                    width = if (showPredictiveBorder) 1.dp else 0.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = borderAlpha),
-                    shape = RoundedCornerShape(cornerRadius),
-                )
+                .drawWithContent {
+                    drawContent()
+                    if (showPredictiveBorder) {
+                        val progress = backProgress()
+                        if (progress > 0f) {
+                            val strokeWidth = 1.dp.toPx()
+                            val radius = (progress * 32).dp.toPx()
+                            drawRoundRect(
+                                color = borderColor.copy(alpha = progress),
+                                topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                                size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                                cornerRadius = CornerRadius(
+                                    (radius - strokeWidth / 2f).coerceAtLeast(0f),
+                                ),
+                                style = Stroke(strokeWidth),
+                            )
+                        }
+                    }
+                }
                 .background(MaterialTheme.colorScheme.background),
         ) {
             renderedTarget?.let { target ->

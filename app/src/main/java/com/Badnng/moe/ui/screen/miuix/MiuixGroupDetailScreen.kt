@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,7 +59,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -99,6 +101,9 @@ import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.ScreenshotCornerPercents
 import com.Badnng.moe.ui.component.formatOrderTime
+import com.Badnng.moe.ui.component.rememberCustomBrandIcon
+import com.Badnng.moe.ui.component.rememberFirstScreenshotAspectRatio
+import com.Badnng.moe.ui.component.rememberScreenshotAspectRatio
 import com.Badnng.moe.ui.component.toRoundedCornerShape
 import com.Badnng.moe.ui.miuix.MiuixBlurredBar
 import com.Badnng.moe.ui.miuix.MiuixTopBar
@@ -164,6 +169,9 @@ fun MiuixGroupDetailScreen(
     val screenshotPaths = remember(context, group.screenshotPath, group.screenshotPathsJson, orders) {
         GroupScreenshotPaths.all(group, orders)
             .filter { ScreenshotStorage.exists(context, it) }
+    }
+    LaunchedEffect(screenshotPaths) {
+        ScreenshotStorage.prefetchDecodedBounds(context, screenshotPaths)
     }
     var fullScreenImagePath by remember(group.id) { mutableStateOf<String?>(null) }
     var originalExpanded by remember(group.id) { mutableStateOf(false) }
@@ -416,7 +424,6 @@ private fun MiuixGroupScreenshotStack(
         return
     }
 
-    val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var currentIndex by remember(paths) { mutableIntStateOf(0) }
@@ -438,13 +445,8 @@ private fun MiuixGroupScreenshotStack(
     val syncActiveState = { onActiveChange(isTouching || isSettling) }
 
     // 统一堆叠卡片尺寸：按首图比例约束在预览框内，避免翻页时容器跳动
-    val stackRatio = remember(context, paths) {
-        val ratios = paths.mapNotNull { path ->
-            ScreenshotStorage.decodeBounds(context, path)
-                ?.let { (w, h) -> (w.toFloat() / h.coerceAtLeast(1)).coerceIn(0.45f, 1.6f) }
-        }
-        ratios.firstOrNull() ?: (9f / 16f)
-    }
+    val stackRatio = rememberFirstScreenshotAspectRatio(paths, fallback = 9f / 16f)
+        .coerceIn(0.45f, 1.6f)
 
     val cardShape = corners.toRoundedCornerShape()
     val backOffsetPx = with(density) { 12.dp.toPx() }
@@ -1068,27 +1070,23 @@ private fun MiuixSingleGroupScreenshot(
     onClick: () -> Unit,
     onShare: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val ratio = remember(context, path) {
-        ScreenshotStorage.decodeBounds(context, path)
-            ?.let { (width, height) -> width.toFloat() / height.coerceAtLeast(1) }
-            ?: (4f / 3f)
-    }
+    val ratio = rememberScreenshotAspectRatio(path)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val previewWidth = minOf(maxWidth, maxHeight * ratio)
+            // 等价于原 BoxWithConstraints 的 min(maxWidth, maxHeight * ratio)：
+            // widthIn 先把可用宽度压到「由预览最大高度反推的宽度上限」，aspectRatio 再按宽度定高。
             AsyncImage(
                 model = ScreenshotStorage.imageModel(path),
                 contentDescription = "组来源截图，点击查看大图",
                 modifier = Modifier
-                    .width(previewWidth)
-                    .height(previewWidth / ratio)
+                    .widthIn(max = maxHeight * ratio)
+                    .aspectRatio(ratio)
                     .clip(corners.toRoundedCornerShape())
                     .clickable(onClick = onClick),
                 contentScale = ContentScale.Fit,
@@ -1112,9 +1110,7 @@ private fun MiuixGroupSummary(
     progress: Float,
 ) {
     val context = LocalContext.current
-    val customIcon = remember(group.brandName) {
-        BrandIconResolver.resolveCustomIconBitmap(context, group.brandName)
-    }
+    val customIcon = rememberCustomBrandIcon(group.brandName, targetSize = 44.dp)
     val fallbackIcon = remember(group.brandName, group.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, group.brandName, group.orderType)
     }
@@ -1123,7 +1119,7 @@ private fun MiuixGroupSummary(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (customIcon != null) {
                     Image(
-                        bitmap = customIcon.asImageBitmap(),
+                        bitmap = customIcon,
                         contentDescription = null,
                         modifier = Modifier.size(44.dp),
                     )
@@ -1185,9 +1181,7 @@ internal fun MiuixGroupOrderItem(
     cornerRadius: Dp = rememberMiuixConcentricCardCornerRadius(),
 ) {
     val context = LocalContext.current
-    val customIcon = remember(order.brandName) {
-        BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-    }
+    val customIcon = rememberCustomBrandIcon(order.brandName, targetSize = 38.dp)
     val fallbackIcon = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
@@ -1202,7 +1196,7 @@ internal fun MiuixGroupOrderItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (customIcon != null) {
-                Image(customIcon.asImageBitmap(), null, modifier = Modifier.size(38.dp))
+                Image(customIcon, null, modifier = Modifier.size(38.dp))
             } else {
                 Image(painterResource(fallbackIcon), null, modifier = Modifier.size(38.dp))
             }

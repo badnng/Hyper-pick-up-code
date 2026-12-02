@@ -57,13 +57,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.ui.component.PermissionItem
 import com.Badnng.moe.ui.component.PreferenceSection
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
 import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
@@ -87,15 +90,16 @@ fun KeepAliveSettingsContent(
     val isMiuix = rememberMiuixStyle()
     var isIgnoringBattery by remember { mutableStateOf(false) }
 
-    fun checkBatteryOptimization() {
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        isIgnoringBattery = powerManager.isIgnoringBatteryOptimizations(context.packageName)
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            checkBatteryOptimization()
-            delay(2000)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                isIgnoringBattery = withContext(Dispatchers.IO) {
+                    val powerManager = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                    powerManager.isIgnoringBatteryOptimizations(context.packageName)
+                }
+                delay(2000)
+            }
         }
     }
 

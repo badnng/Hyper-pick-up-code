@@ -2,6 +2,7 @@ package com.Badnng.moe.ui.screen.settings
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -48,8 +49,9 @@ import androidx.compose.material3.Switch as Md3eSwitch
 import androidx.compose.material3.Text as Md3eText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -141,7 +144,7 @@ fun NotificationAppsSettingsContent(
     val isMiuix = rememberMiuixStyle()
     var md3eSearchText by remember { mutableStateOf("") }
 
-    LaunchedEffect(searchExpanded) {
+    SideEffect(searchExpanded) {
         if (!searchExpanded && md3eSearchText.isNotEmpty()) {
             md3eSearchText = ""
         }
@@ -157,8 +160,9 @@ fun NotificationAppsSettingsContent(
             }
         }
     }
-    val activeApps = filteredApps.filter { (packageName, _) -> resolvedState.enabledApps[packageName] == true }
-    val inactiveApps = filteredApps.filter { (packageName, _) -> resolvedState.enabledApps[packageName] != true }
+    val (activeApps, inactiveApps) = remember(filteredApps, resolvedState.enabledApps) {
+        partitionNotificationApps(filteredApps, resolvedState.enabledApps)
+    }
 
     if (resolvedState.isLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -211,7 +215,7 @@ fun MiuixNotificationAppsSearchOverlay(
     val safeDrawing = WindowInsets.safeDrawing
     val overlayListState = rememberLazyListState()
     val scrollOffset by remember(overlayListState) {
-        derivedStateOf {
+        computedStateOf {
             (overlayListState.firstVisibleItemIndex * 300 +
                 overlayListState.firstVisibleItemScrollOffset).toFloat()
         }
@@ -253,8 +257,9 @@ fun MiuixNotificationAppsSearchOverlay(
                         packageName.contains(query, ignoreCase = true)
                 }
             }
-            val activeApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] == true }
-            val inactiveApps = filtered.filter { (packageName, _) -> state.enabledApps[packageName] != true }
+            val (activeApps, inactiveApps) = remember(filtered, state.enabledApps) {
+                partitionNotificationApps(filtered, state.enabledApps)
+            }
             if (filtered.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
                     MiuixText(
@@ -270,7 +275,11 @@ fun MiuixNotificationAppsSearchOverlay(
                 ) {
                     if (activeApps.isNotEmpty()) {
                         item { SmallTitle(text = "已启用 (${activeApps.size})") }
-                        items(activeApps, key = { "search_on_${it.first}" }) { (packageName, label) ->
+                        items(
+                            activeApps,
+                            key = { "search_on_${it.first}" },
+                            contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+                        ) { (packageName, label) ->
                             MiuixAppToggleItem(
                                 context = context,
                                 packageName = packageName,
@@ -282,7 +291,11 @@ fun MiuixNotificationAppsSearchOverlay(
                     }
                     if (inactiveApps.isNotEmpty()) {
                         item { SmallTitle(text = "未启用 (${inactiveApps.size})") }
-                        items(inactiveApps, key = { "search_off_${it.first}" }) { (packageName, label) ->
+                        items(
+                            inactiveApps,
+                            key = { "search_off_${it.first}" },
+                            contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+                        ) { (packageName, label) ->
                             MiuixAppToggleItem(
                                 context = context,
                                 packageName = packageName,
@@ -340,7 +353,11 @@ private fun MiuixNotificationAppsList(
         }
         if (activeApps.isNotEmpty()) {
             item { SmallTitle(text = "已启用 (${activeApps.size})") }
-            items(activeApps, key = { it.first }) { (packageName, label) ->
+            items(
+                activeApps,
+                key = { it.first },
+                contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+            ) { (packageName, label) ->
                 MiuixAppToggleItem(
                     context = context,
                     packageName = packageName,
@@ -352,7 +369,11 @@ private fun MiuixNotificationAppsList(
         }
         if (inactiveApps.isNotEmpty()) {
             item { SmallTitle(text = "未启用 (${inactiveApps.size})") }
-            items(inactiveApps, key = { it.first }) { (packageName, label) ->
+            items(
+                inactiveApps,
+                key = { it.first },
+                contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+            ) { (packageName, label) ->
                 MiuixAppToggleItem(
                     context = context,
                     packageName = packageName,
@@ -436,7 +457,11 @@ private fun Md3eNotificationAppsList(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                items(activeApps, key = { it.first }) { (packageName, label) ->
+                items(
+                    activeApps,
+                    key = { it.first },
+                    contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+                ) { (packageName, label) ->
                     Md3eAppToggleItem(
                         context = context,
                         packageName = packageName,
@@ -455,7 +480,11 @@ private fun Md3eNotificationAppsList(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                items(inactiveApps, key = { it.first }) { (packageName, label) ->
+                items(
+                    inactiveApps,
+                    key = { it.first },
+                    contentType = { NOTIFICATION_APP_CONTENT_TYPE },
+                ) { (packageName, label) ->
                     Md3eAppToggleItem(
                         context = context,
                         packageName = packageName,
@@ -477,7 +506,8 @@ private fun MiuixAppToggleItem(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    val icon = rememberApplicationIcon(context, packageName)
+    val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val icon = rememberApplicationIcon(context, packageName, iconSizePx)
     MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -486,7 +516,7 @@ private fun MiuixAppToggleItem(
         ) {
             icon?.let {
                 Image(
-                    bitmap = it.toBitmap(192, 192).asImageBitmap(),
+                    bitmap = it,
                     contentDescription = label,
                     modifier = Modifier.size(40.dp)
                 )
@@ -517,7 +547,8 @@ private fun Md3eAppToggleItem(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    val icon = rememberApplicationIcon(context, packageName)
+    val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val icon = rememberApplicationIcon(context, packageName, iconSizePx)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -530,7 +561,7 @@ private fun Md3eAppToggleItem(
         ) {
             icon?.let {
                 Image(
-                    bitmap = it.toBitmap(192, 192).asImageBitmap(),
+                    bitmap = it,
                     contentDescription = label,
                     modifier = Modifier.size(40.dp)
                 )
@@ -549,12 +580,47 @@ private fun Md3eAppToggleItem(
 }
 
 @Composable
-private fun rememberApplicationIcon(context: Context, packageName: String): Drawable? {
-    var icon by remember(packageName) { mutableStateOf<Drawable?>(null) }
-    LaunchedEffect(packageName) {
-        icon = withContext(Dispatchers.IO) {
-            runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+private fun rememberApplicationIcon(
+    context: Context,
+    packageName: String,
+    sizePx: Int,
+): ImageBitmap? {
+    var icon by remember(packageName, sizePx) {
+        mutableStateOf(NotificationAppIconCache.peek(packageName, sizePx))
+    }
+    LaunchedEffect(packageName, sizePx) {
+        if (icon == null) {
+            icon = withContext(Dispatchers.IO) {
+                NotificationAppIconCache.getOrLoad(context, packageName, sizePx)
+            }
         }
     }
     return icon
 }
+
+/** 通知应用图标独立缓存：按包名 + 显示尺寸缓存已降采样的缩略图。 */
+private object NotificationAppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(96)
+
+    private fun key(packageName: String, sizePx: Int) = "$packageName@$sizePx"
+
+    fun peek(packageName: String, sizePx: Int): ImageBitmap? = cache.get(key(packageName, sizePx))
+
+    fun getOrLoad(context: Context, packageName: String, sizePx: Int): ImageBitmap? {
+        val cacheKey = key(packageName, sizePx)
+        cache.get(cacheKey)?.let { return it }
+        val drawable: Drawable = runCatching {
+            context.packageManager.getApplicationIcon(packageName)
+        }.getOrNull() ?: return null
+        val bitmap = runCatching { drawable.toBitmap(sizePx, sizePx) }.getOrNull() ?: return null
+        return bitmap.asImageBitmap().also { cache.put(cacheKey, it) }
+    }
+}
+
+internal fun partitionNotificationApps(
+    apps: List<Pair<String, String>>,
+    enabledApps: Map<String, Boolean>,
+): Pair<List<Pair<String, String>>, List<Pair<String, String>>> =
+    apps.partition { (packageName, _) -> enabledApps[packageName] == true }
+
+private const val NOTIFICATION_APP_CONTENT_TYPE = "notification_app"

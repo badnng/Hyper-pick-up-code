@@ -10,7 +10,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -18,11 +17,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -127,7 +125,7 @@ fun MiuixOrderDetailContent(
                 MiuixDetailRow("供应商", recognitionProviderLabel(order))
                 MiuixDetailRow("模型", recognitionModelLabel(order))
                 MiuixDetailRow("总耗时", recognitionDurationLabel(order))
-                brandFeatureLabel(order)?.let { MiuixDetailRow("品牌判定依据", it) }
+                state.brandFeatureLabel?.let { MiuixDetailRow("品牌判定依据", it) }
                 MiuixDetailRow("离线降级", recognitionFallbackLabel(order))
             }
         }
@@ -211,9 +209,7 @@ fun MiuixOrderDetailContent(
 private fun MiuixOrderSummary(state: OrderDetailUiState, actions: OrderDetailActions) {
     val context = LocalContext.current
     val order = state.order
-    val customBitmap = remember(order.brandName) {
-        BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-    }
+    val customBitmap = rememberCustomBrandIcon(order.brandName, targetSize = 36.dp)
     val fallbackIcon = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
@@ -233,7 +229,7 @@ private fun MiuixOrderSummary(state: OrderDetailUiState, actions: OrderDetailAct
                 ) {
                     if (customBitmap != null) {
                         Image(
-                            bitmap = customBitmap.asImageBitmap(),
+                            bitmap = customBitmap,
                             contentDescription = order.brandName,
                             modifier = Modifier.size(36.dp),
                         )
@@ -418,19 +414,17 @@ private fun MiuixScreenshotSection(state: OrderDetailUiState, actions: OrderDeta
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val previewWidth = minOf(
-                maxWidth,
-                state.screenshotPreviewMaxHeight * state.screenshotAspectRatio,
-            )
-            val previewHeight = previewWidth / state.screenshotAspectRatio
+            // 等价于原 BoxWithConstraints 的 min(maxWidth, maxHeight * ratio)：
+            // widthIn 先把可用宽度压到「由预览最大高度反推的宽度上限」，aspectRatio 再按宽度定高。
+            val previewMaxWidth = state.screenshotPreviewMaxHeight * state.screenshotAspectRatio
             val shape = state.screenshotCornerPercents.toRoundedCornerShape()
             val imageModifier = Modifier
-                .width(previewWidth)
-                .height(previewHeight)
+                .widthIn(max = previewMaxWidth)
+                .aspectRatio(state.screenshotAspectRatio)
                 .clip(shape)
                 .clickable {
                     actions.performHaptic()

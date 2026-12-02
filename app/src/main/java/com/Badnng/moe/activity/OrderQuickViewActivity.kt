@@ -46,6 +46,8 @@ import com.Badnng.moe.helper.NotificationHelper
 import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.ui.screen.loadQrCode
+import com.Badnng.moe.ui.screen.peekQrCode
 import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
 import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import com.Badnng.moe.ui.theme.澎湃记Theme
@@ -256,13 +258,13 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
     } else {
         rememberExpressiveEffectsSpec<Float>()
     }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0.88f,
         animationSpec = scaleSpec,
         label = "scale"
     )
 
-    val alpha by animateFloatAsState(
+    val alpha = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0f,
         animationSpec = alphaSpec,
         label = "alpha"
@@ -285,7 +287,11 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
                 .widthIn(max = if (isLandscape) 600.dp else 450.dp)
                 .wrapContentHeight()
                 .padding(vertical = 24.dp)
-                .graphicsLayer(scaleX = scale, scaleY = scale, alpha = alpha)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -304,7 +310,11 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
                 .widthIn(max = if (isLandscape) 600.dp else 450.dp)
                 .wrapContentHeight()
                 .padding(vertical = 24.dp)
-                .graphicsLayer(scaleX = scale, scaleY = scale, alpha = alpha)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -545,35 +555,58 @@ private fun QrSectionTitle(order: OrderEntity, primaryColor: Color, isMiuix: Boo
     }
 }
 
+/** QuickView 固定 200px；尺寸与 RGB_565 配置和旧实现保持一致。 */
+private const val QUICK_VIEW_QR_SIZE = 200
+
+private sealed interface QuickViewQrState {
+    data class Ready(val bitmap: android.graphics.Bitmap) : QuickViewQrState
+    data object Loading : QuickViewQrState
+    data object Failed : QuickViewQrState
+}
+
 @Composable
 private fun QrContent(order: OrderEntity, qrBackgroundColor: Color, isMiuix: Boolean) {
     val context = LocalContext.current
-    if (!order.qrCodeData.isNullOrEmpty()) {
-        val qrBitmap = remember(order.qrCodeData) {
-            try {
-                val writer = com.google.zxing.qrcode.QRCodeWriter()
-                val bitMatrix = writer.encode(order.qrCodeData, com.google.zxing.BarcodeFormat.QR_CODE, 200, 200)
-                val width = bitMatrix.width
-                val height = bitMatrix.height
-                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.RGB_565)
-                for (x in 0 until width) {
-                    for (y in 0 until height) {
-                        bitmap.setPixel(x, y, if (bitMatrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-                    }
-                }
-                bitmap
-            } catch (e: Exception) { null }
-        }
-        if (qrBitmap != null) {
-            androidx.compose.foundation.Image(
-                bitmap = qrBitmap.asImageBitmap(),
-                contentDescription = "二维码",
-                modifier = Modifier.size(250.dp).clip(RoundedCornerShape(12.dp)).background(qrBackgroundColor)
+    val qrData = order.qrCodeData
+    if (!qrData.isNullOrEmpty()) {
+        // 首帧同步 peek 小容量 LRU：命中时第 0 帧直出，未命中先占位；
+        // 实际生成走 loadQrCode 内部的 Dispatchers.Default，主线程不跑 ZXing。
+        // 缓存 key 含尺寸，且只为当前点开的订单生成，不为列表全量订单预生成。
+        var qrState by remember(qrData) {
+            mutableStateOf(
+                peekQrCode(qrData, QUICK_VIEW_QR_SIZE)
+                    ?.let(QuickViewQrState::Ready)
+                    ?: QuickViewQrState.Loading
             )
-        } else {
-            Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-                if (isMiuix) MiuixText("二维码生成失败", color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
-                else Text("二维码生成失败", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        }
+        LaunchedEffect(qrData) {
+            qrState = loadQrCode(qrData, QUICK_VIEW_QR_SIZE)
+                ?.let(QuickViewQrState::Ready)
+                ?: QuickViewQrState.Failed
+        }
+        when (val state = qrState) {
+            is QuickViewQrState.Ready -> {
+                val imageBitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() }
+                androidx.compose.foundation.Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "二维码",
+                    modifier = Modifier.size(250.dp).clip(RoundedCornerShape(12.dp)).background(qrBackgroundColor)
+                )
+            }
+            QuickViewQrState.Loading -> {
+                // 与最终二维码同尺寸占位，生成完成时不产生布局跳动。
+                Box(
+                    modifier = Modifier
+                        .size(250.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(qrBackgroundColor)
+                )
+            }
+            QuickViewQrState.Failed -> {
+                Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    if (isMiuix) MiuixText("二维码生成失败", color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
+                    else Text("二维码生成失败", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
             }
         }
     } else if (ScreenshotStorage.exists(context, order.screenshotPath)) {

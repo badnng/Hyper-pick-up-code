@@ -26,6 +26,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,13 +43,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.privacy.PrivacyConsent
+import com.Badnng.moe.privacy.PrivacyPolicyDocument
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+private fun rememberPrivacyPolicyDocument(): PrivacyPolicyDocument {
+    val context = LocalContext.current
+    var document by remember(context) { mutableStateOf(PrivacyConsent.cachedPolicy()) }
+    // 宿主挂载后立刻在 IO 线程预热进程级缓存，不等待 show == true；
+    // 弹窗打开时 document 已就绪，正文在第 0 帧完整呈现。
+    LaunchedEffect(context) {
+        if (document == null) {
+            document = withContext(Dispatchers.IO) {
+                PrivacyConsent.loadPolicy(context)
+            }
+        }
+    }
+    return document ?: PrivacyPolicyDocument(content = "", isAvailable = false)
+}
 
 @Composable
 fun PrivacyConsentBottomSheet(
@@ -58,8 +79,7 @@ fun PrivacyConsentBottomSheet(
     onConfirm: () -> Unit,
     confirmLabel: String = "同意并启用",
 ) {
-    val context = LocalContext.current
-    val document = remember(context) { PrivacyConsent.loadPolicy(context) }
+    val document = rememberPrivacyPolicyDocument()
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val contentHeight = (configuration.screenHeightDp.dp * 0.66f)
@@ -82,7 +102,7 @@ fun PrivacyConsentBottomSheet(
     var showSheet by remember { mutableStateOf(show) }
     var confirmAfterDismiss by remember { mutableStateOf(false) }
 
-    androidx.compose.runtime.LaunchedEffect(show) {
+    SideEffect(show) {
         if (show) {
             showSheet = true
             confirmAfterDismiss = false
@@ -241,8 +261,7 @@ fun PrivacyPolicyBottomSheet(
     onAccept: () -> Unit,
     onRevoke: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val document = remember(context) { PrivacyConsent.loadPolicy(context) }
+    val document = rememberPrivacyPolicyDocument()
     val contentHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.68f)
         .coerceIn(360.dp, 620.dp)
 
@@ -353,7 +372,7 @@ private fun MiuixPrivacyPolicyBottomSheet(
     onRevoke: () -> Unit,
 ) {
     var showSheet by remember { mutableStateOf(show) }
-    androidx.compose.runtime.LaunchedEffect(show) {
+    SideEffect(show) {
         showSheet = show
     }
 
@@ -480,6 +499,7 @@ private fun PrivacyMarkdownContent(
         items(
             count = blocks.size,
             key = { index -> index },
+            contentType = { index -> blocks[index].kind },
         ) { index ->
             val block = blocks[index]
             when (block.kind) {
@@ -593,13 +613,16 @@ private fun PrivacyMarkdownContent(
     }
 }
 
-private fun parsePrivacyMarkdown(markdown: String): List<PrivacyMarkdownBlock> {
-    val heading = Regex("""^(#{1,6})\s+(.+)$""")
-    val bullet = Regex("""^[-*+]\s+(.+)$""")
-    val numbered = Regex("""^(\d+[.)])\s+(.+)$""")
-    val tableSeparator = Regex("""^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$""")
-    val urlPattern = Regex("""https?://[^\s）)>]+""")
+// 文档解析涉及逐行调用，正则必须上提到文件级，避免每次重组/逐行分配。
+private val privacyHeadingRegex = Regex("""^(#{1,6})\s+(.+)$""")
+private val privacyBulletRegex = Regex("""^[-*+]\s+(.+)$""")
+private val privacyNumberedRegex = Regex("""^(\d+[.)])\s+(.+)$""")
+private val privacyTableSeparatorRegex = Regex("""^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$""")
+private val privacyUrlRegex = Regex("""https?://[^\s）)>]+""")
+private val privacyMarkdownLinkRegex = Regex("""\[([^]]+)]\((https?://[^)]+)\)""")
+private val privacyAngleLinkRegex = Regex("""<(https?://[^>]+)>""")
 
+private fun parsePrivacyMarkdown(markdown: String): List<PrivacyMarkdownBlock> {
     return markdown.lineSequence().mapNotNull { sourceLine ->
         val trimmed = sourceLine.trim()
         if (trimmed.isEmpty()) {
@@ -608,11 +631,11 @@ private fun parsePrivacyMarkdown(markdown: String): List<PrivacyMarkdownBlock> {
         if (trimmed == "---") {
             return@mapNotNull PrivacyMarkdownBlock(PrivacyMarkdownKind.Rule)
         }
-        if (tableSeparator.matches(trimmed)) return@mapNotNull null
+        if (privacyTableSeparatorRegex.matches(trimmed)) return@mapNotNull null
 
-        val headingMatch = heading.matchEntire(trimmed)
-        val bulletMatch = bullet.matchEntire(trimmed)
-        val numberedMatch = numbered.matchEntire(trimmed)
+        val headingMatch = privacyHeadingRegex.matchEntire(trimmed)
+        val bulletMatch = privacyBulletRegex.matchEntire(trimmed)
+        val numberedMatch = privacyNumberedRegex.matchEntire(trimmed)
         val startsStrong = trimmed.startsWith("**") || trimmed.startsWith("__")
         val kind: PrivacyMarkdownKind
         val rawText: String
@@ -653,16 +676,14 @@ private fun parsePrivacyMarkdown(markdown: String): List<PrivacyMarkdownBlock> {
             kind = kind,
             text = text,
             strong = startsStrong,
-            url = urlPattern.find(text)?.value,
+            url = privacyUrlRegex.find(text)?.value,
         )
     }.toList()
 }
 
 private fun cleanPrivacyMarkdownInline(source: String): String {
-    val markdownLink = Regex("""\[([^]]+)]\((https?://[^)]+)\)""")
-    val angleLink = Regex("""<(https?://[^>]+)>""")
-    return angleLink.replace(
-        markdownLink.replace(source) { match ->
+    return privacyAngleLinkRegex.replace(
+        privacyMarkdownLinkRegex.replace(source) { match ->
             "${match.groupValues[1]}（${match.groupValues[2]}）"
         },
     ) { match -> match.groupValues[1] }

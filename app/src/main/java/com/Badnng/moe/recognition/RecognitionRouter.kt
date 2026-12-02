@@ -42,9 +42,13 @@ class RecognitionRouter(context: Context) {
         sourceApp: String? = null,
         sourcePackage: String? = null,
         trigger: RecognitionTrigger = RecognitionTrigger.IMPORTED_IMAGE,
-    ): RoutedRecognitionResult = BrandFeatureRecognition.apply(
-        appContext, recognizeImageInternal(bitmap, sourceApp, sourcePackage, trigger),
-    )
+    ): RoutedRecognitionResult = withContext(Dispatchers.Default) {
+        // 图片识别的规则匹配、词汇两步引擎与 PaddleOCR 推理都是 CPU 密集段，
+        // 统一在 Default 执行；条码扫描内部仍按 ML Kit 要求切 Main。
+        BrandFeatureRecognition.apply(
+            appContext, recognizeImageInternal(bitmap, sourceApp, sourcePackage, trigger),
+        )
+    }
 
     private suspend fun recognizeImageInternal(
         bitmap: Bitmap,

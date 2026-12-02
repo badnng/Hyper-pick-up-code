@@ -9,12 +9,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -88,6 +88,8 @@ import com.Badnng.moe.helper.GroupScreenshotPaths
 import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ui.component.ScreenshotCornerPercents
 import com.Badnng.moe.ui.component.formatOrderTime
+import com.Badnng.moe.ui.component.rememberCustomBrandIcon
+import com.Badnng.moe.ui.component.rememberScreenshotAspectRatio
 import com.Badnng.moe.ui.component.toRoundedCornerShape
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -123,6 +125,9 @@ fun GroupDetailScreen(
     val screenshotPaths = remember(context, group.screenshotPath, group.screenshotPathsJson, orders) {
         GroupScreenshotPaths.all(group, orders)
             .filter { ScreenshotStorage.exists(context, it) }
+    }
+    LaunchedEffect(screenshotPaths) {
+        ScreenshotStorage.prefetchDecodedBounds(context, screenshotPaths)
     }
     var fullScreenImagePath by remember(group.id) { mutableStateOf<String?>(null) }
     var originalExpanded by remember(group.id) { mutableStateOf(false) }
@@ -328,28 +333,24 @@ private fun Md3eGroupScreenshot(
     onClick: () -> Unit,
     onShare: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val ratio = remember(context, path) {
-        ScreenshotStorage.decodeBounds(context, path)
-            ?.let { (width, height) -> width.toFloat() / height.coerceAtLeast(1) }
-            ?: (4f / 3f)
-    }
+    val ratio = rememberScreenshotAspectRatio(path)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            val previewWidth = minOf(maxWidth, maxHeight * ratio)
+            // 等价于原 BoxWithConstraints 的 min(maxWidth, maxHeight * ratio)：
+            // widthIn 先把可用宽度压到「由预览最大高度反推的宽度上限」，aspectRatio 再按宽度定高。
             AsyncImage(
                 model = ScreenshotStorage.imageModel(path),
                 contentDescription = "组来源截图，点击查看大图",
                 modifier = Modifier
-                    .width(previewWidth)
-                    .height(previewWidth / ratio)
+                    .widthIn(max = maxHeight * ratio)
+                    .aspectRatio(ratio)
                     .clip(corners.toRoundedCornerShape())
                     .clickable(onClick = onClick),
                 contentScale = ContentScale.Fit,
@@ -382,9 +383,7 @@ private fun Md3eGroupSummary(
     progress: Float,
 ) {
     val context = LocalContext.current
-    val customIcon = remember(group.brandName) {
-        BrandIconResolver.resolveCustomIconBitmap(context, group.brandName)
-    }
+    val customIcon = rememberCustomBrandIcon(group.brandName, targetSize = 44.dp)
     val fallbackIcon = remember(group.brandName, group.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, group.brandName, group.orderType)
     }
@@ -396,7 +395,7 @@ private fun Md3eGroupSummary(
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (customIcon != null) {
-                    Image(customIcon.asImageBitmap(), null, modifier = Modifier.size(44.dp))
+                    Image(customIcon, null, modifier = Modifier.size(44.dp))
                 } else {
                     Image(painterResource(fallbackIcon), null, modifier = Modifier.size(44.dp))
                 }
@@ -449,9 +448,7 @@ private fun Md3eGroupOrderItem(
     onMarkCompleted: () -> Unit,
 ) {
     val context = LocalContext.current
-    val customIcon = remember(order.brandName) {
-        BrandIconResolver.resolveCustomIconBitmap(context, order.brandName)
-    }
+    val customIcon = rememberCustomBrandIcon(order.brandName, targetSize = 38.dp)
     val fallbackIcon = remember(order.brandName, order.orderType) {
         BrandIconResolver.resolveBuiltinFallbackResId(context, order.brandName, order.orderType)
     }
@@ -466,7 +463,7 @@ private fun Md3eGroupOrderItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (customIcon != null) {
-                Image(customIcon.asImageBitmap(), null, modifier = Modifier.size(38.dp))
+                Image(customIcon, null, modifier = Modifier.size(38.dp))
             } else {
                 Image(painterResource(fallbackIcon), null, modifier = Modifier.size(38.dp))
             }

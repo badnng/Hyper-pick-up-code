@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,15 +56,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp as lerpOffset
@@ -74,14 +73,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -89,9 +89,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Badnng.moe.helper.AppLogger
@@ -234,7 +233,7 @@ private data class CylinderStatisticItem(
     val color: Color,
 )
 
-private data class CylinderSegment(
+internal data class CylinderSegment(
     val index: Int,
     val top: Float,
     val bottom: Float,
@@ -243,22 +242,37 @@ private data class CylinderSegment(
         get() = (top + bottom) / 2f
 }
 
-private data class CylinderGeometry(
+/**
+ * 与填充进度无关的静态布局：只由 items 权重、容器尺寸与 density 决定。
+ * 绘制、手势命中和数值测试都从这里出发，保证三者 100% 同源。
+ */
+internal data class CylinderStaticLayout(
     val left: Float,
-    val right: Float,
     val width: Float,
-    val segments: List<CylinderSegment>,
+    val top: Float,
+    val bottom: Float,
+    val fullHeight: Float,
+    val collapsedSliceHeight: Float,
+    val activeIndices: List<Int>,
+    val targetHeights: List<Float>,
+    val minimumSegmentHeight: Float,
+    val itemCount: Int,
 ) {
-    val top: Float
-        get() = segments.firstOrNull()?.top ?: 0f
-
-    val bottom: Float
-        get() = segments.lastOrNull()?.bottom ?: 0f
-
-    fun segmentIndexAt(y: Float): Int? = segments
-        .firstOrNull { y in it.top..it.bottom }
-        ?.index
+    val right: Float
+        get() = left + width
 }
+
+/** 圆柱组件在布局期需要的全部尺寸，全部由 [computeCylinderChartLayout] 纯函数算出。 */
+internal data class CylinderChartLayout(
+    val staticLayout: CylinderStaticLayout,
+    val ellipseHeight: Float,
+    val cylinderTop: Float,
+    val cylinderBodyHeight: Float,
+    val legendLeftPx: Float,
+    val legendTopPx: Float,
+    val legendWidthPx: Float,
+    val legendHeightPx: Float,
+)
 
 private enum class CylinderGestureAxis {
     UNDECIDED,
@@ -615,14 +629,12 @@ private fun StorageCylinderChart(
     onSelectItem: (StorageItemId?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
+    val localDensity = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    var chartSize by remember { mutableStateOf(IntSize.Zero) }
-    var chartOrigin by remember { mutableStateOf(Offset.Zero) }
-    val legendCenters = remember(items) { mutableStateMapOf<Int, Offset>() }
     val lineProgress = remember { Animatable(0f) }
 
-    val fillProgress by animateFloatAsState(
+    // 只把 State 交给 Draw 与手势回调读取，组合期不解包、也不作为 remember key。
+    val fillProgressState = animateFloatAsState(
         targetValue = if (isLoading) 0f else 1f,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 240f),
         label = "storageCylinderFill",
@@ -631,51 +643,33 @@ private fun StorageCylinderChart(
     val selectedIndex = remember(items, selectedItemId) {
         if (selectedItemId == null) -1 else items.indexOfFirst { it.id == selectedItemId }
     }
+    val latestSelectedIndex = rememberUpdatedState(selectedIndex)
 
-    val groupWidthPx = min(
-        chartSize.width * CHART_GROUP_WIDTH_RATIO,
-        chartSize.height * CHART_GROUP_HEIGHT_RATIO,
-    ).coerceAtLeast(1f)
-    val cylinderWidthPx = groupWidthPx * CYLINDER_WIDTH_SHARE
-    val legendGapPx = groupWidthPx * LEGEND_GAP_SHARE
-    val legendWidthPx = groupWidthPx * LEGEND_WIDTH_SHARE
-    val legendWidth = with(density) { legendWidthPx.toDp() }
-    val groupLeftPx = ((chartSize.width - groupWidthPx) / 2f).coerceAtLeast(0f)
-    val ellipseHeightPx = cylinderWidthPx * ELLIPSE_HEIGHT_RATIO
-    val cylinderBodyHeight = (
-        chartSize.height.toFloat() - ellipseHeightPx - with(density) { 8.dp.toPx() }
-    ).coerceAtLeast(items.size.toFloat())
-    val cylinderTop = ((chartSize.height - cylinderBodyHeight) / 2f).coerceAtLeast(ellipseHeightPx / 2f)
-    val legendTopPx = (cylinderTop - ellipseHeightPx / 2f).coerceAtLeast(0f)
-
-    // 计算圆柱几何：加载中时各色层以薄圆盘堆叠在圆柱底部，加载完成后平滑升起填满柱体
-    val geometry = remember(items, chartSize, density, fillProgress) {
-        calculateCylinderGeometry(
-            items = items,
-            size = chartSize,
-            cylinderLeft = groupLeftPx,
-            cylinderWidth = cylinderWidthPx,
-            top = cylinderTop,
-            bottomInset = (chartSize.height - cylinderTop - cylinderBodyHeight).coerceAtLeast(0f),
-            fillProgress = fillProgress,
-        )
-    }
-
-    val itemAlphas = items.mapIndexed { index, item ->
+    val itemAlphaStates = items.mapIndexed { index, item ->
         key(item.id?.name ?: "placeholder_$index") {
             animateFloatAsState(
-                targetValue = if (selectedIndex < 0 || selectedIndex == index) {
-                    1f
-                } else if (darkSurface) {
-                    0.20f
-                } else {
-                    0.15f
+                targetValue = when {
+                    selectedIndex < 0 || selectedIndex == index -> 1f
+                    darkSurface -> 0.20f
+                    else -> 0.15f
                 },
                 animationSpec = tween(durationMillis = 150),
                 label = "storageCylinderAlpha",
-            ).value
+            )
         }
     }
+
+    val weights = remember(items) { items.map { it.weight } }
+    val latestItems = rememberUpdatedState(items)
+    val latestWeights = rememberUpdatedState(weights)
+    val latestSelectedItemId = rememberUpdatedState(selectedItemId)
+    val latestOnSelectItem = rememberUpdatedState(onSelectItem)
+    val latestIsLoading = rememberUpdatedState(isLoading)
+
+    // 布局阶段写入的普通持有者：不是 Compose State，避免 Layout → Composition 反向写。
+    // 只保存 LayoutCoordinates，相对坐标在 Draw 期用 localPositionOf 现算，随滚动/位移始终同源。
+    val chartCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val legendCoordinates = remember(items.map { it.id }) { HashMap<Int, LayoutCoordinates>() }
 
     LaunchedEffect(selectedIndex) {
         if (selectedIndex < 0) {
@@ -688,419 +682,630 @@ private fun StorageCylinderChart(
 
     val shellColor = if (darkSurface) CYLINDER_SHELL_DARK else CYLINDER_SHELL_LIGHT
 
-    Box(
-        modifier = modifier
-            .onSizeChanged { chartSize = it }
-            .onGloballyPositioned { chartOrigin = it.positionInRoot() },
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(items, geometry, selectedItemId, isLoading) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (isLoading) return@awaitEachGesture
-                        val capRadius = geometry.width * 0.11f
-                        val startedInCylinder =
-                            down.position.x in geometry.left..geometry.right &&
-                                down.position.y in
-                                (geometry.top - capRadius)..(geometry.bottom + capRadius)
-                        if (!startedInCylinder) {
-                            if (selectedItemId != null) {
-                                val up = awaitPointerEvent()
-                                if (up.changes.none { it.pressed }) {
-                                    onSelectItem(null)
-                                }
-                            }
-                            return@awaitEachGesture
-                        }
-
-                        val initialIndex = geometry.segmentIndexAt(
-                            down.position.y.coerceIn(geometry.top, geometry.bottom),
+    Layout(
+        modifier = modifier,
+        content = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPlaced { chartCoordinates[0] = it }
+                    .drawWithCache {
+                        val chart = computeCylinderChartLayout(
+                            widthPx = size.width.roundToInt(),
+                            heightPx = size.height.roundToInt(),
+                            density = density,
+                            weights = weights,
                         )
-                        val initialId = initialIndex?.let { items.getOrNull(it)?.id }
-                        if (initialId == null) return@awaitEachGesture
+                        val staticLayout = chart.staticLayout
+                        val left = staticLayout.left
+                        val right = staticLayout.right
+                        val ellipseHeight = chart.ellipseHeight
+                        val curveDepth = ellipseHeight / 2f
+                        val centerX = left + staticLayout.width / 2f
+                        val radiusX = staticLayout.width / 2f
+                        val leftLighten = if (darkSurface) 0.04f else 0.05f
+                        val rightDarken = if (darkSurface) 0.08f else 0.06f
+                        val capDarken = if (darkSurface) 0.10f else 0.07f
+                        val shellBrush = Brush.horizontalGradient(
+                            colors = listOf(
+                                lerp(shellColor, Color.White, if (darkSurface) 0.04f else 0.45f),
+                                lerp(shellColor, Color.White, if (darkSurface) 0.02f else 0.28f),
+                                shellColor,
+                                lerp(shellColor, Color.Black, if (darkSurface) 0.10f else 0.04f),
+                                lerp(shellColor, Color.Black, if (darkSurface) 0.16f else 0.07f),
+                            ),
+                            startX = left,
+                            endX = right,
+                        )
+                        val shellTopBrush = Brush.horizontalGradient(
+                            colors = listOf(
+                                lerp(shellColor, Color.White, if (darkSurface) 0.03f else 0.35f),
+                                shellColor,
+                                lerp(shellColor, Color.Black, if (darkSurface) 0.08f else 0.04f),
+                            ),
+                            startX = left,
+                            endX = right,
+                        )
+                        // 渐变只存不透明颜色；透明度在 drawPath/drawOval 的 alpha 参数里乘入，
+                        // SrcOver 下与旧实现 copy(alpha = ...) 数学等价。
+                        val bodyBrushes = items.map { item ->
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    lerp(item.color, Color.White, leftLighten),
+                                    lerp(item.color, Color.White, leftLighten * 0.55f),
+                                    item.color,
+                                    lerp(item.color, Color.Black, rightDarken * 0.45f),
+                                    lerp(item.color, Color.Black, rightDarken),
+                                ),
+                                startX = left,
+                                endX = right,
+                            )
+                        }
+                        val capBrushes = items.map { item ->
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    lerp(item.color, Color.Black, capDarken * 0.55f),
+                                    lerp(item.color, Color.Black, capDarken * 0.72f),
+                                    lerp(item.color, Color.Black, capDarken),
+                                ),
+                                startX = left,
+                                endX = right,
+                            )
+                        }
+                        val elbowInsetPx = 20.dp.toPx()
+                        val elbowMinGapPx = 8.dp.toPx()
+                        val lineWidthPx = 1.5.dp.toPx()
+                        val slicePath = Path()
 
-                        var currentId = initialId
-                        var accumulatedDrag = Offset.Zero
-                        var gestureAxis = CylinderGestureAxis.UNDECIDED
-                        var draggedVertically = false
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            accumulatedDrag += change.position - change.previousPosition
-                            if (gestureAxis == CylinderGestureAxis.UNDECIDED &&
-                                maxOf(abs(accumulatedDrag.x), abs(accumulatedDrag.y)) >
-                                viewConfiguration.touchSlop
-                            ) {
-                                gestureAxis = if (abs(accumulatedDrag.y) > abs(accumulatedDrag.x)) {
-                                    CylinderGestureAxis.VERTICAL
-                                } else {
-                                    CylinderGestureAxis.HORIZONTAL
-                                }
-                            }
-                            when (gestureAxis) {
-                                CylinderGestureAxis.VERTICAL -> {
-                                    draggedVertically = true
-                                    val hitIdx = geometry.segmentIndexAt(
-                                        change.position.y.coerceIn(geometry.top, geometry.bottom),
-                                    )
-                                    val hitId = hitIdx?.let { items.getOrNull(it)?.id }
-                                    if (hitId != null && hitId != currentId) {
-                                        currentId = hitId
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    onSelectItem(currentId)
-                                    change.consume()
-                                }
-                                CylinderGestureAxis.HORIZONTAL -> break
-                                CylinderGestureAxis.UNDECIDED -> Unit
-                            }
+                        fun buildSlicePath(topY: Float, bottomY: Float) {
+                            slicePath.rewind()
+                            slicePath.moveTo(left, topY)
+                            slicePath.lineTo(left, bottomY)
+                            slicePath.cubicTo(
+                                left,
+                                bottomY + ELLIPSE_CONTROL_POINT * curveDepth,
+                                centerX - ELLIPSE_CONTROL_POINT * radiusX,
+                                bottomY + curveDepth,
+                                centerX,
+                                bottomY + curveDepth,
+                            )
+                            slicePath.cubicTo(
+                                centerX + ELLIPSE_CONTROL_POINT * radiusX,
+                                bottomY + curveDepth,
+                                right,
+                                bottomY + ELLIPSE_CONTROL_POINT * curveDepth,
+                                right,
+                                bottomY,
+                            )
+                            slicePath.lineTo(right, topY)
+                            slicePath.cubicTo(
+                                right,
+                                topY + ELLIPSE_CONTROL_POINT * curveDepth,
+                                centerX + ELLIPSE_CONTROL_POINT * radiusX,
+                                topY + curveDepth,
+                                centerX,
+                                topY + curveDepth,
+                            )
+                            slicePath.cubicTo(
+                                centerX - ELLIPSE_CONTROL_POINT * radiusX,
+                                topY + curveDepth,
+                                left,
+                                topY + ELLIPSE_CONTROL_POINT * curveDepth,
+                                left,
+                                topY,
+                            )
+                            slicePath.close()
                         }
 
-                        if (!draggedVertically && gestureAxis == CylinderGestureAxis.UNDECIDED) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectItem(if (selectedItemId == initialId) null else initialId)
+                        onDrawBehind {
+                            if (staticLayout.width <= 1f) return@onDrawBehind
+                            val fillProgress = fillProgressState.value.coerceIn(0f, 1f)
+                            val segments = computeSegmentBounds(staticLayout, fillProgress)
+                            if (segments.isEmpty()) return@onDrawBehind
+
+                            // 1. 圆柱浅灰玻璃外柱壳（HyperOS 存储空间扫描态 / 空闲区底座）
+                            val shellBottom = chart.cylinderTop + chart.cylinderBodyHeight
+                            val topColoredY = segments.first().top
+                            if (topColoredY > chart.cylinderTop + 0.5f) {
+                                buildSlicePath(chart.cylinderTop, shellBottom)
+                                drawPath(path = slicePath, brush = shellBrush)
+                                drawOval(
+                                    brush = shellTopBrush,
+                                    topLeft = Offset(left, chart.cylinderTop - ellipseHeight / 2f),
+                                    size = Size(staticLayout.width, ellipseHeight),
+                                )
+                            }
+
+                            // 2. 自底向上绘制各分类彩色圆柱段，并在最顶段绘制椭圆顶盖
+                            val topSegmentIndex = segments.first().index
+                            for (segmentPos in segments.indices.reversed()) {
+                                val segment = segments[segmentPos]
+                                val itemAlpha = itemAlphaStates[segment.index].value
+                                buildSlicePath(segment.top, segment.bottom)
+                                drawPath(
+                                    path = slicePath,
+                                    brush = bodyBrushes[segment.index],
+                                    alpha = itemAlpha,
+                                )
+                                if (segment.index == topSegmentIndex) {
+                                    drawOval(
+                                        brush = capBrushes[segment.index],
+                                        topLeft = Offset(left, segment.top - ellipseHeight / 2f),
+                                        size = Size(staticLayout.width, ellipseHeight),
+                                        alpha = itemAlpha,
+                                    )
+                                }
+                            }
+
+                            // 3. 选中时绘制折线引导线：圆柱右缘中点 -> 折点 -> 图例圆点
+                            val currentSelectedIndex = latestSelectedIndex.value
+                            val selectedSegment = segments.firstOrNull { it.index == currentSelectedIndex }
+                            val chartCoords = chartCoordinates[0]
+                            val legendCoords = legendCoordinates[currentSelectedIndex]
+                            val legendCenter = if (chartCoords != null &&
+                                legendCoords != null &&
+                                chartCoords.isAttached &&
+                                legendCoords.isAttached
+                            ) {
+                                // 同一坐标树内现算相对圆柱左上角的圆点中心。
+                                chartCoords.localPositionOf(legendCoords, Offset.Zero) + Offset(
+                                    legendCoords.size.width / 2f,
+                                    legendCoords.size.height / 2f,
+                                )
+                            } else {
+                                null
+                            }
+                            val lineAlpha = lineProgress.value
+                            if (selectedSegment != null && legendCenter != null && lineAlpha > 0f) {
+                                val accentColor = items[currentSelectedIndex].color
+                                val start = Offset(staticLayout.right, selectedSegment.centerY)
+                                val elbow = Offset(
+                                    x = (legendCenter.x - elbowInsetPx)
+                                        .coerceAtLeast(start.x + elbowMinGapPx),
+                                    y = legendCenter.y,
+                                )
+                                val diagonalProgress = (lineAlpha / 0.72f).coerceIn(0f, 1f)
+                                val horizontalProgress =
+                                    ((lineAlpha - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                                val diagonalEnd = lerpOffset(start, elbow, diagonalProgress)
+                                drawLine(
+                                    color = accentColor,
+                                    start = start,
+                                    end = diagonalEnd,
+                                    strokeWidth = lineWidthPx,
+                                    cap = StrokeCap.Round,
+                                )
+                                if (diagonalProgress >= 1f) {
+                                    drawLine(
+                                        color = accentColor,
+                                        start = elbow,
+                                        end = lerpOffset(elbow, legendCenter, horizontalProgress),
+                                        strokeWidth = lineWidthPx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            }
                         }
                     }
-                },
-        ) {
-            if (geometry.width <= 1f) return@Canvas
-            val ellipseHeight = geometry.width * ELLIPSE_HEIGHT_RATIO
-            val leftLighten = if (darkSurface) 0.04f else 0.05f
-            val rightDarken = if (darkSurface) 0.08f else 0.06f
-            val capDarken = if (darkSurface) 0.10f else 0.07f
-            val curveDepth = ellipseHeight / 2f
-            val centerX = (geometry.left + geometry.right) / 2f
-            val radiusX = geometry.width / 2f
-
-            fun buildCylinderSlicePath(topY: Float, bottomY: Float): Path = Path().apply {
-                moveTo(geometry.left, topY)
-                lineTo(geometry.left, bottomY)
-                cubicTo(
-                    geometry.left,
-                    bottomY + ELLIPSE_CONTROL_POINT * curveDepth,
-                    centerX - ELLIPSE_CONTROL_POINT * radiusX,
-                    bottomY + curveDepth,
-                    centerX,
-                    bottomY + curveDepth,
-                )
-                cubicTo(
-                    centerX + ELLIPSE_CONTROL_POINT * radiusX,
-                    bottomY + curveDepth,
-                    geometry.right,
-                    bottomY + ELLIPSE_CONTROL_POINT * curveDepth,
-                    geometry.right,
-                    bottomY,
-                )
-                lineTo(geometry.right, topY)
-                cubicTo(
-                    geometry.right,
-                    topY + ELLIPSE_CONTROL_POINT * curveDepth,
-                    centerX + ELLIPSE_CONTROL_POINT * radiusX,
-                    topY + curveDepth,
-                    centerX,
-                    topY + curveDepth,
-                )
-                cubicTo(
-                    centerX - ELLIPSE_CONTROL_POINT * radiusX,
-                    topY + curveDepth,
-                    geometry.left,
-                    topY + ELLIPSE_CONTROL_POINT * curveDepth,
-                    geometry.left,
-                    topY,
-                )
-                close()
-            }
-
-            // 1. 圆柱浅灰玻璃外柱壳（HyperOS 存储空间扫描态 / 空闲区底座）
-            val shellBottom = cylinderTop + cylinderBodyHeight
-            val topColoredY = geometry.segments.firstOrNull()?.top ?: shellBottom
-            if (topColoredY > cylinderTop + 0.5f) {
-                drawPath(
-                    path = buildCylinderSlicePath(cylinderTop, shellBottom),
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            lerp(shellColor, Color.White, if (darkSurface) 0.04f else 0.45f),
-                            lerp(shellColor, Color.White, if (darkSurface) 0.02f else 0.28f),
-                            shellColor,
-                            lerp(shellColor, Color.Black, if (darkSurface) 0.10f else 0.04f),
-                            lerp(shellColor, Color.Black, if (darkSurface) 0.16f else 0.07f),
-                        ),
-                        startX = geometry.left,
-                        endX = geometry.right,
-                    ),
-                )
-                drawOval(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            lerp(shellColor, Color.White, if (darkSurface) 0.03f else 0.35f),
-                            shellColor,
-                            lerp(shellColor, Color.Black, if (darkSurface) 0.08f else 0.04f),
-                        ),
-                        startX = geometry.left,
-                        endX = geometry.right,
-                    ),
-                    topLeft = Offset(geometry.left, cylinderTop - ellipseHeight / 2f),
-                    size = Size(geometry.width, ellipseHeight),
-                )
-            }
-
-            // 2. 自底向上绘制各分类彩色圆柱段，并在最顶段绘制椭圆顶盖
-            val topSegmentIndex = geometry.segments.firstOrNull()?.index
-            geometry.segments.asReversed().forEach { segment ->
-                val item = items[segment.index]
-                val alpha = itemAlphas[segment.index]
-                drawPath(
-                    path = buildCylinderSlicePath(segment.top, segment.bottom),
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            lerp(item.color, Color.White, leftLighten).copy(alpha = alpha),
-                            lerp(item.color, Color.White, leftLighten * 0.55f).copy(alpha = alpha),
-                            item.color.copy(alpha = alpha),
-                            lerp(item.color, Color.Black, rightDarken * 0.45f).copy(alpha = alpha),
-                            lerp(item.color, Color.Black, rightDarken).copy(alpha = alpha),
-                        ),
-                        startX = geometry.left,
-                        endX = geometry.right,
-                    ),
-                )
-                if (segment.index == topSegmentIndex) {
-                    drawOval(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                lerp(item.color, Color.Black, capDarken * 0.55f).copy(alpha = alpha),
-                                lerp(item.color, Color.Black, capDarken * 0.72f).copy(alpha = alpha),
-                                lerp(item.color, Color.Black, capDarken).copy(alpha = alpha),
-                            ),
-                            startX = geometry.left,
-                            endX = geometry.right,
-                        ),
-                        topLeft = Offset(geometry.left, segment.top - ellipseHeight / 2f),
-                        size = Size(geometry.width, ellipseHeight),
-                    )
-                }
-            }
-
-            // 3. 选中时绘制折线引导线：圆柱右缘中点 -> 折点 -> 图例圆点
-            val selectedSegment = geometry.segments.firstOrNull { it.index == selectedIndex }
-            val legendCenter = legendCenters[selectedIndex]
-            if (selectedSegment != null && legendCenter != null && lineProgress.value > 0f) {
-                val accentColor = items[selectedIndex].color
-                val start = Offset(geometry.right, selectedSegment.centerY)
-                val end = legendCenter
-                val elbow = Offset(
-                    x = (end.x - 20.dp.toPx()).coerceAtLeast(start.x + 8.dp.toPx()),
-                    y = end.y,
-                )
-                val diagonalProgress = (lineProgress.value / 0.72f).coerceIn(0f, 1f)
-                val horizontalProgress = ((lineProgress.value - 0.72f) / 0.28f).coerceIn(0f, 1f)
-                val diagonalEnd = lerpOffset(start, elbow, diagonalProgress)
-                drawLine(
-                    color = accentColor,
-                    start = start,
-                    end = diagonalEnd,
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                if (diagonalProgress >= 1f) {
-                    drawLine(
-                        color = accentColor,
-                        start = elbow,
-                        end = lerpOffset(elbow, end, horizontalProgress),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset {
-                    IntOffset(
-                        x = (groupLeftPx + cylinderWidthPx + legendGapPx).roundToInt(),
-                        y = legendTopPx.roundToInt(),
-                    )
-                }
-                .width(legendWidth)
-                .height(with(density) { (cylinderBodyHeight + ellipseHeightPx).toDp() }),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            items.forEachIndexed { index, item ->
-                val isItemBusy = isLoading ||
-                    (isCleaningAll && item.weight > 0L && item.id != StorageItemId.App && item.id != StorageItemId.RetainedData) ||
-                    (cleaningCategory != null && cleaningCategory.itemId == item.id)
-                val canFocus = !isLoading && item.weight > 0L && item.id != null
-                val itemDescription = "${item.label}, ${item.valueText}"
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(
-                            enabled = canFocus,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectItem(if (selectedItemId == item.id) null else item.id)
-                        }
-                        .alpha(itemAlphas[index])
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = itemDescription
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .onGloballyPositioned { coordinates ->
-                                        val position = coordinates.positionInRoot() - chartOrigin
-                                        legendCenters[index] = position + Offset(
-                                            coordinates.size.width / 2f,
-                                            coordinates.size.height / 2f,
-                                        )
+                    .pointerInput(Unit) {
+                        val pointerDensity = density
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (latestIsLoading.value) return@awaitEachGesture
+                            val gestureItems = latestItems.value
+                            val chart = computeCylinderChartLayout(
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                density = pointerDensity,
+                                weights = latestWeights.value,
+                            )
+                            val staticLayout = chart.staticLayout
+                            val fillProgress = fillProgressState.value.coerceIn(0f, 1f)
+                            val segments = computeSegmentBounds(staticLayout, fillProgress)
+                            if (segments.isEmpty()) return@awaitEachGesture
+                            val touchTop = segments.first().top
+                            val touchBottom = segments.last().bottom
+                            val capRadius = staticLayout.width * 0.11f
+                            val startedInCylinder =
+                                down.position.x in staticLayout.left..staticLayout.right &&
+                                    down.position.y in
+                                    (touchTop - capRadius)..(touchBottom + capRadius)
+                            if (!startedInCylinder) {
+                                if (latestSelectedItemId.value != null) {
+                                    val up = awaitPointerEvent()
+                                    if (up.changes.none { it.pressed }) {
+                                        latestOnSelectItem.value(null)
                                     }
-                                    .background(item.color, CircleShape),
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            val initialIndex = hitTestSegment(
+                                staticLayout,
+                                fillProgress,
+                                down.position.y.coerceIn(touchTop, touchBottom),
                             )
-                            Spacer(modifier = Modifier.width(7.dp))
-                            StorageText(
-                                text = item.label,
-                                isMiuix = isMiuix,
-                                secondary = true,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                            )
-                            if (item.percentText.isNotEmpty()) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                StorageText(
-                                    text = item.percentText,
-                                    isMiuix = isMiuix,
-                                    secondary = true,
-                                    fontSize = 11.sp,
+                            val initialId = initialIndex?.let { gestureItems.getOrNull(it)?.id }
+                            if (initialId == null) return@awaitEachGesture
+
+                            var currentId = initialId
+                            var accumulatedDrag = Offset.Zero
+                            var gestureAxis = CylinderGestureAxis.UNDECIDED
+                            var draggedVertically = false
+
+                            while (true) {
+                                if (latestIsLoading.value) break
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                accumulatedDrag += change.position - change.previousPosition
+                                if (gestureAxis == CylinderGestureAxis.UNDECIDED &&
+                                    maxOf(abs(accumulatedDrag.x), abs(accumulatedDrag.y)) >
+                                    viewConfiguration.touchSlop
+                                ) {
+                                    gestureAxis = if (abs(accumulatedDrag.y) > abs(accumulatedDrag.x)) {
+                                        CylinderGestureAxis.VERTICAL
+                                    } else {
+                                        CylinderGestureAxis.HORIZONTAL
+                                    }
+                                }
+                                when (gestureAxis) {
+                                    CylinderGestureAxis.VERTICAL -> {
+                                        val firstVertical = !draggedVertically
+                                        draggedVertically = true
+                                        val currentProgress =
+                                            fillProgressState.value.coerceIn(0f, 1f)
+                                        val currentSegments = computeSegmentBounds(
+                                            staticLayout,
+                                            currentProgress,
+                                        )
+                                        if (currentSegments.isEmpty()) break
+                                        val currentTop = currentSegments.first().top
+                                        val currentBottom = currentSegments.last().bottom
+                                        val hitIdx = hitTestSegment(
+                                            staticLayout,
+                                            currentProgress,
+                                            change.position.y.coerceIn(currentTop, currentBottom),
+                                        )
+                                        val hitId = hitIdx?.let { gestureItems.getOrNull(it)?.id }
+                                        if (hitId != null && hitId != currentId) {
+                                            currentId = hitId
+                                            haptic.performHapticFeedback(
+                                                HapticFeedbackType.TextHandleMove,
+                                            )
+                                            latestOnSelectItem.value(currentId)
+                                        } else if (firstVertical) {
+                                            // 首次进入 VERTICAL 时同步一次当前段，避免同值重复写入。
+                                            latestOnSelectItem.value(currentId)
+                                        }
+                                        change.consume()
+                                    }
+                                    CylinderGestureAxis.HORIZONTAL -> break
+                                    CylinderGestureAxis.UNDECIDED -> Unit
+                                }
+                            }
+
+                            if (!draggedVertically && gestureAxis == CylinderGestureAxis.UNDECIDED) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestOnSelectItem.value(
+                                    if (latestSelectedItemId.value == initialId) null else initialId,
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        StorageText(
-                            text = item.valueText,
-                            isMiuix = isMiuix,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 15.dp),
-                            maxLines = 1,
-                        )
-                    }
-                    if (isItemBusy) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        if (isMiuix) {
-                            MiuixInfiniteProgressIndicator(
-                                size = 18.dp,
-                                strokeWidth = 2.dp,
-                                orbitingDotSize = 3.dp,
-                                color = MiuixTheme.colorScheme.primary,
+                    },
+            )
+
+            Column(
+                modifier = Modifier,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                items.forEachIndexed { index, item ->
+                    val isItemBusy = isLoading ||
+                        (isCleaningAll && item.weight > 0L &&
+                            item.id != StorageItemId.App &&
+                            item.id != StorageItemId.RetainedData) ||
+                        (cleaningCategory != null && cleaningCategory.itemId == item.id)
+                    val canFocus = !isLoading && item.weight > 0L && item.id != null
+                    val itemDescription = "${item.label}, ${item.valueText}"
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                enabled = canFocus,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectItem(if (selectedItemId == item.id) null else item.id)
+                            }
+                            // alpha 只在 layer 绘制阶段读取，避免选中动画期间重组图例行。
+                            .graphicsLayer { alpha = itemAlphaStates[index].value }
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = itemDescription
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .onPlaced { coordinates ->
+                                            // 只记录坐标对象；圆点中心在 Draw 期相对圆柱现算，
+                                            // 不再随滚动每帧触发 onGloballyPositioned 反向写。
+                                            legendCoordinates[index] = coordinates
+                                        }
+                                        .background(item.color, CircleShape),
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                StorageText(
+                                    text = item.label,
+                                    isMiuix = isMiuix,
+                                    secondary = true,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                                if (item.percentText.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    StorageText(
+                                        text = item.percentText,
+                                        isMiuix = isMiuix,
+                                        secondary = true,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            StorageText(
+                                text = item.valueText,
+                                isMiuix = isMiuix,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 15.dp),
+                                maxLines = 1,
                             )
-                        } else {
-                            LoadingIndicator(modifier = Modifier.size(18.dp))
+                        }
+                        if (isItemBusy) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            if (isMiuix) {
+                                MiuixInfiniteProgressIndicator(
+                                    size = 18.dp,
+                                    strokeWidth = 2.dp,
+                                    orbitingDotSize = 3.dp,
+                                    color = MiuixTheme.colorScheme.primary,
+                                )
+                            } else {
+                                LoadingIndicator(modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
             }
+        },
+    ) { measurables, constraints ->
+        // 布局阶段直接量出真实图表尺寸并放置图例，不再 onSizeChanged 回写组合期状态。
+        val canvasPlaceable = measurables[0].measure(constraints)
+        val widthPx = canvasPlaceable.width
+        val heightPx = canvasPlaceable.height
+        val chart = computeCylinderChartLayout(
+            widthPx = widthPx,
+            heightPx = heightPx,
+            density = localDensity.density,
+            weights = weights,
+        )
+        val legendWidthPx = chart.legendWidthPx.roundToInt().coerceAtLeast(0)
+        val legendHeightPx = chart.legendHeightPx.roundToInt().coerceAtLeast(0)
+        val legendPlaceable = measurables[1].measure(
+            Constraints.fixed(legendWidthPx, legendHeightPx),
+        )
+        layout(widthPx, heightPx) {
+            canvasPlaceable.placeRelative(0, 0)
+            legendPlaceable.placeRelative(
+                chart.legendLeftPx.roundToInt(),
+                chart.legendTopPx.roundToInt(),
+            )
         }
     }
 }
 
-private fun calculateCylinderGeometry(
-    items: List<CylinderStatisticItem>,
-    size: IntSize,
+/**
+ * 纯静态布局：只随 items 权重、容器尺寸和 density 变化，与填充进度无关。
+ * 返回的 top/bottom 是圆柱壳体的上下边界；彩色段由 [computeSegmentBounds] 现算。
+ */
+internal fun buildCylinderStaticLayout(
+    widthPx: Int,
+    heightPx: Int,
     cylinderLeft: Float,
     cylinderWidth: Float,
     top: Float,
     bottomInset: Float,
-    fillProgress: Float,
-): CylinderGeometry {
-    if (items.isEmpty() || size.width <= 0 || size.height <= 0) {
-        return CylinderGeometry(0f, 0f, 0f, emptyList())
+    weights: List<Long>,
+): CylinderStaticLayout {
+    val itemCount = weights.size
+    if (itemCount == 0 || widthPx <= 0 || heightPx <= 0) {
+        return CylinderStaticLayout(
+            left = 0f,
+            width = 0f,
+            top = 0f,
+            bottom = 0f,
+            fullHeight = 0f,
+            collapsedSliceHeight = 0f,
+            activeIndices = emptyList(),
+            targetHeights = emptyList(),
+            minimumSegmentHeight = 0f,
+            itemCount = itemCount,
+        )
     }
-    val width = min(cylinderWidth, size.width.toFloat()).coerceAtLeast(1f)
+    val width = min(cylinderWidth, widthPx.toFloat()).coerceAtLeast(1f)
     val left = cylinderLeft.coerceIn(
         minimumValue = 0f,
-        maximumValue = (size.width - width).coerceAtLeast(0f),
+        maximumValue = (widthPx - width).coerceAtLeast(0f),
     )
-    val bottom = (size.height - bottomInset).coerceAtLeast(top + items.size)
-    val fullHeight = (bottom - top).coerceAtLeast(items.size.toFloat())
-    val p = fillProgress.coerceIn(0f, 1f)
+    val bottom = (heightPx - bottomInset).coerceAtLeast(top + itemCount)
+    val fullHeight = (bottom - top).coerceAtLeast(itemCount.toFloat())
 
-    // 加载中（p = 0）：所有分类以薄圆盘堆叠在圆柱底部（HyperOS 存储空间扫描态）；
-    // 加载完成（p = 1）：仅非零分类按占比展开填满整根圆柱。
-    val activeIndexed = items.mapIndexedNotNull { idx, item ->
-        if (item.weight > 0L) idx to item else null
-    }
-    val collapsedSliceHeight = min(width * 0.08f, fullHeight / (items.size * 3.5f))
-
-    if (activeIndexed.isEmpty()) {
-        // 仍在扫描或总占用为 0：在底部绘制 6 层彩色薄圆盘
-        val stackHeight = collapsedSliceHeight * items.size
-        var curTop = bottom - stackHeight
-        val segments = items.indices.map { index ->
-            CylinderSegment(
-                index = index,
-                top = curTop,
-                bottom = (curTop + collapsedSliceHeight).coerceAtMost(bottom),
-            ).also { curTop = it.bottom }
-        }
-        return CylinderGeometry(left = left, right = left + width, width = width, segments = segments)
+    val activeIndices = weights.indices.filter { weights[it] > 0L }
+    val collapsedSliceHeight = min(width * 0.08f, fullHeight / (itemCount * 3.5f))
+    if (activeIndices.isEmpty()) {
+        return CylinderStaticLayout(
+            left = left,
+            width = width,
+            top = top,
+            bottom = bottom,
+            fullHeight = fullHeight,
+            collapsedSliceHeight = collapsedSliceHeight,
+            activeIndices = emptyList(),
+            targetHeights = emptyList(),
+            minimumSegmentHeight = 0f,
+            itemCount = itemCount,
+        )
     }
 
     val minimumSegmentHeight = min(
         width * MIN_SEGMENT_HEIGHT_TO_WIDTH_RATIO,
-        fullHeight / activeIndexed.size,
+        fullHeight / activeIndices.size,
     )
-    val proportionalHeight = (fullHeight - minimumSegmentHeight * activeIndexed.size).coerceAtLeast(0f)
-    val totalWeight = activeIndexed.sumOf { it.second.weight.coerceAtLeast(0L) }.coerceAtLeast(1L)
-
-    val targetHeights = activeIndexed.mapIndexed { pos, (_, item) ->
-        if (pos == activeIndexed.lastIndex) {
-            val used = activeIndexed.take(pos).sumOf { (_, prev) ->
-                (minimumSegmentHeight + proportionalHeight * (prev.weight.toFloat() / totalWeight.toFloat())).toDouble()
+    val proportionalHeight =
+        (fullHeight - minimumSegmentHeight * activeIndices.size).coerceAtLeast(0f)
+    val totalWeight = activeIndices.sumOf { weights[it].coerceAtLeast(0L) }.coerceAtLeast(1L)
+    val targetHeights = activeIndices.mapIndexed { pos, index ->
+        if (pos == activeIndices.lastIndex) {
+            val used = activeIndices.take(pos).sumOf { prevIndex ->
+                val previousTarget = minimumSegmentHeight +
+                    proportionalHeight * (weights[prevIndex].toFloat() / totalWeight.toFloat())
+                previousTarget.toDouble()
             }.toFloat()
             (fullHeight - used).coerceAtLeast(minimumSegmentHeight)
         } else {
-            minimumSegmentHeight + proportionalHeight * (item.weight.toFloat() / totalWeight.toFloat())
+            minimumSegmentHeight +
+                proportionalHeight * (weights[index].toFloat() / totalWeight.toFloat())
         }
     }
-    val animatedHeights = targetHeights.map { targetH ->
-        collapsedSliceHeight + (targetH - collapsedSliceHeight) * p
+    return CylinderStaticLayout(
+        left = left,
+        width = width,
+        top = top,
+        bottom = bottom,
+        fullHeight = fullHeight,
+        collapsedSliceHeight = collapsedSliceHeight,
+        activeIndices = activeIndices,
+        targetHeights = targetHeights,
+        minimumSegmentHeight = minimumSegmentHeight,
+        itemCount = itemCount,
+    )
+}
+
+/**
+ * 纯函数：按当前填充进度计算彩色段。绘制和 [hitTestSegment] 都调用它，
+ * 保证视觉分段与手势命中 100% 同源。
+ */
+internal fun computeSegmentBounds(
+    staticLayout: CylinderStaticLayout,
+    fillProgress: Float,
+): List<CylinderSegment> {
+    if (staticLayout.itemCount == 0 || staticLayout.width <= 0f) return emptyList()
+    val progress = fillProgress.coerceIn(0f, 1f)
+
+    if (staticLayout.activeIndices.isEmpty()) {
+        // 仍在扫描或总占用为 0：在底部绘制多层彩色薄圆盘。
+        val stackHeight = staticLayout.collapsedSliceHeight * staticLayout.itemCount
+        var curTop = staticLayout.bottom - stackHeight
+        return List(staticLayout.itemCount) { index ->
+            val segmentBottom =
+                (curTop + staticLayout.collapsedSliceHeight).coerceAtMost(staticLayout.bottom)
+            CylinderSegment(
+                index = index,
+                top = curTop,
+                bottom = segmentBottom,
+            ).also { curTop = it.bottom }
+        }
     }
-    val totalAnimatedHeight = animatedHeights.sum().coerceAtMost(fullHeight)
-    var curTop = (bottom - totalAnimatedHeight).coerceAtLeast(top)
-    val segments = activeIndexed.mapIndexed { pos, (origIndex, _) ->
-        val segBottom = if (pos == activeIndexed.lastIndex) {
-            bottom
+
+    val animatedHeights = staticLayout.targetHeights.map { targetHeight ->
+        staticLayout.collapsedSliceHeight +
+            (targetHeight - staticLayout.collapsedSliceHeight) * progress
+    }
+    val totalAnimatedHeight = animatedHeights.sum().coerceAtMost(staticLayout.fullHeight)
+    var curTop = (staticLayout.bottom - totalAnimatedHeight).coerceAtLeast(staticLayout.top)
+    return staticLayout.activeIndices.mapIndexed { pos, originalIndex ->
+        val segmentBottom = if (pos == staticLayout.activeIndices.lastIndex) {
+            staticLayout.bottom
         } else {
-            (curTop + animatedHeights[pos]).coerceAtMost(bottom)
+            (curTop + animatedHeights[pos]).coerceAtMost(staticLayout.bottom)
         }
         CylinderSegment(
-            index = origIndex,
+            index = originalIndex,
             top = curTop,
-            bottom = segBottom,
+            bottom = segmentBottom,
         ).also { curTop = it.bottom }
     }
-    return CylinderGeometry(
-        left = left,
-        right = left + width,
-        width = width,
-        segments = segments,
+}
+
+/**
+ * 纯函数：在 [y] 处命中的分类原始 index。段边界沿用 `top..bottom` 闭区间，
+ * 与绘制使用的分段完全一致；y 在彩色段范围外时返回 null（由调用方决定是否夹取）。
+ */
+internal fun hitTestSegment(
+    staticLayout: CylinderStaticLayout,
+    fillProgress: Float,
+    y: Float,
+): Int? {
+    val segments = computeSegmentBounds(staticLayout, fillProgress)
+    if (segments.isEmpty()) return null
+    if (y < segments.first().top || y > segments.last().bottom) return null
+    return segments.firstOrNull { y in it.top..it.bottom }?.index
+}
+
+/**
+ * 纯函数：一次算出圆柱绘制与图例布局所需的全部尺寸。
+ * [weights] 与 `items.map { it.weight }` 一一对应，不依赖 Compose 状态。
+ */
+internal fun computeCylinderChartLayout(
+    widthPx: Int,
+    heightPx: Int,
+    density: Float,
+    weights: List<Long>,
+): CylinderChartLayout {
+    val itemCount = weights.size
+    val groupWidthPx = min(
+        widthPx * CHART_GROUP_WIDTH_RATIO,
+        heightPx * CHART_GROUP_HEIGHT_RATIO,
+    ).coerceAtLeast(1f)
+    val cylinderWidthPx = groupWidthPx * CYLINDER_WIDTH_SHARE
+    val legendGapPx = groupWidthPx * LEGEND_GAP_SHARE
+    val legendWidthPx = groupWidthPx * LEGEND_WIDTH_SHARE
+    val groupLeftPx = ((widthPx - groupWidthPx) / 2f).coerceAtLeast(0f)
+    val ellipseHeightPx = cylinderWidthPx * ELLIPSE_HEIGHT_RATIO
+    val cylinderBodyHeight = (
+        heightPx - ellipseHeightPx - 8f * density
+        ).coerceAtLeast(itemCount.toFloat())
+    val cylinderTop = ((heightPx - cylinderBodyHeight) / 2f)
+        .coerceAtLeast(ellipseHeightPx / 2f)
+    val legendTopPx = (cylinderTop - ellipseHeightPx / 2f).coerceAtLeast(0f)
+    val staticLayout = buildCylinderStaticLayout(
+        widthPx = widthPx,
+        heightPx = heightPx,
+        cylinderLeft = groupLeftPx,
+        cylinderWidth = cylinderWidthPx,
+        top = cylinderTop,
+        bottomInset = (heightPx - cylinderTop - cylinderBodyHeight).coerceAtLeast(0f),
+        weights = weights,
+    )
+    return CylinderChartLayout(
+        staticLayout = staticLayout,
+        ellipseHeight = ellipseHeightPx,
+        cylinderTop = cylinderTop,
+        cylinderBodyHeight = cylinderBodyHeight,
+        legendLeftPx = groupLeftPx + cylinderWidthPx + legendGapPx,
+        legendTopPx = legendTopPx,
+        legendWidthPx = legendWidthPx,
+        legendHeightPx = cylinderBodyHeight + ellipseHeightPx,
     )
 }
 
@@ -1189,7 +1394,8 @@ private fun StorageCleanupRow(
     onClear: () -> Unit,
 ) {
     val accent = category.itemId.accentColor
-    val rowBg by animateColorAsState(
+    // 高亮色只在绘制阶段读取，避免动画期间每次换色都重组整行。
+    val rowBgState = animateColorAsState(
         targetValue = if (isHighlighted) accent.copy(alpha = 0.10f) else Color.Transparent,
         animationSpec = tween(durationMillis = 160),
         label = "storageCleanupRowHighlight",
@@ -1197,7 +1403,7 @@ private fun StorageCleanupRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowBg)
+            .drawBehind { drawRect(rowBgState.value) }
             .clickable(enabled = bucket.size > 0L, onClick = onRowClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

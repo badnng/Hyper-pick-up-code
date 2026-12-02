@@ -36,13 +36,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,6 +97,7 @@ import top.yukonga.miuix.kmp.blur.textureBlurEffect
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 @Composable
@@ -165,31 +169,6 @@ fun MiuixPageBackdropBox(
     content: @Composable () -> Unit,
 ) {
     val pageBackdrop = rememberMiuixBackdrop()
-    val rawProgress = BlurState.progress.floatValue.coerceIn(0f, 1f)
-    val animatedProgress = remember { Animatable(rawProgress) }
-    LaunchedEffect(rawProgress) {
-        if (rawProgress <= 0.003f) {
-            if (animatedProgress.value > 0.003f) {
-                // BottomSheet 退出卸载瞬间（onDetach 清零）或完全滑出屏幕时，
-                // 给残余模糊、半透明暗幕与背景缩放补一段平滑收尾淡出，避免硬切消失。
-                val durationMs = (120 + (animatedProgress.value * 120f).roundToInt())
-                    .coerceIn(120, 200)
-                animatedProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = durationMs,
-                        easing = FastOutSlowInEasing,
-                    ),
-                )
-            } else {
-                animatedProgress.snapTo(0f)
-            }
-        } else {
-            // 弹窗在屏内展开、拖拽、回弹期间保持 1:1 零延迟跟手
-            animatedProgress.snapTo(rawProgress)
-        }
-    }
-    val visibleProgress = animatedProgress.value.coerceIn(0f, 1f)
     CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop) {
         Scaffold(
             modifier = modifier.fillMaxSize(),
@@ -205,13 +184,50 @@ fun MiuixPageBackdropBox(
                 ) {
                     content()
                 }
-                MiuixModalScrim(
-                    backdrop = pageBackdrop,
-                    progress = visibleProgress,
-                )
+                // 遮罩必须是采样内容层的兄弟节点，避免把遮罩自身录进 layerBackdrop 造成递归渲染。
+                MiuixPageScrim(backdrop = pageBackdrop)
             }
         }
     }
+}
+
+/**
+ * 页面级遮罩。父级 [MiuixPageBackdropBox] 只把它作为兄弟节点挂载，不读取逐帧进度；
+ * 进度只在这里通过 [MiuixModalScrim] 的 lambda 暴露给 Draw 阶段。
+ */
+@Composable
+private fun MiuixPageScrim(backdrop: LayerBackdrop?) {
+    val animatedProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { BlurState.progress.floatValue.coerceIn(0f, 1f) }
+            .collectLatest { rawProgress ->
+                if (rawProgress <= 0.003f) {
+                    if (animatedProgress.value > 0.003f) {
+                        // BottomSheet 退出卸载瞬间（onDetach 清零）或完全滑出屏幕时，
+                        // 给残余模糊、半透明暗幕与背景缩放补一段平滑收尾淡出，避免硬切消失。
+                        val durationMs = (120 + (animatedProgress.value * 120f).roundToInt())
+                            .coerceIn(120, 200)
+                        animatedProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = durationMs,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    } else {
+                        animatedProgress.snapTo(0f)
+                    }
+                } else {
+                    // 弹窗在屏内展开、拖拽、回弹期间保持 1:1 零延迟跟手
+                    animatedProgress.snapTo(rawProgress)
+                }
+            }
+    }
+    val progress = remember { { animatedProgress.value.coerceIn(0f, 1f) } }
+    MiuixModalScrim(
+        backdrop = backdrop,
+        progress = progress,
+    )
 }
 
 /**
@@ -384,36 +400,27 @@ fun MiuixBlurredBar(
 /**
  * Miuix 弹层共用的全屏背景。设备允许时使用 Backdrop 模糊；低性能设备或平台不支持
  * RenderEffect 时使用灰色半透明遮罩，避免每个页面各自维护一套降级逻辑。
+ *
+ * [progress] 只在组合期读取布尔门控，所有连续值都在 Draw 阶段读取，拖拽期间不会驱动
+ * 宿主或本组件逐帧重组。
  */
 @Composable
 fun MiuixModalScrim(
     backdrop: LayerBackdrop?,
-    progress: Float,
+    progress: () -> Float,
     modifier: Modifier = Modifier,
     applyBackdropScale: Boolean = true,
 ) {
-    val visibleProgress = progress.coerceIn(0f, 1f)
-    if (visibleProgress <= 0.003f) return
+    val visible by remember(progress) { computedStateOf { progress() > 0.003f } }
+    if (!visible) return
 
-    // 模糊度整体下调：
-    // 1. 模糊半径按 p^0.92 近线性衰减，满档 36：拖到仅剩 ~10% 时 blurRadius ≈ 4.3，
-    //    仍能隐约辨认背后的文字。
-    // 2. 半透明暗化遮罩按 p^0.55 * edgeFade 且 tint 下调，避免低进度时遮住文字。
-    val edgeFade = (visibleProgress / 0.06f).coerceIn(0f, 1f)
-    val blurCurve = Math.pow(visibleProgress.toDouble(), 0.92).toFloat()
-    val scrimCurve = Math.pow(visibleProgress.toDouble(), 0.55).toFloat() * edgeFade
+    // 主题色只随主题变化，组合期读取安全；进度相关的亮度、饱和度与透明度全部下沉 Draw 期。
+    val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val baseBrightness = if (isDarkTheme) -0.05f else -0.06f
+    val tintAlpha = if (isDarkTheme) 0.34f else 0.22f
+    val backdropSurfaceColor = MiuixTheme.colorScheme.surface
 
     if (backdrop != null) {
-        val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
-        val baseBrightness = if (isDarkTheme) -0.05f else -0.06f
-        val tintAlpha = if (isDarkTheme) 0.34f else 0.22f
-        val backdropSurfaceColor = MiuixTheme.colorScheme.surface
-        val blurScale = if (applyBackdropScale) 1f - 0.06f * visibleProgress else 1f
-        val modalBlurColors = BlurDefaults.blurColors(
-            brightness = baseBrightness * blurCurve,
-            contrast = 1f + 0.10f * blurCurve,
-            saturation = 1f + 0.05f * blurCurve,
-        )
         Box(modifier = modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
@@ -424,38 +431,55 @@ fun MiuixModalScrim(
                         onDrawBackdrop = { drawBackdrop ->
                             // 底层真实页面保持 1:1 不缩放，只在模糊采样层做向中心微缩（1.0 -> 0.94），
                             // 外沿先铺满页面 surface 底色后再进模糊管线，彻底无黑边且保留 HyperOS 景深缩放感
+                            val p = progress().coerceIn(0f, 1f)
+                            val blurScale = if (applyBackdropScale) 1f - 0.06f * p else 1f
                             drawRect(backdropSurfaceColor)
                             scale(scaleX = blurScale, scaleY = blurScale) {
                                 drawBackdrop()
                             }
                         },
                         effects = {
+                            val p = progress().coerceIn(0f, 1f)
+                            val blurCurve = Math.pow(p.toDouble(), 0.92).toFloat()
                             val r = 36f * blurCurve
                             textureBlurEffect(
                                 blurRadiusX = r,
                                 blurRadiusY = r,
-                                colors = modalBlurColors,
+                                colors = BlurColors(
+                                    brightness = baseBrightness * blurCurve,
+                                    contrast = 1f + 0.10f * blurCurve,
+                                    saturation = 1f + 0.05f * blurCurve,
+                                ),
                             )
                         },
                     )
-                    .graphicsLayer(alpha = edgeFade),
+                    .graphicsLayer {
+                        alpha = (progress().coerceIn(0f, 1f) / 0.06f).coerceIn(0f, 1f)
+                    },
             )
             // 半透明颜色覆盖层绘制在模糊层之上，避免纯模糊过于通透
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = tintAlpha * scrimCurve)),
+                    .drawBehind {
+                        val p = progress().coerceIn(0f, 1f)
+                        val scrimCurve = Math.pow(p.toDouble(), 0.55).toFloat() *
+                            (p / 0.06f).coerceIn(0f, 1f)
+                        drawRect(Color.Black, alpha = tintAlpha * scrimCurve)
+                    },
             )
         }
     } else {
-        val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
         val fallbackAlpha = if (isDarkTheme) 0.34f else 0.26f
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(
-                    Color(0xFF5A5A5A).copy(alpha = fallbackAlpha * scrimCurve),
-                ),
+                .drawBehind {
+                    val p = progress().coerceIn(0f, 1f)
+                    val scrimCurve = Math.pow(p.toDouble(), 0.55).toFloat() *
+                        (p / 0.06f).coerceIn(0f, 1f)
+                    drawRect(Color(0xFF5A5A5A), alpha = fallbackAlpha * scrimCurve)
+                },
         )
     }
 }

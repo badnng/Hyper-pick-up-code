@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.navigationevent.NavigationEventDispatcher
@@ -32,8 +33,10 @@ import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.OnBackInvokedDefaultInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.Badnng.moe.helper.BrandIconResolver
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.LocalIsMiuixUi
+import com.Badnng.moe.ui.component.LocalBrandIconRevision
 import com.Badnng.moe.ui.md3eAppUi
 import com.Badnng.moe.ui.miuixAppUi
 import com.Badnng.moe.ui.oobe.uiStyleSwitchTransform
@@ -99,6 +102,7 @@ fun 澎湃记Theme(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val brandIconRevision by BrandIconResolver.iconRevision.collectAsStateWithLifecycle()
     val reducedMotion = remember(context) {
         try {
             Settings.Global.getFloat(
@@ -166,33 +170,55 @@ fun 澎湃记Theme(
     val selectedMiuixKeyColor = MiuixKeyColorPresets.getOrNull(keyColorIndex)
     val miuixKeyColor = if (miuixMonetEnabled) selectedMiuixKeyColor else null
 
-    val md3eDynamicColorScheme = if (
-        md3eMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    ) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        null
+    // ─── 双套 ColorScheme：MD3E 与 Miuix 共享同一次 Monet 取色 ───
+    // 冷启动路径上 dynamic*ColorScheme() 与 seedToColorScheme() 都不便宜，而这两套主题原先会
+    // 各自调用一次 Monet（两套都开时算两遍）。这里按真正影响结果的输入 remember：
+    // 共享的 dynamic scheme 只算一次，两套 ColorScheme 各自从它派生，不再随任意重组重算。
+    val monetSchemeInUse = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        (md3eMonetEnabled || (miuixMonetEnabled && selectedMiuixKeyColor == null))
+    val sharedDynamicColorScheme = remember(context, darkTheme, monetSchemeInUse) {
+        if (monetSchemeInUse) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            null
+        }
     }
-    val miuixDynamicColorScheme = if (
-        miuixMonetEnabled && selectedMiuixKeyColor == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val md3eColorScheme = remember(
+        sharedDynamicColorScheme,
+        md3eMonetEnabled,
+        seedColorInt,
+        darkTheme,
+        amoledPureBlack,
     ) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        null
+        val dynamicColorScheme = if (md3eMonetEnabled) sharedDynamicColorScheme else null
+        (dynamicColorScheme ?: ColorGenerator.seedToColorScheme(
+            seedColor = seedColorInt,
+            isDark = darkTheme,
+        )).withAmoledPureBlack(darkTheme && amoledPureBlack)
     }
-    val md3eColorScheme = (md3eDynamicColorScheme ?: ColorGenerator.seedToColorScheme(
-        seedColor = seedColorInt,
-        isDark = darkTheme,
-    )).withAmoledPureBlack(darkTheme && amoledPureBlack)
     val miuixMaterialSeed = if (miuixMonetEnabled && selectedMiuixKeyColor != null) {
         selectedMiuixKeyColor.toArgb()
     } else {
         MiuixThemePreviewColors.DefaultMiuixSeed.toArgb()
     }
-    val miuixMaterialColorScheme = (miuixDynamicColorScheme ?: ColorGenerator.seedToColorScheme(
-        seedColor = miuixMaterialSeed,
-        isDark = darkTheme,
-    )).withAmoledPureBlack(darkTheme && amoledPureBlack)
+    val miuixMaterialColorScheme = remember(
+        sharedDynamicColorScheme,
+        miuixMonetEnabled,
+        selectedMiuixKeyColor,
+        miuixMaterialSeed,
+        darkTheme,
+        amoledPureBlack,
+    ) {
+        val dynamicColorScheme = if (miuixMonetEnabled && selectedMiuixKeyColor == null) {
+            sharedDynamicColorScheme
+        } else {
+            null
+        }
+        (dynamicColorScheme ?: ColorGenerator.seedToColorScheme(
+            seedColor = miuixMaterialSeed,
+            isDark = darkTheme,
+        )).withAmoledPureBlack(darkTheme && amoledPureBlack)
+    }
 
     // ─── Miuix ThemeController ───
     val miuixColorSchemeMode = when {
@@ -235,7 +261,10 @@ fun 澎湃记Theme(
         md3eColorScheme.background
     }
 
-    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+    CompositionLocalProvider(
+        LocalReducedMotion provides reducedMotion,
+        LocalBrandIconRevision provides brandIconRevision,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

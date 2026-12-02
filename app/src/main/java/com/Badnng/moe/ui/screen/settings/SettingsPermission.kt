@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.helper.AccessibilityShortcutHelper
 import com.Badnng.moe.service.KeepAliveService
 import com.Badnng.moe.ui.component.GroupPosition
@@ -60,14 +61,17 @@ fun PermissionSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
     var isIgnoringBattery by remember { mutableStateOf(false) }
     var hasNotificationListenerPermission by remember { mutableStateOf(com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            hasNotificationPermission = NotificationManagerCompat.from(context).areNotificationsEnabled()
-            hasUsageStatsPermission = checkUsageStatsPermission(context)
-            shizukuReady = withContext(Dispatchers.IO) { isShizukuReady() }
-            isIgnoringBattery = checkBatteryOptimization(context)
-            hasNotificationListenerPermission = com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)
-            delay(1500)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                hasNotificationPermission = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                hasUsageStatsPermission = checkUsageStatsPermission(context)
+                shizukuReady = withContext(Dispatchers.IO) { isShizukuReady() }
+                isIgnoringBattery = checkBatteryOptimization(context)
+                hasNotificationListenerPermission = com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)
+                delay(1500)
+            }
         }
     }
 

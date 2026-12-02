@@ -221,27 +221,9 @@ fun rememberMiuixIconColorMixingAllowed(): Boolean {
 
 @Composable
 fun rememberMiuixVisualEffectsAllowed(): Boolean {
-    val context = LocalContext.current
-    val appContext = context.applicationContext
-    val memoryPressureActive = AppMemoryPressureState.active
-    val prefs = remember(appContext) {
-        appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    }
-    var visualEffectsAllowed by remember(appContext, memoryPressureActive) {
-        mutableStateOf(MiuixVisualEffectsPolicy.allowsCostlyVisualEffects(appContext))
-    }
-
-    DisposableEffect(appContext, prefs, memoryPressureActive) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == MIUIX_FORCE_LOW_END_DEVICE_STANDARD_KEY) {
-                visualEffectsAllowed = MiuixVisualEffectsPolicy.allowsCostlyVisualEffects(appContext)
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-
-    return visualEffectsAllowed
+    val appContext = LocalContext.current.applicationContext
+    // 该策略只跟随内存压力：直接读 Compose 状态即可，无需注册永不命中的偏好监听。
+    return MiuixVisualEffectsPolicy.allowsCostlyVisualEffects(appContext)
 }
 
 private object SystemPropertyReader {

@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -367,7 +367,7 @@ private fun MiuixProgressiveDigitPicker(
     }
 
     val effectiveIndex by remember(currentIndex, itemCount, wrapAround, scrollState) {
-        derivedStateOf {
+        computedStateOf {
             val rawIndex = currentIndex + scrollState.totalOffset.fastRoundToInt()
             if (wrapAround) {
                 ((rawIndex % itemCount) + itemCount) % itemCount
@@ -471,16 +471,16 @@ private fun MiuixProgressiveDigitPicker(
     ) {
         if (itemHeightPx > 0) {
             val roundedOffsetState = remember(scrollState) {
-                derivedStateOf { scrollState.totalOffset.fastRoundToInt() }
+                computedStateOf { scrollState.totalOffset.fastRoundToInt() }
             }
             val roundedOffset by roundedOffsetState
             val baseOffsetState = remember(scrollState) {
-                derivedStateOf { floor(scrollState.totalOffset).toInt() }
+                computedStateOf { floor(scrollState.totalOffset).toInt() }
             }
             val baseOffset by baseOffsetState
             // 仅在离散的 fromTens/toTens 变化时更新，连续 progress 全程留在绘制期读取（零每帧重组）
             val externalCarryDigitsState = remember(externalCarryDigitsSource, isUserScrolling) {
-                derivedStateOf {
+                computedStateOf {
                     if (!isUserScrolling && externalCarryDigitsSource != null) {
                         externalCarryDigitsSource()
                     } else {

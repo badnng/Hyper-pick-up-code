@@ -30,7 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.ContextCompat
@@ -220,7 +220,8 @@ class MainActivity : ComponentActivity() {
             val homeScale = remember { Animatable(1f) }
             val homeAlpha = remember { Animatable(1f) }
             var startedRevealGeneration by remember { mutableIntStateOf(0) }
-            var homeLaidOut by remember { mutableStateOf(false) }
+            val homeReadinessScope = rememberCoroutineScope()
+            val homeLaidOut = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
             val isMiuixStyle = rememberMiuixStyle()
             val hapticFeedback = LocalHapticFeedback.current
@@ -252,13 +253,6 @@ class MainActivity : ComponentActivity() {
                 if (homeWarmupAllowed) {
                     scheduleStartupMaintenance()
                 }
-            }
-
-            LaunchedEffect(homeLaidOut) {
-                if (!homeLaidOut) return@LaunchedEffect
-                withFrameNanos { }
-                withFrameNanos { }
-                OobeHomeReadiness.markReady()
             }
 
             LaunchedEffect(homeRevealGeneration) {
@@ -347,9 +341,16 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .onGloballyPositioned { coordinates ->
-                                        if (coordinates.size.width > 0 && coordinates.size.height > 0) {
-                                            homeLaidOut = true
+                                    .onSizeChanged { size ->
+                                        if (size.width > 0 &&
+                                            size.height > 0 &&
+                                            homeLaidOut.compareAndSet(false, true)
+                                        ) {
+                                            homeReadinessScope.launch {
+                                                withFrameNanos { }
+                                                withFrameNanos { }
+                                                OobeHomeReadiness.markReady()
+                                            }
                                         }
                                     },
                             ) {

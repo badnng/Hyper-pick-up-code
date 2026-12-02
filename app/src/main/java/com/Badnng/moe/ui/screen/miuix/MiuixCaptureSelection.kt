@@ -283,11 +283,13 @@ fun MiuixEditModeActionButton(
 @Composable
 fun MiuixSelectableRow(
     isEditMode: Boolean,
-    selected: Boolean,
+    isSelectedProvider: () -> Boolean,
     onToggleSelect: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    // 勾选态在叶节点读取，避免调用方在屏幕顶层读取选择集合。
+    val selected = isSelectedProvider()
     val cardScale by animateFloatAsState(
         targetValue = if (isEditMode && selected) 0.988f else 1f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),

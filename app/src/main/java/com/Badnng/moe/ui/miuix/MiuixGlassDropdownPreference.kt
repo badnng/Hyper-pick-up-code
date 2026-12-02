@@ -104,6 +104,9 @@ fun MiuixGlassRichDropdownPreference(
     } else {
         MiuixTheme.colorScheme.disabledOnSecondaryVariant
     }
+    // 关闭态（未展开且已结束收起动画）不再挂 onGloballyPositioned：
+    // 此时锚点坐标不会被消费，避免列表滚动/重排时每帧执行坐标回调。
+    val trackAnchorBounds = expanded || mounted.value
 
     BasicComponent(
         modifier = modifier,
@@ -112,7 +115,13 @@ fun MiuixGlassRichDropdownPreference(
         endActions = {
             Row(
                 modifier = Modifier
-                    .onGloballyPositioned { anchorBounds = it.boundsInWindow() }
+                    .then(
+                        if (trackAnchorBounds) {
+                            Modifier.onGloballyPositioned { anchorBounds = it.boundsInWindow() }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .glassPopupAnchorValue(anchor),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

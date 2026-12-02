@@ -13,7 +13,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,7 +37,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,7 +45,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -103,12 +107,9 @@ fun RulesScreen(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    val currentScale = if (isPredictiveBackInProgress) 1f - (backProgress * 0.08f) else 1f
-    val currentTranslationX = if (isPredictiveBackInProgress) {
-        val multiplier = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-        backProgress * 100f * multiplier
-    } else 0f
-    val currentCornerRadius = if (isPredictiveBackInProgress) (backProgress * 32).dp else 0.dp
+    val backProgressProvider: () -> Float = { backProgress }
+    val backSwipeEdgeProvider: () -> Int = { backSwipeEdge }
+    val predictiveBorderColor = MaterialTheme.colorScheme.outlineVariant
 
     PredictiveBackHandler(
         enabled = predictiveBackEnabled && isSubPage,
@@ -129,7 +130,7 @@ fun RulesScreen(
     }
 
     BackHandler(enabled = !predictiveBackEnabled && isSubPage) { state.back() }
-    LaunchedEffect(isSubPage) { onSubPageChange(isSubPage) }
+    SideEffect(isSubPage) { onSubPageChange(isSubPage) }
     DisposableEffect(Unit) {
         onDispose { onSubPageChange(false) }
     }
@@ -191,17 +192,40 @@ fun RulesScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = currentScale
-                        scaleY = currentScale
-                        this.translationX = currentTranslationX
-                        shape = RoundedCornerShape(currentCornerRadius)
+                        val progress = backProgressProvider()
+                        val scale = if (isPredictiveBackInProgress) 1f - progress * 0.08f else 1f
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = if (isPredictiveBackInProgress) {
+                            val multiplier = if (backSwipeEdgeProvider() == BackEventCompat.EDGE_LEFT) 1f else -1f
+                            progress * 100f * multiplier
+                        } else {
+                            0f
+                        }
+                        shape = RoundedCornerShape(
+                            (if (isPredictiveBackInProgress) progress * 32f else 0f).dp,
+                        )
                         clip = true
                     }
-                    .border(
-                        width = if (isPredictiveBackInProgress) 1.dp else 0.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = backProgress),
-                        shape = RoundedCornerShape(currentCornerRadius),
-                    )
+                    .drawWithContent {
+                        drawContent()
+                        if (isPredictiveBackInProgress) {
+                            val progress = backProgressProvider()
+                            if (progress > 0f) {
+                                val strokeWidth = 1.dp.toPx()
+                                val radius = (progress * 32).dp.toPx()
+                                drawRoundRect(
+                                    color = predictiveBorderColor.copy(alpha = progress),
+                                    topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                                    size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                                    cornerRadius = CornerRadius(
+                                        (radius - strokeWidth / 2f).coerceAtLeast(0f),
+                                    ),
+                                    style = Stroke(strokeWidth),
+                                )
+                            }
+                        }
+                    }
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 Scaffold(

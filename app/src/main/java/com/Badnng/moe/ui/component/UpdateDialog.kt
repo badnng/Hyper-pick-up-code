@@ -78,21 +78,11 @@ fun UpdateProgressSheet(
     onDismiss: () -> Unit
 ) {
     val isMiuix = rememberMiuixStyle()
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress?.coerceIn(0f, 1f) ?: 0f,
-        animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-        label = "updateDownloadProgress",
-    )
-    val displayedProgress = if (progress == null) {
-        null
-    } else {
-        animatedProgress.coerceIn(0f, 1f)
-    }
     if (isMiuix) {
         MiuixUpdateProgressSheet(
             show = show,
             updateInfo = updateInfo,
-            progress = displayedProgress,
+            progress = progress?.coerceIn(0f, 1f),
             isPaused = isPaused,
             onPause = onPause,
             onResume = onResume,
@@ -101,7 +91,7 @@ fun UpdateProgressSheet(
     } else if (show) {
         Md3eUpdateProgressSheet(
             updateInfo = updateInfo,
-            progress = displayedProgress,
+            progress = progress?.coerceIn(0f, 1f),
             isPaused = isPaused,
             onPause = onPause,
             onResume = onResume,
@@ -335,34 +325,10 @@ private fun MiuixUpdateProgressSheet(
                     }
                 }
                 item {
-                    Column(
+                    MiuixUpdateProgressSection(
+                        progress = progress,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (progress != null) {
-                            MiuixText(
-                                text = "${(progress * 100).toInt()}%",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        } else {
-                            MiuixText(
-                                text = "正在获取更新信息...",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-
-                        MiuixLinearProgressIndicator(
-                            progress = progress,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp)),
-                            height = 8.dp,
-                        )
-                    }
+                    )
                 }
                 item {
                     Row(
@@ -388,6 +354,45 @@ private fun MiuixUpdateProgressSheet(
             }
         }
     }
+}
+
+/** Miuix 进度叶节点：动画只影响进度条，不带动整张弹层重组。 */
+@Composable
+private fun MiuixUpdateProgressSection(progress: Float?, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MiuixText(
+            text = if (progress == null) "正在获取更新信息..." else "${(progress * 100).toInt()}%",
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        MiuixAnimatedProgressBar(progress = progress)
+    }
+}
+
+@Composable
+private fun MiuixAnimatedProgressBar(progress: Float?) {
+    if (progress == null) {
+        MiuixProgressBar(progress = null)
+    } else {
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress,
+            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+            label = "updateDownloadProgress",
+        )
+        MiuixProgressBar(progress = animatedProgress.coerceIn(0f, 1f))
+    }
+}
+
+@Composable
+private fun MiuixProgressBar(progress: Float?) {
+    MiuixLinearProgressIndicator(
+        progress = progress,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp)),
+        height = 8.dp,
+    )
 }
 
 // ═══════════════════════════════════════════
@@ -613,20 +618,7 @@ private fun Md3eUpdateProgressSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (progress == null) {
-                    LinearWavyProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                } else {
-                    LinearWavyProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                }
+                Md3eAnimatedProgressBar(progress = progress)
             }
             if (largeFont) {
                 Column(
@@ -680,5 +672,29 @@ private fun Md3eUpdateProgressSheet(
                 }
             }
         }
+    }
+}
+
+/** MD3E 进度叶节点：progress 走 lambda 在 Draw 阶段读取，动画不重组弹层。 */
+@Composable
+private fun Md3eAnimatedProgressBar(progress: Float?) {
+    if (progress == null) {
+        LinearWavyProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+    } else {
+        val animatedProgress = animateFloatAsState(
+            targetValue = progress,
+            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+            label = "updateDownloadProgress",
+        )
+        LinearWavyProgressIndicator(
+            progress = { animatedProgress.value },
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
     }
 }

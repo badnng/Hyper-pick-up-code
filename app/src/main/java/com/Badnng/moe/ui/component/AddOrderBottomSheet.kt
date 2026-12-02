@@ -1,8 +1,6 @@
 package com.Badnng.moe.ui.component
 
 import android.content.Context
-import android.os.Build
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -49,7 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text as Md3eText
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,12 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.Badnng.moe.helper.ImageSourceMetadataResolver
-import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ocr.RecognitionResult
 import com.Badnng.moe.recognition.RecognitionExecutionMetadata
-import com.Badnng.moe.recognition.RecognitionRouter
-import com.Badnng.moe.recognition.RecognitionTrigger
 import com.Badnng.moe.recognition.RecognizedOrderFactory
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.viewmodel.OrderViewModel
@@ -114,7 +108,8 @@ fun AddOrderBottomSheet(
     }
 
     var showSheet by remember { mutableStateOf(show) }
-    LaunchedEffect(show) {
+    // 纯同步状态同步，无挂起/IO：用 SideEffect(show) 代替每次重组都起协程的 LaunchedEffect。
+    SideEffect(show) {
         showSheet = show
     }
     val scrollState = rememberScrollState()
@@ -154,53 +149,33 @@ fun AddOrderBottomSheet(
         ) { uri ->
             if (uri != null) {
                 coroutineScope.launch {
-                    val imageSource = ImageSourceMetadataResolver.resolve(context, uri)
-                    imageSourceApp = imageSource.appName ?: imageSource.packageName
-                    imageSourcePackage = imageSource.packageName
+                    // 保持改前可见时序：先在 IO 解析来源，回 Main 更新来源并立即清空上一次识别
+                    // 状态，最后才进入解码/识别/落盘（见 recognizeImportedImage）。
+                    val source = resolveImportedImageSource(context, uri)
+                    imageSourceApp = source.appName
+                    imageSourcePackage = source.packageName
                     recognizedFullText = null
                     recognitionMetadata = null
                     additionalRecognizedResults = emptyList()
                     screenshotPath = null
-                    val originalBitmap = if (Build.VERSION.SDK_INT >= 28) {
-                        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                    val outcome = recognizeImportedImage(context, uri, source)
+                    recognitionMetadata = outcome.metadata
+                    additionalRecognizedResults = outcome.additionalResults
+                    screenshotPath = outcome.screenshotPath
+                    recognizedFullText = outcome.primary?.fullText?.takeIf { it.isNotBlank() }
+                    text = outcome.primary?.code ?: ""
+                    detectedQrData = outcome.primary?.qr
+                    outcome.primary?.let { primary ->
+                        orderType = primary.type
+                        brandName = primary.brand
+                        pickupLocation = primary.pickupLocation
                     }
-                    val routedResult = RecognitionRouter(context).recognizeImage(
-                        originalBitmap,
-                        imageSourceApp,
-                        imageSourcePackage,
-                        RecognitionTrigger.IMPORTED_IMAGE,
-                    )
-                    val successfulResults = routedResult.orders
-                        .filter { it.code != null }
-                        .distinctBy { it.code }
-                    val result = successfulResults.firstOrNull() ?: routedResult.orders.firstOrNull()
-                    additionalRecognizedResults = successfulResults.drop(1)
-                    recognitionMetadata = routedResult.metadata
-                    text = result?.code ?: ""
-                    detectedQrData = result?.qr
-                    recognizedFullText = result?.fullText?.takeIf { it.isNotBlank() }
-                    result?.let {
-                        orderType = it.type
-                        brandName = it.brand
-                        pickupLocation = it.pickupLocation
-                    }
-                    if (result?.code != null) {
-                        val savedScreenshotPath = ScreenshotStorage.saveBitmap(
+                    if (outcome.successfulCodeCount > 1) {
+                        Toast.makeText(
                             context,
-                            originalBitmap,
-                            namePrefix = "导入图片",
-                        )
-                        screenshotPath = savedScreenshotPath
-                        if (successfulResults.size > 1) {
-                            Toast.makeText(
-                                context,
-                                "识别到 ${successfulResults.size} 个取件码，添加时将一并保存",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
+                            "识别到 ${outcome.successfulCodeCount} 个取件码，添加时将一并保存",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             }
@@ -371,58 +346,33 @@ private fun Md3eAddOrderBottomSheet(
         ) { uri ->
             if (uri != null) {
                 coroutineScope.launch {
-                    val imageSource = ImageSourceMetadataResolver.resolve(context, uri)
-                    imageSourceApp = imageSource.appName ?: imageSource.packageName
-                    imageSourcePackage = imageSource.packageName
+                    // 保持改前可见时序：先在 IO 解析来源，回 Main 更新来源并立即清空上一次识别
+                    // 状态，最后才进入解码/识别/落盘（见 recognizeImportedImage）。
+                    val source = resolveImportedImageSource(context, uri)
+                    imageSourceApp = source.appName
+                    imageSourcePackage = source.packageName
                     recognizedFullText = null
                     recognitionMetadata = null
                     additionalRecognizedResults = emptyList()
                     screenshotPath = null
-                    val originalBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        android.graphics.ImageDecoder.decodeBitmap(
-                            android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                    val outcome = recognizeImportedImage(context, uri, source)
+                    recognitionMetadata = outcome.metadata
+                    additionalRecognizedResults = outcome.additionalResults
+                    screenshotPath = outcome.screenshotPath
+                    recognizedFullText = outcome.primary?.fullText?.takeIf { it.isNotBlank() }
+                    text = outcome.primary?.code ?: ""
+                    detectedQrData = outcome.primary?.qr
+                    outcome.primary?.let { primary ->
+                        orderType = primary.type
+                        brandName = primary.brand
+                        pickupLocation = primary.pickupLocation
                     }
-
-                    val routedResult = RecognitionRouter(context).recognizeImage(
-                        originalBitmap,
-                        imageSourceApp,
-                        imageSourcePackage,
-                        RecognitionTrigger.IMPORTED_IMAGE,
-                    )
-                    val successfulResults = routedResult.orders
-                        .filter { it.code != null }
-                        .distinctBy { it.code }
-                    val result = successfulResults.firstOrNull() ?: routedResult.orders.firstOrNull()
-                    additionalRecognizedResults = successfulResults.drop(1)
-                    recognitionMetadata = routedResult.metadata
-
-                    text = result?.code ?: ""
-                    detectedQrData = result?.qr
-                    recognizedFullText = result?.fullText?.takeIf { it.isNotBlank() }
-                    result?.let {
-                        orderType = it.type
-                        brandName = it.brand
-                        pickupLocation = it.pickupLocation
-                    }
-
-                    if (result?.code != null) {
-                        val savedScreenshotPath = ScreenshotStorage.saveBitmap(
+                    if (outcome.successfulCodeCount > 1) {
+                        Toast.makeText(
                             context,
-                            originalBitmap,
-                            namePrefix = "导入图片",
-                        )
-                        screenshotPath = savedScreenshotPath
-                        if (successfulResults.size > 1) {
-                            Toast.makeText(
-                                context,
-                                "识别到 ${successfulResults.size} 个取件码，添加时将一并保存",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
+                            "识别到 ${outcome.successfulCodeCount} 个取件码，添加时将一并保存",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             }

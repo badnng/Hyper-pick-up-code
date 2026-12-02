@@ -55,6 +55,15 @@ import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 
+/** 品牌特征词父级 Map 缓存；重复名称保留首个，保持与原先 firstOrNull 的语义一致。 */
+internal fun buildBrandFeatureRuleMap(
+    rules: List<BrandFeatureRule>,
+): Map<String, BrandFeatureRule> = buildMap(rules.size) {
+    for (rule in rules) {
+        putIfAbsent(BrandFeatureMatcher.normalize(rule.name), rule)
+    }
+}
+
 /** 品牌列表页：每个品牌内联输入框，样式与自定义取件地点保持一致。 */
 @Composable
 fun BrandFeatureRulesPage(
@@ -91,6 +100,9 @@ fun BrandFeatureRulesPage(
         }
     }
     val brandNames = remember(pack, loading) { BrandFeatureRecognition.editableNames(pack) }
+    val rulesByNormalizedName = remember(pack.brandFeatures) {
+        buildBrandFeatureRuleMap(pack.brandFeatures)
+    }
 
     fun saveBrandWords(brandName: String, updated: BrandFeatureRule?) {
         if (saving) return
@@ -152,10 +164,12 @@ fun BrandFeatureRulesPage(
                 }
             }
         } else {
-            items(brandNames, key = { BrandFeatureMatcher.normalize(it) }) { brandName ->
-                val rule = pack.brandFeatures.firstOrNull {
-                    BrandFeatureMatcher.normalize(it.name) == BrandFeatureMatcher.normalize(brandName)
-                }
+            items(
+                brandNames,
+                key = { BrandFeatureMatcher.normalize(it) },
+                contentType = { BRAND_FEATURE_CONTENT_TYPE },
+            ) { brandName ->
+                val rule = rulesByNormalizedName[BrandFeatureMatcher.normalize(brandName)]
                 BrandInlineCard(
                     brandName = brandName,
                     rule = rule,
@@ -672,6 +686,8 @@ fun BrandFeatureBrandPage(
         }
     }
 }
+
+private const val BRAND_FEATURE_CONTENT_TYPE = "brand_feature"
 
 @Composable
 private fun Modifier.brandFeaturePageInsets(): Modifier = fillMaxSize()

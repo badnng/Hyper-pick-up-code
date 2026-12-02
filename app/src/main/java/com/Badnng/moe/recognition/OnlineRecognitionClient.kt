@@ -50,7 +50,8 @@ class OnlineRecognitionClient(context: Context) {
         mimoBillingMode: MimoBillingMode,
         barcodeBrandHint: String? = null,
     ): List<RecognitionResult> {
-        val imageDataUrl = bitmap.toImageDataUrl()
+        // 缩放 + JPEG + Base64 是纯 CPU 的重活，必须在进入 request() 的 IO 段之前切走主线程。
+        val imageDataUrl = withContext(Dispatchers.Default) { bitmap.toImageDataUrl() }
         return request(
             provider = provider,
             model = model,
