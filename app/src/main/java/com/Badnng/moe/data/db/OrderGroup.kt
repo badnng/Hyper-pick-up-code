@@ -26,4 +26,7 @@ data class OrderGroup(
     val iconResName: String? = null,  // 自定义图标资源名，如 "ic_mcdonalds"
     @ColumnInfo(defaultValue = "'[]'")
     val screenshotPathsJson: String = "[]", // 组内所有采集来源图，保留 screenshotPath 兼容旧数据
+    val pickupLocation: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isManualGroup: Boolean = false,
 )

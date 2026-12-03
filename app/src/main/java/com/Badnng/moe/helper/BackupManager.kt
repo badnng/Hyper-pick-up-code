@@ -638,6 +638,7 @@ object BackupManager {
                     put("orderType", order.orderType); putNullable("brandName", order.brandName)
                     putNullable("sourceApp", order.sourceApp); putNullable("sourcePackage", order.sourcePackage)
                     putNullable("fullText", order.fullText); putNullable("pickupLocation", order.pickupLocation)
+                    putNullable("rawPickupLocation", order.rawPickupLocation)
                     putNullable("groupId", order.groupId); putNullable("recognitionMode", order.recognitionMode)
                     putNullable("recognitionInputType", order.recognitionInputType)
                     putNullable("recognitionTrigger", order.recognitionTrigger)
@@ -672,6 +673,8 @@ object BackupManager {
                     put("recognizedText", group.recognizedText); put("createdAt", group.createdAt)
                     put("isCompleted", group.isCompleted); putNullable("completedAt", group.completedAt)
                     put("orderCount", group.orderCount); putNullable("iconResName", group.iconResName)
+                    putNullable("pickupLocation", group.pickupLocation)
+                    put("isManualGroup", group.isManualGroup)
                 })
             }
         }
@@ -691,7 +694,9 @@ object BackupManager {
                     completedAt = json.optNullableLong("completedAt"), orderType = json.optString("orderType", "餐食"),
                     brandName = json.optNullableString("brandName"), sourceApp = json.optNullableString("sourceApp"),
                     sourcePackage = json.optNullableString("sourcePackage"), fullText = json.optNullableString("fullText"),
-                    pickupLocation = json.optNullableString("pickupLocation"), groupId = json.optNullableLong("groupId"),
+                    pickupLocation = json.optNullableString("pickupLocation"),
+                    rawPickupLocation = json.optNullableString("rawPickupLocation"),
+                    groupId = json.optNullableLong("groupId"),
                     recognitionMode = json.optNullableString("recognitionMode"),
                     recognitionInputType = json.optNullableString("recognitionInputType"),
                     recognitionTrigger = json.optNullableString("recognitionTrigger"),
@@ -722,6 +727,8 @@ object BackupManager {
                     recognizedText = json.optString("recognizedText", ""), createdAt = json.optLong("createdAt", 0L),
                     isCompleted = json.optBoolean("isCompleted", false), completedAt = json.optNullableLong("completedAt"),
                     orderCount = json.optInt("orderCount", 0), iconResName = json.optNullableString("iconResName"),
+                    pickupLocation = json.optNullableString("pickupLocation"),
+                    isManualGroup = json.optBoolean("isManualGroup", false),
                 ),
                 screenshotEntry = json.optNullableString("screenshotAsset"),
                 screenshotEntries = json.optJSONArray("screenshotAssets")?.let { assets ->

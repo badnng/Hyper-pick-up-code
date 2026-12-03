@@ -25,6 +25,9 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE id = :id")
     suspend fun getOrderById(id: String): OrderEntity?
 
+    @Query("SELECT * FROM orders WHERE id = :id")
+    fun observeOrderById(id: String): Flow<OrderEntity?>
+
     @Query("SELECT * FROM orders ORDER BY createdAt DESC")
     fun getAllOrders(): Flow<List<OrderEntity>>
 
@@ -54,4 +57,14 @@ interface OrderDao {
 
     @Query("UPDATE orders SET groupId = NULL WHERE groupId = :groupId")
     suspend fun detachGroupMembers(groupId: Long)
+
+    @Query("UPDATE orders SET groupId = :groupId WHERE id = :orderId")
+    suspend fun updateOrderGroup(orderId: String, groupId: Long?)
+
+    @Query("UPDATE orders SET pickupLocation = :pickupLocation, rawPickupLocation = :rawPickupLocation WHERE id = :orderId")
+    suspend fun updateOrderPickupLocation(
+        orderId: String,
+        pickupLocation: String?,
+        rawPickupLocation: String?,
+    )
 }

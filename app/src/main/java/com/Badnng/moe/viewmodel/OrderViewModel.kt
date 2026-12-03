@@ -3,6 +3,7 @@ package com.Badnng.moe.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.Badnng.moe.data.db.OrderDao
 import com.Badnng.moe.data.db.OrderDatabase
 import com.Badnng.moe.data.db.OrderEntity
@@ -10,11 +11,15 @@ import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.data.db.OrderGroupDao
 import com.Badnng.moe.data.repository.OrderGroupRepository
 import com.Badnng.moe.data.repository.OrderRepository
+import com.Badnng.moe.helper.DailyExpressGroupingHelper
 import com.Badnng.moe.helper.NotificationHelper
 import com.Badnng.moe.data.repository.OrderCompletionService
+import com.Badnng.moe.recognition.PickupLocationAliasResolver
+import com.Badnng.moe.recognition.PickupLocationGroup
 import com.Badnng.moe.wearable.WearableSyncManager
 import com.Badnng.moe.wearable.WearableSyncSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +29,7 @@ import kotlinx.coroutines.launch
 
 class OrderViewModel(application: Application) : AndroidViewModel(application), WearableSyncSource {
 
+    private val database: OrderDatabase
     private val orderDao: OrderDao
     private val orderGroupDao: OrderGroupDao
     private val repository: OrderRepository
@@ -53,7 +59,7 @@ class OrderViewModel(application: Application) : AndroidViewModel(application), 
     private val groupOrderFlows = mutableMapOf<Long, StateFlow<List<OrderEntity>>>()
 
     init {
-        val database = OrderDatabase.getDatabase(application)
+        database = OrderDatabase.getDatabase(application)
         orderDao = database.orderDao()
         orderGroupDao = database.orderGroupDao()
         repository = OrderRepository(orderDao)
@@ -192,5 +198,140 @@ class OrderViewModel(application: Application) : AndroidViewModel(application), 
 
     suspend fun checkAndDissolveGroup(groupId: Long) {
         completionService.reconcileGroup(groupId)
+    }
+
+    fun removeOrderFromGroup(orderId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val order = orderDao.getOrderById(orderId) ?: return@launch
+            val oldGroupId = order.groupId ?: return@launch
+            orderDao.updateOrderGroup(orderId, null)
+            completionService.reconcileGroup(oldGroupId)
+            if (!order.isCompleted) {
+                notificationHelper.showPromotedLiveUpdate(order.copy(groupId = null), order.brandName)
+            }
+        }
+    }
+
+    fun moveOrderToGroup(orderId: String, targetGroupId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val order = orderDao.getOrderById(orderId) ?: return@launch
+            val oldGroupId = order.groupId
+            if (oldGroupId == targetGroupId) return@launch
+            val targetGroup = orderGroupDao.getGroupById(targetGroupId) ?: return@launch
+            database.withTransaction {
+                orderDao.updateOrderGroup(orderId, targetGroupId)
+                orderGroupDao.setManualGroup(targetGroupId, true)
+                val targetOrders = orderDao.getOrdersInGroup(targetGroupId).filterNot { it.isCompleted }
+                orderGroupDao.updateOrderCount(targetGroupId, targetOrders.size)
+            }
+            val updatedTargetOrders = orderDao.getOrdersInGroup(targetGroupId).filterNot { it.isCompleted }
+            if (updatedTargetOrders.size >= 2) {
+                updatedTargetOrders.forEach { notificationHelper.cancelNotification(it.id) }
+                notificationHelper.showGroupNotification(
+                    targetGroup.copy(orderCount = updatedTargetOrders.size, isManualGroup = true),
+                    updatedTargetOrders,
+                )
+            }
+            if (oldGroupId != null) {
+                completionService.reconcileGroup(oldGroupId)
+            }
+        }
+    }
+
+    fun splitGroup(groupId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val group = orderGroupDao.getGroupById(groupId) ?: return@launch
+            val members = orderDao.getOrdersInGroup(groupId)
+            database.withTransaction {
+                orderDao.detachGroupMembers(groupId)
+                orderGroupDao.deleteGroup(group)
+            }
+            notificationHelper.cancelGroupNotification(groupId)
+            members.filterNot { it.isCompleted }.forEach { member ->
+                notificationHelper.showPromotedLiveUpdate(member.copy(groupId = null), member.brandName)
+            }
+        }
+    }
+
+    fun renameGroup(groupId: Long, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            orderGroupDao.renameGroup(groupId, cleanName, isManualGroup = true)
+            val updatedGroup = orderGroupDao.getGroupById(groupId) ?: return@launch
+            val pending = orderDao.getOrdersInGroup(groupId).filterNot { it.isCompleted }
+            if (pending.size >= 2) {
+                notificationHelper.showGroupNotification(updatedGroup, pending)
+            }
+        }
+    }
+
+    fun updateOrderPickupLocation(
+        orderId: String,
+        newLocation: String?,
+        regroupAfter: Boolean = true,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val order = orderDao.getOrderById(orderId) ?: return@launch
+            val cleanNew = newLocation?.trim()?.takeIf { it.isNotBlank() && it.any(Char::isLetterOrDigit) }
+            val preservedRaw = order.rawPickupLocation ?: order.pickupLocation
+            orderDao.updateOrderPickupLocation(orderId, cleanNew, preservedRaw)
+            if (regroupAfter) {
+                regroupPendingOrdersInternal()
+            }
+        }
+    }
+
+    fun regroupPendingOrders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            regroupPendingOrdersInternal()
+        }
+    }
+
+    suspend fun applyLocationRulesToExistingOrders(
+        groups: List<PickupLocationGroup>,
+    ): Map<String, String?> = withContext(Dispatchers.IO) {
+        val allOrders = orderDao.getAllOrdersList()
+        val previousLocations = LinkedHashMap<String, String?>()
+        allOrders.filter { !it.isCompleted }.forEach { order ->
+            val rawCandidate = order.rawPickupLocation ?: order.pickupLocation
+            val resolved = PickupLocationAliasResolver.resolve(
+                rawText = order.fullText ?: order.recognizedText,
+                recognizedLocation = rawCandidate,
+                groups = groups,
+            ).canonicalLocation?.trim()?.takeIf { it.isNotBlank() && it.any(Char::isLetterOrDigit) }
+            if (resolved != null && resolved != order.pickupLocation) {
+                previousLocations[order.id] = order.pickupLocation
+                orderDao.updateOrderPickupLocation(order.id, resolved, rawCandidate)
+            }
+        }
+        regroupPendingOrdersInternal()
+        previousLocations
+    }
+
+    suspend fun restoreOrderLocations(previousLocations: Map<String, String?>) = withContext(Dispatchers.IO) {
+        previousLocations.forEach { (orderId, prevLocation) ->
+            val order = orderDao.getOrderById(orderId) ?: return@forEach
+            orderDao.updateOrderPickupLocation(orderId, prevLocation, order.rawPickupLocation)
+        }
+        regroupPendingOrdersInternal()
+    }
+
+    private suspend fun regroupPendingOrdersInternal() {
+        val previousGroupIds = orderGroupDao.getAllGroupsList().map { it.id }.toSet()
+        DailyExpressGroupingHelper.regroupPendingExpressByDay(orderDao, orderGroupDao, getApplication())
+        val currentGroups = orderGroupDao.getAllGroupsList()
+        val currentGroupIds = currentGroups.map { it.id }.toSet()
+        (previousGroupIds - currentGroupIds).forEach { removedGroupId ->
+            notificationHelper.cancelGroupNotification(removedGroupId)
+        }
+        val allOrders = orderDao.getAllOrdersList()
+        currentGroups.filter { !it.isCompleted }.forEach { group ->
+            val pending = allOrders.filter { it.groupId == group.id && !it.isCompleted }
+                .sortedByDescending { it.createdAt }
+            if (pending.size >= 2) {
+                notificationHelper.showGroupNotification(group.copy(orderCount = pending.size), pending)
+            }
+        }
     }
 }

@@ -910,17 +910,20 @@ private fun MiuixGroupDetailRouteContent(
 ) {
     val context = LocalContext.current
     val db = remember { OrderDatabase.getDatabase(context) }
-    val group = remember(groupId, initialGroup) {
+    val seedGroup = remember(groupId, initialGroup) {
         initialGroup ?: runBlocking { db.orderGroupDao().getGroupById(groupId) }
     }
+    val group by db.orderGroupDao()
+        .observeGroupById(groupId)
+        .collectAsStateWithLifecycle(initialValue = seedGroup)
     val orders by db.orderGroupDao()
         .getOrdersByGroupId(groupId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val completedCount = orders.count { it.isCompleted }
     val totalCount = orders.size
-    if (group != null) {
+    group?.let { currentGroup ->
         com.Badnng.moe.ui.screen.miuix.MiuixGroupDetailScreen(
-            group = group,
+            group = currentGroup,
             orders = orders,
             completedCount = completedCount,
             totalCount = totalCount,

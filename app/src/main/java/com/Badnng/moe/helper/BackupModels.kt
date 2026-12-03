@@ -129,6 +129,7 @@ internal object BackupSettingsPolicy {
         "haptic_enabled",
         "predictive_back_enabled",
         "auto_group_enabled",
+        "auto_group_by_location_enabled",
         "sms_recognition_enabled",
         "notification_listener_recognition_enabled",
         "notification_listener_apps",
@@ -146,6 +147,7 @@ internal object BackupSettingsPolicy {
         OnlineRecognitionPreferences.CUSTOM_PROMPT_KEY,
         "recognition_blocked_words",
         "custom_pickup_locations",
+        "custom_pickup_location_groups",
         OcrDiagnosticsPreferences.DETAILS_ENABLED_KEY,
     )
     private val portablePrefixes = listOf("online_recognition_model_")

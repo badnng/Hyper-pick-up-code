@@ -1,10 +1,14 @@
 package com.Badnng.moe.ui.screen.miuix
 
+import android.app.Application
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,11 +31,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.Badnng.moe.data.db.OrderDatabase
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.helper.BrandIconResolver
@@ -71,6 +80,7 @@ import com.Badnng.moe.ui.screen.rememberDisplayCornerPercents
 import com.Badnng.moe.ui.screen.shareOriginalScreenshot
 import com.Badnng.moe.ui.screen.openPddIdentityEntry
 import com.Badnng.moe.ui.screen.openTaobaoIdentityEntry
+import com.Badnng.moe.viewmodel.OrderViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -81,12 +91,15 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 fun MiuixGroupDetailScreen(
@@ -111,6 +124,27 @@ fun MiuixGroupDetailScreen(
     val performHaptic = {
         if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
+    val orderViewModelFactory = remember(context) {
+        ViewModelProvider.AndroidViewModelFactory.getInstance(
+            context.applicationContext as Application,
+        )
+    }
+    val viewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
+    val db = remember(context) { OrderDatabase.getDatabase(context) }
+    val observedGroup by db.orderGroupDao()
+        .observeGroupById(group.id)
+        .collectAsStateWithLifecycle(initialValue = group)
+    val currentGroup = observedGroup ?: group
+    val allIncompleteGroups by viewModel.incompleteGroups.collectAsStateWithLifecycle()
+    LaunchedEffect(observedGroup) {
+        if (observedGroup == null) {
+            onBack()
+        }
+    }
+    var showRenameDialog by remember(group.id) { mutableStateOf(false) }
+    var showSplitConfirm by remember(group.id) { mutableStateOf(false) }
+    var managingOrder by remember(group.id) { mutableStateOf<OrderEntity?>(null) }
+
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberMiuixBackdrop()
     val blurEnabled = backdrop != null
@@ -121,8 +155,8 @@ fun MiuixGroupDetailScreen(
     }
     val screenshotCornerPercents = rememberDisplayCornerPercents()
     var expandedTopBarHeightPx by remember(group.id) { mutableIntStateOf(0) }
-    val screenshotPaths = remember(context, group.screenshotPath, group.screenshotPathsJson, orders) {
-        GroupScreenshotPaths.all(group, orders)
+    val screenshotPaths = remember(context, currentGroup.screenshotPath, currentGroup.screenshotPathsJson, orders) {
+        GroupScreenshotPaths.all(currentGroup, orders)
             .filter { ScreenshotStorage.exists(context, it) }
     }
     var fullScreenImagePath by remember(group.id) { mutableStateOf<String?>(null) }
@@ -196,11 +230,28 @@ fun MiuixGroupDetailScreen(
                 }
                 item(key = "groupSummary") {
                     MiuixGroupSummary(
-                        group = group,
+                        group = currentGroup,
                         completedCount = completedCount,
                         totalCount = totalCount,
                         progress = progress,
                     )
+                }
+                item(key = "groupManageActions") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextButton(
+                            text = "重命名分组",
+                            onClick = { performHaptic(); showRenameDialog = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            text = "拆分分组",
+                            onClick = { performHaptic(); showSplitConfirm = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 item { SmallTitle(text = "订单列表") }
                 if (orders.isEmpty()) {
@@ -228,12 +279,16 @@ fun MiuixGroupDetailScreen(
                                         performHaptic()
                                         onMarkOrderCompleted(order)
                                     },
+                                    onManageGroup = {
+                                        performHaptic()
+                                        managingOrder = order
+                                    },
                                 )
                             }
                         }
                     }
                 }
-                if (group.orderType == "快递") {
+                if (currentGroup.orderType == "快递") {
                     item { SmallTitle(text = "身份码快捷入口") }
                     item {
                         Card(modifier = Modifier.padding(horizontal = 12.dp).miuixReadableCardShadow()) {
@@ -257,16 +312,17 @@ fun MiuixGroupDetailScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            MiuixGroupInfoRow("来源应用", group.sourceApp ?: "未记录")
-                            MiuixGroupInfoRow("来源包名", group.sourcePackage ?: "未记录")
-                            MiuixGroupInfoRow("创建时间", formatOrderTime(group.createdAt))
-                            MiuixGroupInfoRow("订单组 ID", group.id.toString(), monospace = true)
+                            MiuixGroupInfoRow("取件地点", currentGroup.pickupLocation ?: "未指定")
+                            MiuixGroupInfoRow("来源应用", currentGroup.sourceApp ?: "未记录")
+                            MiuixGroupInfoRow("来源包名", currentGroup.sourcePackage ?: "未记录")
+                            MiuixGroupInfoRow("创建时间", formatOrderTime(currentGroup.createdAt))
+                            MiuixGroupInfoRow("订单组 ID", currentGroup.id.toString(), monospace = true)
                         }
                     }
                 }
                 item { SmallTitle(text = "原文记录") }
                 item {
-                    val originalText = group.recognizedText.ifBlank { "未记录" }
+                    val originalText = currentGroup.recognizedText.ifBlank { "未记录" }
                     Card(
                         modifier = Modifier.padding(horizontal = 12.dp).miuixReadableCardShadow(),
                         onClick = { performHaptic(); originalExpanded = !originalExpanded },
@@ -310,6 +366,144 @@ fun MiuixGroupDetailScreen(
 
     fullScreenImagePath?.let { path ->
         FullScreenImageDialog(path) { fullScreenImagePath = null }
+    }
+
+    if (showRenameDialog) {
+        var showDialog by remember(currentGroup.id) { mutableStateOf(true) }
+        var draftName by remember(currentGroup.id, currentGroup.name) { mutableStateOf(currentGroup.name) }
+        WindowDialog(
+            title = "重命名分组",
+            show = showDialog,
+            onDismissRequest = { performHaptic(); showDialog = false },
+            onDismissFinished = { showRenameDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    value = draftName,
+                    onValueChange = { draftName = it.replace("\n", "") },
+                    label = "分组名称",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { performHaptic(); showDialog = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = "确定",
+                        onClick = {
+                            performHaptic()
+                            if (draftName.trim().isNotBlank()) {
+                                viewModel.renameGroup(currentGroup.id, draftName)
+                                showDialog = false
+                            } else {
+                                Toast.makeText(context, "请输入分组名称", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSplitConfirm) {
+        var showDialog by remember(currentGroup.id) { mutableStateOf(true) }
+        var splitConfirmed by remember(currentGroup.id) { mutableStateOf(false) }
+        WindowDialog(
+            title = "拆分此分组？",
+            show = showDialog,
+            onDismissRequest = { performHaptic(); showDialog = false },
+            onDismissFinished = {
+                showSplitConfirm = false
+                if (splitConfirmed) {
+                    viewModel.splitGroup(currentGroup.id)
+                    onBack()
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "拆分后不会删除订单，所有取件码将恢复为独立显示，并保留各自状态与原始地址。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { performHaptic(); showDialog = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = "确认拆分",
+                        onClick = {
+                            performHaptic()
+                            splitConfirmed = true
+                            showDialog = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
+    }
+
+    managingOrder?.let { targetOrder ->
+        var showDialog by remember(targetOrder.id) { mutableStateOf(true) }
+        val otherGroups = allIncompleteGroups.filter { it.id != currentGroup.id && !it.isCompleted }
+        WindowDialog(
+            title = "调整取件码「${targetOrder.takeoutCode}」",
+            show = showDialog,
+            onDismissRequest = { performHaptic(); showDialog = false },
+            onDismissFinished = { managingOrder = null },
+        ) {
+            Column(modifier = Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        text = "移出此分组（单独显示）",
+                        onClick = {
+                            performHaptic()
+                            viewModel.removeOrderFromGroup(targetOrder.id)
+                            showDialog = false
+                            Toast.makeText(context, "已移出分组", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                    if (otherGroups.isNotEmpty()) {
+                        Text(
+                            text = "移动到其他分组：",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        otherGroups.forEach { dest ->
+                            TextButton(
+                                text = dest.name,
+                                onClick = {
+                                    performHaptic()
+                                    viewModel.moveOrderToGroup(targetOrder.id, dest.id)
+                                    showDialog = false
+                                    Toast.makeText(context, "已移动到「${dest.name}」", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    text = "取消",
+                    onClick = { performHaptic(); showDialog = false },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
@@ -445,6 +639,7 @@ internal fun MiuixGroupOrderItem(
     onClick: () -> Unit,
     onMarkCompleted: () -> Unit,
     contentModifier: Modifier = Modifier.padding(GroupOrderContentPadding),
+    onManageGroup: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val customIcon = remember(order.brandName) {
@@ -507,9 +702,16 @@ internal fun MiuixGroupOrderItem(
                         MiuixTheme.colorScheme.primary
                     },
                 )
-                if (!order.isCompleted) {
-                    IconButton(onClick = onMarkCompleted) {
-                        Icon(MiuixIcons.Regular.Ok, contentDescription = "标记完成")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!order.isCompleted) {
+                        IconButton(onClick = onMarkCompleted) {
+                            Icon(MiuixIcons.Regular.Ok, contentDescription = "标记完成")
+                        }
+                    }
+                    if (onManageGroup != null) {
+                        IconButton(onClick = onManageGroup) {
+                            Icon(MiuixIcons.Regular.More, contentDescription = "分组操作")
+                        }
                     }
                 }
             }
