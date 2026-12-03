@@ -185,6 +185,31 @@ class OrderDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrationElevenToTwelveAddsRawLocationAndGroupMetadata() {
+        val database = openHelper.writableDatabase
+        OrderDatabase.MIGRATION_10_11.migrate(database)
+        OrderDatabase.MIGRATION_11_12.migrate(database)
+        OrderDatabase.MIGRATION_11_12.migrate(database)
+
+        val orderColumns = database.query("PRAGMA table_info(`orders`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            buildSet {
+                while (cursor.moveToNext()) add(cursor.getString(nameIndex))
+            }
+        }
+        assertTrue(orderColumns.contains("rawPickupLocation"))
+
+        val groupColumns = database.query("PRAGMA table_info(`order_groups`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            buildSet {
+                while (cursor.moveToNext()) add(cursor.getString(nameIndex))
+            }
+        }
+        assertTrue(groupColumns.contains("pickupLocation"))
+        assertTrue(groupColumns.contains("isManualGroup"))
+    }
+
     private companion object {
         const val DATABASE_NAME = "migration-v6-v7-test.db"
     }

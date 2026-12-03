@@ -1,5 +1,6 @@
 package com.Badnng.moe.ui.screen
 
+import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,6 +8,19 @@ import android.content.Intent
 import android.os.Build
 import android.view.RoundedCorner
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +28,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -22,11 +39,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.Badnng.moe.data.db.OrderDatabase
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ocr.OcrDiagnosticSnapshotCodec
 import com.Badnng.moe.ocr.OcrDiagnosticsPreferences
 import com.Badnng.moe.ocr.PaddleOcrHelper
+import com.Badnng.moe.recognition.PickupLocationGroupStore
 import com.Badnng.moe.recognition.SecureApiKeyStore
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.OcrDebugUiState
@@ -35,6 +54,14 @@ import com.Badnng.moe.ui.component.OrderDetailUiState
 import com.Badnng.moe.ui.component.OrderDiagnosticReportFormatter
 import com.Badnng.moe.ui.component.ScreenshotCornerPercents
 import com.Badnng.moe.ui.component.orderOriginalText
+import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.viewmodel.OrderViewModel
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -55,6 +82,18 @@ fun OrderDetailHost(
     val preferences = remember(context) {
         context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
     }
+    val isMiuix = rememberMiuixStyle()
+    val orderViewModelFactory = remember(context) {
+        ViewModelProvider.AndroidViewModelFactory.getInstance(
+            context.applicationContext as Application,
+        )
+    }
+    val viewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
+    val observedOrder by remember(context, order.id) {
+        OrderDatabase.getDatabase(context).orderDao().observeOrderById(order.id)
+    }.collectAsStateWithLifecycle(initialValue = order)
+    val currentOrder = observedOrder ?: order
+    var showEditLocationDialog by remember(order.id) { mutableStateOf(false) }
     val screenshotExists = remember(context, order.screenshotPath) {
         ScreenshotStorage.exists(context, order.screenshotPath)
     }
@@ -108,9 +147,9 @@ fun OrderDetailHost(
     val knownSecrets = remember(context, order.id) {
         SecureApiKeyStore(context).exportApiKeys().values.toList()
     }
-    val report = remember(order, appVersion, screenshotExists, knownSecrets) {
+    val report = remember(currentOrder, appVersion, screenshotExists, knownSecrets) {
         OrderDiagnosticReportFormatter.build(
-            order = order,
+            order = currentOrder,
             appVersion = appVersion,
             deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
@@ -121,7 +160,7 @@ fun OrderDetailHost(
 
     LocalAppUi.current.orderDetailContent(
         OrderDetailUiState(
-            order = order,
+            order = currentOrder,
             fullTextExpanded = fullTextExpanded,
             technicalExpanded = technicalExpanded,
             screenshotExists = screenshotExists,
@@ -134,9 +173,9 @@ fun OrderDetailHost(
             hideLowConfidenceOcr = hideLowConfidenceOcr,
         ),
         OrderDetailActions(
-            onCopyCode = { copy("取餐码", order.takeoutCode) },
+            onCopyCode = { copy("取餐码", currentOrder.takeoutCode) },
             onCopyOriginal = {
-                orderOriginalText(order)?.let { copy("识别原文", it) }
+                orderOriginalText(currentOrder)?.let { copy("识别原文", it) }
             },
             onCopyDiagnostics = { copy("澎湃记识别诊断", report) },
             onCopyOcrDebug = {
@@ -152,13 +191,138 @@ fun OrderDetailHost(
             onShowImage = { if (screenshotExists) showFullScreen = true },
             onShareScreenshot = {
                 if (screenshotExists) {
-                    shareOriginalScreenshot(context, order.screenshotPath)
+                    shareOriginalScreenshot(context, currentOrder.screenshotPath)
                 }
             },
             performHaptic = performHaptic,
+            onEditPickupLocation = { showEditLocationDialog = true },
         ),
         modifier,
     )
+
+    if (showEditLocationDialog) {
+        val configuredGroups = remember(showEditLocationDialog) {
+            PickupLocationGroupStore.load(context)
+        }
+        var draftLocation by remember(currentOrder.id, showEditLocationDialog) {
+            mutableStateOf(currentOrder.pickupLocation.orEmpty())
+        }
+        val applyLocation: (String?) -> Unit = { newLoc ->
+            viewModel.updateOrderPickupLocation(currentOrder.id, newLoc, regroupAfter = true)
+            showEditLocationDialog = false
+            Toast.makeText(context, "已更新取件地点并重算分组", Toast.LENGTH_SHORT).show()
+        }
+        if (isMiuix) {
+            var showMiuixDialog by remember(currentOrder.id, showEditLocationDialog) { mutableStateOf(true) }
+            WindowDialog(
+                title = "修改取件地点",
+                show = showMiuixDialog,
+                onDismissRequest = { performHaptic(); showMiuixDialog = false },
+                onDismissFinished = { showEditLocationDialog = false },
+            ) {
+                Column(
+                    modifier = Modifier.heightIn(max = 480.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (!currentOrder.rawPickupLocation.isNullOrBlank()) {
+                            MiuixText(
+                                text = "原始识别地址：${currentOrder.rawPickupLocation}",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        MiuixTextField(
+                            value = draftLocation,
+                            onValueChange = { draftLocation = it.replace("\n", "") },
+                            label = "取件地点（留空则清除）",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (configuredGroups.isNotEmpty()) {
+                            MiuixText(
+                                text = "快速选择已配置地点：",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            configuredGroups.forEach { locGroup ->
+                                MiuixTextButton(
+                                    text = locGroup.name,
+                                    onClick = { performHaptic(); applyLocation(locGroup.name) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MiuixTextButton(
+                            text = "取消",
+                            onClick = { performHaptic(); showMiuixDialog = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MiuixTextButton(
+                            text = "保存",
+                            onClick = { performHaptic(); applyLocation(draftLocation) },
+                            modifier = Modifier.weight(1f),
+                            colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showEditLocationDialog = false },
+                title = { Text("修改取件地点") },
+                text = {
+                    Column(
+                        modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (!currentOrder.rawPickupLocation.isNullOrBlank()) {
+                            Text(
+                                text = "原始识别地址：${currentOrder.rawPickupLocation}",
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = draftLocation,
+                            onValueChange = { draftLocation = it.replace("\n", "") },
+                            label = { Text("取件地点（留空则清除）") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (configuredGroups.isNotEmpty()) {
+                            Text(
+                                text = "快速选择已配置地点：",
+                                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                            )
+                            configuredGroups.forEach { locGroup ->
+                                OutlinedButton(
+                                    onClick = { performHaptic(); applyLocation(locGroup.name) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(15.dp),
+                                ) {
+                                    Text(locGroup.name)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { performHaptic(); applyLocation(draftLocation) }) {
+                        Text("保存")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditLocationDialog = false }) { Text("取消") }
+                },
+            )
+        }
+    }
 
     if (showFullScreen && screenshotExists) {
         FullScreenImageDialog(order.screenshotPath) {

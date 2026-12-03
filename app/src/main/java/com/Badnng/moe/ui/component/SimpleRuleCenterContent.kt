@@ -1,5 +1,6 @@
 package com.Badnng.moe.ui.component
 
+import android.app.Application
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -893,7 +894,29 @@ private fun CustomLocationsPage(
     performHaptic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val state = rememberCustomPickupLocationsEditorState()
+    val coroutineScope = rememberCoroutineScope()
+    val orderViewModelFactory = remember(context) {
+        ViewModelProvider.AndroidViewModelFactory.getInstance(
+            context.applicationContext as Application,
+        )
+    }
+    val orderViewModel: com.Badnng.moe.viewmodel.OrderViewModel = viewModel(factory = orderViewModelFactory)
+    val orders by orderViewModel.orders.collectAsStateWithLifecycle()
+
+    val onApplyRulesToOrders: (List<com.Badnng.moe.recognition.PickupLocationGroup>, (Map<String, String?>) -> Unit) -> Unit =
+        { groups, onDone ->
+            coroutineScope.launch {
+                val previous = orderViewModel.applyLocationRulesToExistingOrders(groups)
+                onDone(previous)
+            }
+        }
+    val onRestoreOrderLocations: (Map<String, String?>) -> Unit = { previous ->
+        coroutineScope.launch {
+            orderViewModel.restoreOrderLocations(previous)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -904,9 +927,21 @@ private fun CustomLocationsPage(
             RuleSectionTitle("自定义取件地点", isMiuix)
             Box(Modifier.padding(horizontal = 12.dp)) {
                 if (isMiuix) {
-                    MiuixCustomPickupLocationsEditor(state, performHaptic)
+                    MiuixCustomPickupLocationsEditor(
+                        state = state,
+                        performHaptic = performHaptic,
+                        existingOrders = orders,
+                        onApplyRulesToOrders = onApplyRulesToOrders,
+                        onRestoreOrderLocations = onRestoreOrderLocations,
+                    )
                 } else {
-                    Md3eCustomPickupLocationsEditor(state, performHaptic)
+                    Md3eCustomPickupLocationsEditor(
+                        state = state,
+                        performHaptic = performHaptic,
+                        existingOrders = orders,
+                        onApplyRulesToOrders = onApplyRulesToOrders,
+                        onRestoreOrderLocations = onRestoreOrderLocations,
+                    )
                 }
             }
         }

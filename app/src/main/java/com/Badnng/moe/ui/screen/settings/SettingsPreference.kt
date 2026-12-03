@@ -63,7 +63,11 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
+import com.Badnng.moe.helper.DailyExpressGroupingHelper
+import com.Badnng.moe.helper.PickupLocationGroupingPlanner
 import com.Badnng.moe.helper.SuperIslandHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.Badnng.moe.privacy.PrivacyConsent
 import com.Badnng.moe.ui.theme.MD3E_MONET_ENABLED_KEY
 import com.Badnng.moe.ui.theme.MIUIX_MONET_ENABLED_KEY
@@ -218,6 +222,15 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     var autoGroupEnabled by remember {
         mutableStateOf(prefs.getBoolean("auto_group_enabled", true))
     }
+    var autoGroupByLocationEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(
+                PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_KEY,
+                PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_DEFAULT,
+            )
+        )
+    }
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
     val bottomBarSection: @Composable () -> Unit = {
         if (isMiuix) {
@@ -479,20 +492,48 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     }
 
     val featureSection: @Composable () -> Unit = {
+        val triggerRegroup: () -> Unit = {
+            coroutineScope.launch(Dispatchers.IO) {
+                val db = com.Badnng.moe.data.db.OrderDatabase.getDatabase(context)
+                DailyExpressGroupingHelper.regroupPendingExpressByDay(
+                    db.orderDao(),
+                    db.orderGroupDao(),
+                    context,
+                )
+            }
+        }
         if (!isMiuix) {
             PreferenceSection(title = "订单管理") {
                 SettingsGroup {
                     SettingsGroupSwitchItem(
                         title = "快递自动合并",
-                        description = "自动将同一天的快递订单合并为一个组",
-                        position = GroupPosition.Single,
+                        description = "自动将待取订单按规则合并为分组",
+                        position = if (autoGroupEnabled) GroupPosition.First else GroupPosition.Single,
                         checked = autoGroupEnabled,
                         onCheckedChange = {
                             performHaptic()
                             autoGroupEnabled = it
                             prefs.edit().putBoolean("auto_group_enabled", it).apply()
+                            if (it) triggerRegroup()
                         }
                     )
+                    if (autoGroupEnabled) {
+                        SettingsGroupSwitchItem(
+                            title = "按取件地点自动分组",
+                            description = "同地点多商户/取件码同组，不同地点分开；未识别地点的订单保持单条显示",
+                            position = GroupPosition.Last,
+                            checked = autoGroupByLocationEnabled,
+                            onCheckedChange = {
+                                performHaptic()
+                                autoGroupByLocationEnabled = it
+                                prefs.edit().putBoolean(
+                                    PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_KEY,
+                                    it,
+                                ).apply()
+                                triggerRegroup()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -502,14 +543,35 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 SwitchPreference(
                     title = "快递自动合并",
-                    summary = "自动将同一天的快递订单合并为一个组",
+                    summary = "自动将待取订单按规则合并为分组",
                     checked = autoGroupEnabled,
                     onCheckedChange = {
                         performHaptic()
                         autoGroupEnabled = it
                         prefs.edit().putBoolean("auto_group_enabled", it).apply()
+                        if (it) triggerRegroup()
                     }
                 )
+                AnimatedVisibility(
+                    visible = autoGroupEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    SwitchPreference(
+                        title = "按取件地点自动分组",
+                        summary = "同地点多商户/取件码同组，不同地点分开；未识别地点的订单保持单条显示",
+                        checked = autoGroupByLocationEnabled,
+                        onCheckedChange = {
+                            performHaptic()
+                            autoGroupByLocationEnabled = it
+                            prefs.edit().putBoolean(
+                                PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_KEY,
+                                it,
+                            ).apply()
+                            triggerRegroup()
+                        }
+                    )
+                }
                 SwitchPreference(
                     title = "短信识别取件码",
                     summary = "自动识别收到的短信中的快递取件码和取餐码",

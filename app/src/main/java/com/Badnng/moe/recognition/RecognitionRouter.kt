@@ -385,16 +385,20 @@ class RecognitionRouter(context: Context) {
         orders: List<RecognitionResult>,
         sourceText: String? = null,
     ): List<RecognitionResult> {
-        // 在各识别引擎返回后统一应用，避免模板或词汇引擎提前返回时绕过自定义地点。
-        val configuredLocations = settings.getString(RecognitionPickupLocationPolicy.SETTINGS_KEY, "").orEmpty()
-        if (configuredLocations.isBlank()) return orders
+        // 在各识别引擎返回后统一应用，保留原始识别地址并将规范化地点写入 pickupLocation。
+        val groups = PickupLocationGroupStore.load(settings)
+        val legacyLocations = settings.getString(RecognitionPickupLocationPolicy.SETTINGS_KEY, "").orEmpty()
         return orders.map { order ->
+            val rawCandidate = order.rawPickupLocation ?: order.pickupLocation
+            val resolved = PickupLocationAliasResolver.resolve(
+                rawText = sourceText ?: order.fullText,
+                recognizedLocation = rawCandidate,
+                groups = groups,
+                legacyConfiguredLocations = legacyLocations,
+            )
             order.copy(
-                pickupLocation = RecognitionPickupLocationPolicy.resolve(
-                    text = sourceText ?: order.fullText,
-                    configuredLocations = configuredLocations,
-                    recognizedLocation = order.pickupLocation,
-                ),
+                pickupLocation = resolved.canonicalLocation,
+                rawPickupLocation = resolved.rawLocation ?: rawCandidate,
             )
         }
     }

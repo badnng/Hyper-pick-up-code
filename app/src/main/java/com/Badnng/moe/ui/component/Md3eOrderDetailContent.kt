@@ -119,6 +119,18 @@ fun Md3eOrderDetailContent(
         item {
             Md3eDetailSection("识别结果") {
                 Md3eDetailRow("取件位置", displayablePickupLocation(order.pickupLocation) ?: UNRECORDED_VALUE)
+                displayableRawPickupLocation(order)?.let { raw ->
+                    Md3eDetailRow("原始地址", raw)
+                }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        actions.performHaptic()
+                        actions.onEditPickupLocation()
+                    },
+                    shape = RoundedCornerShape(15.dp),
+                ) {
+                    Text("调整取件地点")
+                }
                 Md3eDetailRow("来源应用", order.sourceApp ?: UNRECORDED_VALUE)
                 Md3eDetailRow("来源包名", order.sourcePackage ?: UNRECORDED_VALUE)
                 Md3eDetailRow("触发方式", recognitionTriggerLabel(order))

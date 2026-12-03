@@ -5,6 +5,7 @@ import com.Badnng.moe.data.db.OrderDao
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.data.db.OrderGroupDao
+import com.Badnng.moe.recognition.PickupLocationGroupStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -13,77 +14,80 @@ import java.util.Locale
 data class DailyGroupingResult(
     val group: OrderGroup?,
     val groupOrders: List<OrderEntity>,
-    val singleOrdersToNotify: List<OrderEntity>
+    val singleOrdersToNotify: List<OrderEntity>,
+    val groups: List<OrderGroup> = listOfNotNull(group),
 )
 
 object DailyExpressGroupingHelper {
     suspend fun regroupPendingExpressByDay(
         orderDao: OrderDao,
         groupDao: OrderGroupDao,
-        context: Context? = null
+        context: Context? = null,
     ) {
-        // 检查自动合并开关
-        if (context != null) {
-            val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("auto_group_enabled", true)) return
-        }
+        val prefs = context?.applicationContext?.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val autoGroupEnabled = prefs?.getBoolean(PickupLocationGroupingPlanner.AUTO_GROUP_ENABLED_KEY, true) ?: true
+        if (!autoGroupEnabled) return
+
+        val autoGroupByLocationEnabled = prefs?.getBoolean(
+            PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_KEY,
+            PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_DEFAULT,
+        ) ?: PickupLocationGroupingPlanner.AUTO_GROUP_BY_LOCATION_DEFAULT
+
+        val locationGroups = prefs?.let(PickupLocationGroupStore::load).orEmpty()
+        val legacyConfiguredLocations = prefs?.getString(PickupLocationGroupStore.LEGACY_KEY, "").orEmpty()
 
         val allOrders = orderDao.getAllOrdersList()
-        val pendingExpress = allOrders.filter { it.orderType == "快递" && !it.isCompleted }
-        if (pendingExpress.isEmpty()) return
-
-        val dayFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val groupedByDay = pendingExpress.groupBy { dayFormatter.format(Date(it.createdAt)) }
         val allGroups = groupDao.getAllGroupsList()
 
-        groupedByDay.forEach { (dayName, ordersOfDay) ->
-            if (ordersOfDay.size < 2) return@forEach
+        val plan = PickupLocationGroupingPlanner.plan(
+            allOrders = allOrders,
+            allGroups = allGroups,
+            autoGroupEnabled = autoGroupEnabled,
+            autoGroupByLocationEnabled = autoGroupByLocationEnabled,
+            locationGroups = locationGroups,
+            legacyConfiguredLocations = legacyConfiguredLocations,
+        )
 
-            val latest = ordersOfDay.maxByOrNull { it.createdAt } ?: return@forEach
-            val existingGroup = allGroups.firstOrNull {
-                !it.isCompleted && it.orderType == "快递" && it.name == dayName
-            }
+        val orderById = allOrders.associateBy { it.id }.toMutableMap()
 
-            val groupId = if (existingGroup != null) {
-                groupDao.updateGroup(
-                    existingGroup.copy(
-                        screenshotPath = existingGroup.screenshotPath.ifBlank { latest.screenshotPath },
-                        screenshotPathsJson = GroupScreenshotPaths.encode(
-                            GroupScreenshotPaths.all(existingGroup, ordersOfDay),
-                        ),
-                        recognizedText = latest.fullText ?: existingGroup.recognizedText,
-                        sourceApp = latest.sourceApp ?: existingGroup.sourceApp,
-                        sourcePackage = latest.sourcePackage ?: existingGroup.sourcePackage,
-                        brandName = latest.brandName ?: existingGroup.brandName
-                    )
-                )
-                existingGroup.id
-            } else {
-                groupDao.insertGroup(
-                    OrderGroup(
-                        name = dayName,
-                        orderType = "快递",
-                        brandName = latest.brandName,
-                        screenshotPath = latest.screenshotPath,
-                        screenshotPathsJson = GroupScreenshotPaths.encode(
-                            ordersOfDay.sortedBy(OrderEntity::createdAt).map(OrderEntity::screenshotPath),
-                        ),
-                        sourceApp = latest.sourceApp,
-                        sourcePackage = latest.sourcePackage,
-                        recognizedText = latest.fullText ?: "",
-                        createdAt = latest.createdAt,
-                        isCompleted = false,
-                        orderCount = ordersOfDay.size
-                    )
-                )
-            }
+        plan.normalizedOrderLocations.forEach { (orderId, canonicalLocation) ->
+            val current = orderById[orderId] ?: return@forEach
+            val rawLocation = current.rawPickupLocation ?: current.pickupLocation
+            val updatedOrder = current.copy(
+                pickupLocation = canonicalLocation,
+                rawPickupLocation = rawLocation,
+            )
+            orderDao.updateOrderPickupLocation(orderId, canonicalLocation, rawLocation)
+            orderById[orderId] = updatedOrder
+        }
 
-            ordersOfDay.forEach { order ->
-                if (order.groupId != groupId) {
-                    orderDao.update(order.copy(groupId = groupId))
+        // 先解除待解散组的成员关联，再删除组，避免外键 ON DELETE CASCADE 误删订单。
+        plan.dissolvedGroups.forEach { dissolved ->
+            orderDao.detachGroupMembers(dissolved.id)
+            groupDao.deleteGroup(dissolved)
+        }
+
+        plan.detachedOrderIds.forEach { orderId ->
+            orderDao.updateOrderGroup(orderId, null)
+        }
+
+        plan.updates.forEach { update ->
+            groupDao.updateGroup(update.updatedGroup)
+            update.memberOrders.forEach { member ->
+                val latestMember = orderById[member.id] ?: member
+                if (latestMember.groupId != update.updatedGroup.id) {
+                    orderDao.updateOrderGroup(latestMember.id, update.updatedGroup.id)
                 }
             }
-            groupDao.updateOrderCount(groupId, ordersOfDay.size)
+            groupDao.updateOrderCount(update.updatedGroup.id, update.memberOrders.size)
+        }
+
+        plan.creations.forEach { creation ->
+            val newGroupId = groupDao.insertGroup(creation.newGroup)
+            creation.memberOrders.forEach { member ->
+                orderDao.updateOrderGroup(member.id, newGroupId)
+            }
+            groupDao.updateOrderCount(newGroupId, creation.memberOrders.size)
         }
     }
 
@@ -95,90 +99,37 @@ object DailyExpressGroupingHelper {
         recognizedText: String,
         sourceApp: String?,
         sourcePackage: String?,
-        defaultBrand: String?
+        defaultBrand: String?,
+        context: Context? = null,
     ): DailyGroupingResult {
         if (newlyInsertedOrders.isEmpty()) {
-            return DailyGroupingResult(null, emptyList(), emptyList())
+            return DailyGroupingResult(null, emptyList(), emptyList(), emptyList())
         }
 
-        val newExpressOrders = newlyInsertedOrders.filter { it.orderType == "快递" && !it.isCompleted }
-        if (newExpressOrders.isEmpty()) {
-            return DailyGroupingResult(null, emptyList(), newlyInsertedOrders)
-        }
+        regroupPendingExpressByDay(orderDao, groupDao, context)
 
-        val now = System.currentTimeMillis()
-        val (dayStart, dayEnd) = getDayRange(now)
-        val dayName = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))
+        val refreshedInserted = newlyInsertedOrders.mapNotNull { orderDao.getOrderById(it.id) }
+        val groupedIds = refreshedInserted.mapNotNull { it.groupId }.distinct()
+        if (groupedIds.isEmpty()) {
+            return DailyGroupingResult(null, emptyList(), refreshedInserted, emptyList())
+        }
 
         val allOrders = orderDao.getAllOrdersList()
-        val todayPendingExpressOrders = allOrders.filter {
-            it.orderType == "快递" &&
-                !it.isCompleted &&
-                it.createdAt in dayStart until dayEnd
-        }
-
-        if (todayPendingExpressOrders.size < 2) {
-            return DailyGroupingResult(null, emptyList(), newlyInsertedOrders)
-        }
-
-        val allGroups = groupDao.getAllGroupsList()
-        val existingTodayGroup = allGroups.firstOrNull {
-            !it.isCompleted && it.orderType == "快递" && it.name == dayName
-        }
-
-        val groupId = if (existingTodayGroup != null) {
-            groupDao.updateGroup(
-                existingTodayGroup.copy(
-                    screenshotPath = existingTodayGroup.screenshotPath.ifBlank { screenshotPath },
-                    screenshotPathsJson = GroupScreenshotPaths.encode(
-                        GroupScreenshotPaths.all(existingTodayGroup, todayPendingExpressOrders) + screenshotPath,
-                    ),
-                    recognizedText = recognizedText,
-                    sourceApp = sourceApp ?: existingTodayGroup.sourceApp,
-                    sourcePackage = sourcePackage ?: existingTodayGroup.sourcePackage,
-                    brandName = defaultBrand ?: existingTodayGroup.brandName
-                )
-            )
-            existingTodayGroup.id
+        val affectedGroups = groupedIds.mapNotNull { groupDao.getGroupById(it) }
+        val primaryGroup = affectedGroups.firstOrNull()
+        val primaryGroupOrders = if (primaryGroup != null) {
+            allOrders.filter { it.groupId == primaryGroup.id }.sortedByDescending { it.createdAt }
         } else {
-            groupDao.insertGroup(
-                OrderGroup(
-                    name = dayName,
-                    orderType = "快递",
-                    brandName = defaultBrand,
-                    screenshotPath = screenshotPath,
-                    screenshotPathsJson = GroupScreenshotPaths.encode(
-                        todayPendingExpressOrders.sortedBy(OrderEntity::createdAt)
-                            .map(OrderEntity::screenshotPath) + screenshotPath,
-                    ),
-                    sourceApp = sourceApp,
-                    sourcePackage = sourcePackage,
-                    recognizedText = recognizedText,
-                    createdAt = now,
-                    isCompleted = false,
-                    orderCount = todayPendingExpressOrders.size
-                )
-            )
+            emptyList()
         }
+        val singleOrders = refreshedInserted.filter { it.groupId == null }
 
-        todayPendingExpressOrders.forEach { order ->
-            if (order.groupId != groupId) {
-                orderDao.update(order.copy(groupId = groupId))
-            }
-        }
-
-        val refreshedOrders = orderDao.getAllOrdersList()
-        val groupedOrders = refreshedOrders
-            .filter { it.groupId == groupId }
-            .sortedByDescending { it.createdAt }
-
-        groupDao.updateOrderCount(groupId, groupedOrders.size)
-        val group = groupDao.getGroupById(groupId)
-
-        val groupedIds = groupedOrders.map { it.id }.toSet()
-        val singleOrdersToNotify = newlyInsertedOrders.filterNot { it.id in groupedIds }
-
-        return DailyGroupingResult(group, groupedOrders, singleOrdersToNotify)
+        return DailyGroupingResult(
+            group = primaryGroup,
+            groupOrders = primaryGroupOrders,
+            singleOrdersToNotify = singleOrders,
+            groups = affectedGroups,
+        )
     }
 
     private fun getDayRange(timeMillis: Long): Pair<Long, Long> {

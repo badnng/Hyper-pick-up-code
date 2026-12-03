@@ -798,7 +798,9 @@ fun CaptureScreenContent(
                                     sourcePackage = firstOrder.sourcePackage,
                                     recognizedText = firstOrder.recognizedText,
                                     createdAt = System.currentTimeMillis(),
-                                    iconResName = iconResName
+                                    iconResName = iconResName,
+                                    pickupLocation = ordersToMerge.mapNotNull { it.pickupLocation?.takeIf(String::isNotBlank) }.distinct().singleOrNull(),
+                                    isManualGroup = true,
                                 )
                                 val groupId = groupDao.insertGroup(newGroup)
                                 for (order in ordersToMerge) {
@@ -816,6 +818,7 @@ fun CaptureScreenContent(
                                             GroupScreenshotPaths.all(targetGroup) +
                                                 ordersToMerge.map(OrderEntity::screenshotPath),
                                         ),
+                                        isManualGroup = true,
                                     ))
                                 }
                                 for (order in ordersToMerge) {
