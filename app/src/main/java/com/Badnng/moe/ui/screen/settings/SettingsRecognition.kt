@@ -213,6 +213,9 @@ fun RecognitionSettingsContent(
     }
     var apiKeyLoaded by remember(provider) { mutableStateOf(false) }
     var apiKeyEdited by remember(provider) { mutableStateOf(false) }
+    // 模型列表只使用「点击完成后」的凭据；输入过程中既不落盘也不触发请求。
+    var apiKeyCommitted by remember(provider) { mutableStateOf("") }
+    var apiKeyEditing by remember(provider) { mutableStateOf(true) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var privacyAccepted by remember {
         mutableStateOf(PrivacyConsent.isCurrentPolicyAccepted(preferences))
@@ -223,7 +226,7 @@ fun RecognitionSettingsContent(
         provider = provider,
         mimoBillingMode = mimoBillingMode,
         customBaseUrl = customBaseUrl.text,
-        apiKey = apiKeyInput.text,
+        apiKey = apiKeyCommitted,
         enabled = apiKeyLoaded &&
             recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
             privacyAccepted,
@@ -376,6 +379,8 @@ fun RecognitionSettingsContent(
         val savedKey = withContext(Dispatchers.IO) { keyStore.get(provider) }.orEmpty()
         if (!apiKeyEdited) {
             apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
+            apiKeyCommitted = savedKey
+            apiKeyEditing = savedKey.isBlank()
         }
         apiKeyVisible = false
         apiKeyLoaded = true
@@ -411,7 +416,26 @@ fun RecognitionSettingsContent(
     fun updateApiKey(value: TextFieldValue) {
         apiKeyEdited = true
         apiKeyInput = value
-        keyStore.save(provider, value.text)
+    }
+
+    fun commitApiKey() {
+        apiKeyEdited = true
+        val normalized = apiKeyInput.text.trim()
+        if (normalized != apiKeyInput.text) {
+            apiKeyInput = TextFieldValue(normalized, TextRange(normalized.length))
+        }
+        keyStore.save(provider, normalized)
+        apiKeyCommitted = normalized
+        // 空密钥无法获取模型目录，保持输入框展开并给出提示。
+        apiKeyEditing = normalized.isBlank()
+        apiKeyVisible = false
+        focusManager.clearFocus()
+    }
+
+    fun editApiKey() {
+        apiKeyEdited = true
+        apiKeyInput = TextFieldValue(apiKeyCommitted, TextRange(apiKeyCommitted.length))
+        apiKeyEditing = true
     }
 
     fun pasteApiKey() {
@@ -503,7 +527,11 @@ fun RecognitionSettingsContent(
                 customRequestMode = customRequestMode,
                 customBaseUrl = customBaseUrl,
                 availableModels = modelDirectory.models,
+                modelsLoading = modelDirectory.loading,
+                modelsError = modelDirectory.error,
                 apiKeyInput = apiKeyInput,
+                apiKeyCommitted = apiKeyCommitted,
+                apiKeyEditing = apiKeyEditing,
                 apiKeyVisible = apiKeyVisible,
                 npuEnabled = npuChecked,
                 npuCapability = npuCapability,
@@ -537,6 +565,8 @@ fun RecognitionSettingsContent(
                         .apply()
                 },
                 onApiKeyChange = ::updateApiKey,
+                onApiKeyCommit = ::commitApiKey,
+                onApiKeyEdit = ::editApiKey,
                 onApiKeyVisibilityChange = { apiKeyVisible = !apiKeyVisible },
                 canPasteApiKey = clipboardManager::hasPrimaryClip,
                 onPasteApiKey = ::pasteApiKey,
@@ -575,6 +605,8 @@ fun RecognitionSettingsContent(
                 modelsLoading = modelDirectory.loading,
                 modelsError = modelDirectory.error,
                 apiKeyInput = apiKeyInput,
+                apiKeyCommitted = apiKeyCommitted,
+                apiKeyEditing = apiKeyEditing,
                 apiKeyVisible = apiKeyVisible,
                 onModeSelected = ::setMode,
                 onProviderSelected = ::setProvider,
@@ -600,6 +632,8 @@ fun RecognitionSettingsContent(
                         .apply()
                 },
                 onApiKeyChange = ::updateApiKey,
+                onApiKeyCommit = ::commitApiKey,
+                onApiKeyEdit = ::editApiKey,
                 onApiKeyVisibilityChange = { apiKeyVisible = !apiKeyVisible },
                 canPasteApiKey = clipboardManager::hasPrimaryClip,
                 onPasteApiKey = ::pasteApiKey,
@@ -728,7 +762,11 @@ private fun MiuixRecognitionSettingsSections(
     customRequestMode: CustomRequestMode,
     customBaseUrl: TextFieldValue,
     availableModels: List<OnlineRecognitionModel>,
+    modelsLoading: Boolean,
+    modelsError: String?,
     apiKeyInput: TextFieldValue,
+    apiKeyCommitted: String,
+    apiKeyEditing: Boolean,
     apiKeyVisible: Boolean,
     npuEnabled: Boolean,
     npuCapability: NpuCapability?,
@@ -749,6 +787,8 @@ private fun MiuixRecognitionSettingsSections(
     onCustomRequestModeSelected: (CustomRequestMode) -> Unit,
     onCustomBaseUrlChange: (TextFieldValue) -> Unit,
     onApiKeyChange: (TextFieldValue) -> Unit,
+    onApiKeyCommit: () -> Unit,
+    onApiKeyEdit: () -> Unit,
     onApiKeyVisibilityChange: () -> Unit,
     canPasteApiKey: () -> Boolean,
     onPasteApiKey: () -> Unit,
@@ -907,25 +947,110 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
-                    GlassDropdownPreference(
-                        title = "模型",
-                        items = availableModels.map { it.displayName },
-                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
-                        backdrop = LocalPageBackdrop.current,
-                        onSelectedIndexChange = { index ->
-                            onModelSelected(availableModels[index])
+                }
+                GlassDropdownPreference(
+                    title = "模型",
+                    items = availableModels.map { it.displayName },
+                    selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                    backdrop = LocalPageBackdrop.current,
+                    onSelectedIndexChange = { index ->
+                        onModelSelected(availableModels[index])
+                    },
+                )
+                val modelsStatus = modelDirectoryStatus(
+                    apiKeyCommitted = apiKeyCommitted,
+                    loading = modelsLoading,
+                    error = modelsError,
+                    modelsEmpty = availableModels.isEmpty(),
+                )
+                if (modelsStatus != null) {
+                    MiuixText(
+                        text = modelsStatus,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (!modelsLoading && modelsError != null) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
                         },
                     )
+                }
+                if (apiKeyEditing) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MiuixTextField(
+                            value = apiKeyInput,
+                            onValueChange = onApiKeyChange,
+                            label = "${provider.displayName} API 密钥",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
+                            colors = MiuixTextFieldDefaults.textFieldColors(
+                                backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
+                                borderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                            ),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                            visualTransformation = if (apiKeyVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                MiuixIconButton(onClick = onApiKeyVisibilityChange) {
+                                    MiuixIcon(
+                                        imageVector = if (apiKeyVisible) {
+                                            MiuixIcons.Regular.Hide
+                                        } else {
+                                            MiuixIcons.Regular.Show
+                                        },
+                                        contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                                    )
+                                }
+                            },
+                        )
+                        MiuixText(
+                            text = "密钥由 Android Keystore 加密，仅保存在当前设备",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        MiuixTextButton(
+                            text = "完成",
+                            onClick = {
+                                performHaptic()
+                                onApiKeyCommit()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
                 } else {
-                    GlassDropdownPreference(
-                        title = "模型",
-                        items = availableModels.map { it.displayName },
-                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
-                        backdrop = LocalPageBackdrop.current,
-                        onSelectedIndexChange = { index ->
-                            onModelSelected(availableModels[index])
-                        },
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                performHaptic()
+                                onApiKeyEdit()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MiuixText(
+                            text = "已保存 ${provider.displayName} API 密钥",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        MiuixText(
+                            text = "修改",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -967,56 +1092,6 @@ private fun MiuixRecognitionSettingsSections(
                         )
                     }
                 }
-        }
-    }
-
-    add {
-        if (recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE) {
-            SmallTitle("API 密钥")
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    MiuixTextField(
-                        value = apiKeyInput,
-                        onValueChange = onApiKeyChange,
-                        label = "${provider.displayName} API 密钥",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
-                        colors = MiuixTextFieldDefaults.textFieldColors(
-                            backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
-                            borderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.2f),
-                        ),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                        visualTransformation = if (apiKeyVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            MiuixIconButton(onClick = onApiKeyVisibilityChange) {
-                                MiuixIcon(
-                                    imageVector = if (apiKeyVisible) {
-                                        MiuixIcons.Regular.Hide
-                                    } else {
-                                        MiuixIcons.Regular.Show
-                                    },
-                                    contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                                )
-                            }
-                        },
-                    )
-                    MiuixText(
-                        text = "密钥由 Android Keystore 加密，仅保存在当前设备",
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
         }
     }
 
@@ -1105,6 +1180,8 @@ private fun Md3eRecognitionSettings(
     modelsLoading: Boolean,
     modelsError: String?,
     apiKeyInput: TextFieldValue,
+    apiKeyCommitted: String,
+    apiKeyEditing: Boolean,
     apiKeyVisible: Boolean,
     onModeSelected: (String) -> Unit,
     onProviderSelected: (OnlineRecognitionProvider) -> Unit,
@@ -1113,6 +1190,8 @@ private fun Md3eRecognitionSettings(
     onCustomRequestModeSelected: (CustomRequestMode) -> Unit,
     onCustomBaseUrlChange: (TextFieldValue) -> Unit,
     onApiKeyChange: (TextFieldValue) -> Unit,
+    onApiKeyCommit: () -> Unit,
+    onApiKeyEdit: () -> Unit,
     onApiKeyVisibilityChange: () -> Unit,
     canPasteApiKey: () -> Boolean,
     onPasteApiKey: () -> Unit,
@@ -1271,12 +1350,6 @@ private fun Md3eRecognitionSettings(
                         Md3eModelDropdown(
                             model = model,
                             models = availableModels,
-                            summary = customModelSummary(
-                                model,
-                                availableModels,
-                                modelsLoading,
-                                modelsError,
-                            ),
                             onSelected = onModelSelected,
                         )
                     } else {
@@ -1285,6 +1358,95 @@ private fun Md3eRecognitionSettings(
                             models = availableModels,
                             onSelected = onModelSelected,
                         )
+                    }
+                    val modelsStatus = modelDirectoryStatus(
+                        apiKeyCommitted = apiKeyCommitted,
+                        loading = modelsLoading,
+                        error = modelsError,
+                        modelsEmpty = availableModels.isEmpty(),
+                    )
+                    if (modelsStatus != null) {
+                        Text(
+                            text = modelsStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!modelsLoading && modelsError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (apiKeyEditing) {
+                        OutlinedTextField(
+                            value = apiKeyInput,
+                            onValueChange = onApiKeyChange,
+                            label = { Text("${provider.displayName} API 密钥") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                            visualTransformation = if (apiKeyVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = onApiKeyVisibilityChange) {
+                                    Icon(
+                                        imageVector = if (apiKeyVisible) {
+                                            Icons.Default.VisibilityOff
+                                        } else {
+                                            Icons.Default.Visibility
+                                        },
+                                        contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                                    )
+                                }
+                            },
+                            supportingText = {
+                                Text("密钥由 Android Keystore 加密，仅保存在当前设备")
+                            },
+                            shape = MaterialTheme.shapes.large,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                performHaptic()
+                                onApiKeyCommit()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shapes = Md3eButtonDefaults.shapes(),
+                        ) {
+                            Text("完成")
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    performHaptic()
+                                    onApiKeyEdit()
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "已保存 ${provider.displayName} API 密钥",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "修改",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
@@ -1362,44 +1524,6 @@ private fun Md3eRecognitionSettings(
                         }
                     }
                 }
-            }
-
-            Md3eSection("API 密钥") {
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = onApiKeyChange,
-                    label = { Text("${provider.displayName} API 密钥") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    visualTransformation = if (apiKeyVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = onApiKeyVisibilityChange) {
-                            Icon(
-                                imageVector = if (apiKeyVisible) {
-                                    Icons.Default.VisibilityOff
-                                } else {
-                                    Icons.Default.Visibility
-                                },
-                                contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                            )
-                        }
-                    },
-                    supportingText = {
-                        Text("密钥由 Android Keystore 加密，仅保存在当前设备")
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                )
             }
 
             if (provider == OnlineRecognitionProvider.MIMO ||
@@ -1938,17 +2062,17 @@ private fun Md3eModelDropdown(
     }
 }
 
-private fun customModelSummary(
-    model: OnlineRecognitionModel,
-    models: List<OnlineRecognitionModel>,
+private fun modelDirectoryStatus(
+    apiKeyCommitted: String,
     loading: Boolean,
     error: String?,
-): String = when {
+    modelsEmpty: Boolean,
+): String? = when {
+    apiKeyCommitted.isBlank() -> "填写 API 密钥并点击完成后自动获取模型列表"
     loading -> "正在获取模型…"
     error != null -> error
-    models.isEmpty() -> "填写请求地址和 API 密钥后获取"
-    model.id.isNotBlank() -> model.displayName
-    else -> "请选择模型"
+    modelsEmpty -> "该供应商没有符合识图要求的可用模型"
+    else -> null
 }
 
 @Composable

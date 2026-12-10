@@ -83,9 +83,10 @@ internal object OnlineRecognitionModelDirectory {
                     "supports_image_in", "supports_image_input", "supports_images", "supports_vision", "vision",
                 )
                     ?: capabilities?.optionalBoolean("vision", "image", "images")
-                    ?: inputs?.let { "image" in it.strings() }
+                    // 部分供应商用 MIME 列表描述模态（image/jpeg…），不能只匹配裸 image。
+                    ?: inputs?.let { values -> values.strings().any { isImageModality(it) } }
                 val providerText = item.optionalBoolean("supports_text_out", "supports_text_output")
-                    ?: outputs?.let { "text" in it.strings() }
+                    ?: outputs?.let { values -> values.strings().any { isTextModality(it) } }
                 val supportsImages = providerImages ?: matched?.supportsImages
                 val supportsTextOutput = providerText ?: matched?.supportsTextOutput
                 if (supportsImages != true || supportsTextOutput == false || explicitlyNonConversational(item)) continue
@@ -181,6 +182,17 @@ internal object OnlineRecognitionModelDirectory {
     private data class Protocol(val kind: OnlineRecognitionApiKind?, val unsupported: Boolean = false)
 
     private fun protocol(item: JSONObject): Protocol {
+        // OpenCode 目录在条目上直接声明推荐协议与可用 api；这是供应商字段，不是按型号猜测。
+        protocolKind(item.nonBlankString("recommended_api"))?.let { return it }
+        val apiKeys = item.optJSONObject("api")?.keysAsList().orEmpty()
+        for (candidate in listOf("chat-completions", "responses", "messages")) {
+            if (apiKeys.any { it.equals(candidate, ignoreCase = true) }) {
+                protocolKind(candidate)?.let { return it }
+            }
+        }
+        if (apiKeys.any { protocolKind(it)?.unsupported == true }) {
+            return Protocol(null, unsupported = true)
+        }
         val provider = item.optJSONObject("provider")
         val descriptions = listOfNotNull(
             item.nonBlankString("api_type"), item.nonBlankString("api_kind"),
@@ -211,6 +223,21 @@ internal object OnlineRecognitionModelDirectory {
         return Protocol(null, unsupported)
     }
 
+    private fun protocolKind(value: String?): Protocol? = when (value?.trim()?.lowercase(Locale.ROOT)) {
+        null, "" -> null
+        "chat-completions", "chat_completions", "chat/completions" -> Protocol(OnlineRecognitionApiKind.CHAT)
+        "responses" -> Protocol(OnlineRecognitionApiKind.RESPONSES)
+        "messages", "anthropic" -> Protocol(OnlineRecognitionApiKind.ANTHROPIC)
+        "generate-content", "generatecontent", "interactions", "systemone", "embeddings" ->
+            Protocol(null, unsupported = true)
+        else -> null
+    }
+
+    private fun JSONObject.keysAsList(): List<String> = buildList {
+        val iterator = keys()
+        while (iterator.hasNext()) add(iterator.next())
+    }
+
     private fun explicitlyNonConversational(item: JSONObject): Boolean {
         val task = (item.nonBlankString("task") ?: item.nonBlankString("type"))
             ?.lowercase(Locale.ROOT) ?: return false
@@ -239,6 +266,13 @@ internal object OnlineRecognitionModelDirectory {
     private fun JSONArray.strings(): List<String> = (0 until length()).mapNotNull {
         (opt(it) as? String)?.lowercase(Locale.ROOT)
     }
+
+    /** 目录可能用裸模态名，也可能用 MIME 子类型（image/jpeg、text/plain）。 */
+    private fun isImageModality(value: String): Boolean =
+        value == "image" || value.startsWith("image/")
+
+    private fun isTextModality(value: String): Boolean =
+        value == "text" || value.startsWith("text/")
 
     private inline fun <reified T : Enum<T>> enumValueOrNull(value: String): T? =
         enumValues<T>().firstOrNull { it.name == value }

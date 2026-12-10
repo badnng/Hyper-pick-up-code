@@ -50,6 +50,58 @@ class OnlineRecognitionModelDirectoryTest {
     }
 
     @Test
+    fun mimeModalitiesCountAsImageAndTextCapabilities() {
+        val models = OnlineRecognitionModelDirectory.parse(OnlineRecognitionProvider.CUSTOM, """
+            {"data":[
+              {"id":"mime-vision","modalities":{"input":["text","image/jpeg","image/png"],"output":["text"]}},
+              {"id":"mime-video-only","modalities":{"input":["text","video/mp4"],"output":["text"]}},
+              {"id":"mime-audio-out","modalities":{"input":["text","image/png"],"output":["audio/mpeg"]}}
+            ]}
+        """.trimIndent())
+        assertEquals(setOf("mime-vision"), models.map { it.id }.toSet())
+        assertEquals(true, models.single().supportsImages)
+        assertEquals(true, models.single().supportsTextOutput)
+    }
+
+    @Test
+    fun openCodeMimeModalitiesCombineWithMetadataProtocol() {
+        val metadata = ModelsDevMetadata.parse("""
+            {"opencode-go":{"npm":"@ai-sdk/openai-compatible","models":{
+              "mime-vision":{"name":"Mime vision","modalities":{"input":["text","image"],"output":["text"]}}
+            }}}
+        """.trimIndent())
+        val models = OnlineRecognitionModelDirectory.parse(
+            OnlineRecognitionProvider.OPENCODE_GO,
+            """{"data":[{"id":"mime-vision","name":"Mime vision",
+               "modalities":{"input":["text","image/jpeg","image/png"],"output":["text"]}}]}""",
+            metadata,
+        )
+        assertEquals(listOf("mime-vision"), models.map { it.id })
+        assertEquals(OnlineRecognitionApiKind.CHAT, models.single().apiKind)
+        assertEquals(true, models.single().supportsImages)
+    }
+
+    @Test
+    fun openCodeDeclaredApiSelectsProtocolWithoutMetadata() {
+        val models = OnlineRecognitionModelDirectory.parse(OnlineRecognitionProvider.OPENCODE_GO, """
+            {"data":[
+              {"id":"chat-model","recommended_api":"chat-completions","modalities":{"input":["text","image/png"],"output":["text"]}},
+              {"id":"responses-model","recommended_api":"responses","modalities":{"input":["text","image/png"],"output":["text"]}},
+              {"id":"messages-model","recommended_api":"messages","modalities":{"input":["text","image/png"],"output":["text"]}},
+              {"id":"decision-model","recommended_api":"systemone","modalities":{"input":["text","image/png"],"output":["decision"]}},
+              {"id":"gemini-model","api":{"generate-content":{"base_url":"https://example/v1beta"}},"modalities":{"input":["text","image/png"],"output":["text"]}}
+            ]}
+        """.trimIndent())
+        assertEquals(
+            setOf("chat-model", "responses-model", "messages-model"),
+            models.map { it.id }.toSet(),
+        )
+        assertEquals(OnlineRecognitionApiKind.CHAT, models.first { it.id == "chat-model" }.apiKind)
+        assertEquals(OnlineRecognitionApiKind.RESPONSES, models.first { it.id == "responses-model" }.apiKind)
+        assertEquals(OnlineRecognitionApiKind.ANTHROPIC, models.first { it.id == "messages-model" }.apiKind)
+    }
+
+    @Test
     fun compatibleEndpointTakesPrecedenceOverUnsupportedNativeProtocol() {
         val models = OnlineRecognitionModelDirectory.parse(OnlineRecognitionProvider.OPENCODE_GO, """
             {"data":[

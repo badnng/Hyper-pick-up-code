@@ -1,6 +1,7 @@
 package com.Badnng.moe.ui.component
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -15,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.recognition.MimoBillingMode
 import com.Badnng.moe.recognition.OnlineRecognitionClient
 import com.Badnng.moe.recognition.OnlineRecognitionModel
+import com.Badnng.moe.recognition.OnlineRecognitionModelDirectory
 import com.Badnng.moe.recognition.OnlineRecognitionPreferences
 import com.Badnng.moe.recognition.OnlineRecognitionProvider
 import com.Badnng.moe.recognition.SecureApiKeyStore
@@ -40,6 +42,8 @@ class OnlineRecognitionModelsState internal constructor(initialModels: List<Onli
     internal var lastSuccessAt: Long? = null
     internal var refreshRequired = true
 }
+
+private const val TAG = "OnlineRecognitionModels"
 
 private object OnlineRecognitionModelsMemory {
     const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L
@@ -101,13 +105,28 @@ fun rememberOnlineRecognitionModels(
             state.attempts = 0
             state.retryNotBeforeAt = 0L
             state.refreshRequired = true
+            Log.i(
+                TAG,
+                "model directory identity changed: provider=${provider.key} " +
+                    "identity=${identity.take(8)} keyPresent=${key.isNotBlank()}",
+            )
         }
-        if (!canFetch) return@LaunchedEffect
+        if (!canFetch) {
+            Log.i(
+                TAG,
+                "model directory skipped: provider=${provider.key} enabled=$enabled " +
+                    "keyPresent=${key.isNotBlank()} customBaseUrlPresent=${baseUrl.isNotBlank()}",
+            )
+            return@LaunchedEffect
+        }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay(700)
             val retryDelays = longArrayOf(5_000L, 15_000L, 60_000L)
             while (isActive) {
-                if (!isCurrentConnection()) return@repeatOnLifecycle
+                if (!isCurrentConnection()) {
+                    Log.i(TAG, "model directory stopped: saved credential changed, provider=${provider.key}")
+                    return@repeatOnLifecycle
+                }
                 val now = SystemClock.elapsedRealtime()
                 val cacheExpiresAt = if (state.refreshRequired) 0L else state.lastSuccessAt?.let {
                     it + OnlineRecognitionModelsMemory.REFRESH_INTERVAL_MS
@@ -122,23 +141,46 @@ fun rememberOnlineRecognitionModels(
                 state.loading = true
                 state.error = null
                 state.attempts++
+                val startedAt = SystemClock.elapsedRealtime()
+                Log.i(
+                    TAG,
+                    "model directory request: provider=${provider.key} billing=${mimoBillingMode.key} " +
+                        "host=${modelDirectoryHost(provider, mimoBillingMode, baseUrl)} " +
+                        "attempt=${state.attempts}",
+                )
                 try {
                     val fetchedModels = client.fetchModels(provider, mimoBillingMode, baseUrl)
                     currentCoroutineContext().ensureActive()
-                    if (!isCurrentConnection()) return@repeatOnLifecycle
+                    if (!isCurrentConnection()) {
+                        Log.i(TAG, "model directory discarded: credential changed while loading, provider=${provider.key}")
+                        return@repeatOnLifecycle
+                    }
                     state.models = fetchedModels.filter(::isImageRecognitionModel)
                     state.lastSuccessAt = SystemClock.elapsedRealtime()
                     state.attempts = 0
                     state.retryNotBeforeAt = 0L
                     state.refreshRequired = false
+                    Log.i(
+                        TAG,
+                        "model directory success: provider=${provider.key} " +
+                            "count=${state.models.size} ids=${state.models.joinToString(",") { it.id }.take(240)} " +
+                            "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
+                    )
                 } catch (cancelled: CancellationException) {
                     state.attempts = (state.attempts - 1).coerceAtLeast(0)
+                    Log.i(TAG, "model directory cancelled: provider=${provider.key}")
                     throw cancelled
                 } catch (exception: Exception) {
                     state.error = exception.message?.takeIf { it.isNotBlank() } ?: "暂时无法获取模型目录"
                     val retryDelay = retryDelays.getOrNull(state.attempts - 1)
                         ?: OnlineRecognitionModelsMemory.REFRESH_INTERVAL_MS
                     state.retryNotBeforeAt = SystemClock.elapsedRealtime() + retryDelay
+                    Log.w(
+                        TAG,
+                        "model directory failed: provider=${provider.key} host=${modelDirectoryHost(provider, mimoBillingMode, baseUrl)} " +
+                            "attempt=${state.attempts} elapsedMs=${SystemClock.elapsedRealtime() - startedAt} " +
+                            "retryInMs=$retryDelay error=${exception.message}",
+                    )
                 } finally {
                     state.loading = false
                 }
@@ -150,6 +192,17 @@ fun rememberOnlineRecognitionModels(
 
 private fun isImageRecognitionModel(model: OnlineRecognitionModel): Boolean =
     model.supportsImages == true && model.supportsTextOutput != false && !model.unsupportedProtocol
+
+/** 日志只记录主机名与模型 ID，绝不记录密钥或完整自定义地址。 */
+private fun modelDirectoryHost(
+    provider: OnlineRecognitionProvider,
+    mimoBillingMode: MimoBillingMode,
+    customBaseUrl: String,
+): String = runCatching {
+    OnlineRecognitionModelDirectory.modelsUrl(provider, mimoBillingMode, customBaseUrl)
+        .substringAfter("://", "")
+        .substringBefore('/')
+}.getOrDefault("invalid-url")
 
 private fun modelsIdentity(
     provider: OnlineRecognitionProvider,

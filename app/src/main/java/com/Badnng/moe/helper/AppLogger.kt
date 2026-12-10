@@ -168,7 +168,9 @@ object AppLogger {
         "ExpressExtract", "ProcessTextActivity", "ProcessTextRecognition",
         "RecognitionMonitor", "ShareReceiver", "ShareRecognition",
         "SmsRecognition", "PaddleOcrHelper",
-        "PickupTwoPassEngine", "PickupWordRuleRepo"
+        "PickupTwoPassEngine", "PickupWordRuleRepo",
+        // 在线识别请求与模型目录状态，便于排查「模型列表为空/获取失败」。
+        "OnlineRecognition", "OnlineRecognitionModels",
     )
     // 更新相关 tag，匹配的行写入 update.log
     private val UPDATE_TAGS = setOf(

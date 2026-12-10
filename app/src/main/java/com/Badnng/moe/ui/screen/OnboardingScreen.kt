@@ -27,6 +27,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -104,12 +106,14 @@ import com.Badnng.moe.ui.oobe.oobeMiuixPressFeedback
 import com.Badnng.moe.ui.oobe.rememberOobeVisualBackend
 import rikka.shizuku.Shizuku
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.RadioButton as MiuixRadioButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -854,6 +858,7 @@ private fun OobeOnlineRecognitionSetup(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val keyStore = remember { SecureApiKeyStore(context) }
+    val focusManager = LocalFocusManager.current
 
     var provider by remember {
         mutableStateOf(OnlineRecognitionPreferences.provider(context))
@@ -871,27 +876,28 @@ private fun OobeOnlineRecognitionSetup(
         val savedUrl = OnlineRecognitionPreferences.customBaseUrl(context)
         mutableStateOf(TextFieldValue(savedUrl, TextRange(savedUrl.length)))
     }
-    var apiKeyInput by remember {
-        val savedKey = keyStore.get(provider).orEmpty()
-        mutableStateOf(TextFieldValue(savedKey, TextRange(savedKey.length)))
+    val initialApiKey = remember(provider) { keyStore.get(provider).orEmpty() }
+    var apiKeyInput by remember(provider) {
+        mutableStateOf(TextFieldValue(initialApiKey, TextRange(initialApiKey.length)))
     }
+    // 与设置页一致：密钥只有在点击「完成」后才落盘，并作为模型目录的唯一凭据。
+    var apiKeyCommitted by remember(provider) { mutableStateOf(initialApiKey) }
+    var apiKeyEditing by remember(provider) { mutableStateOf(initialApiKey.isBlank()) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     val modelsState = rememberOnlineRecognitionModels(
         provider = provider,
         mimoBillingMode = mimoBillingMode,
         customBaseUrl = customBaseUrl.text,
-        apiKey = apiKeyInput.text,
+        apiKey = apiKeyCommitted,
     )
     val availableModels = modelsState.models
 
     LaunchedEffect(provider) {
         model = OnlineRecognitionPreferences.model(context, provider)
-        val savedKey = keyStore.get(provider).orEmpty()
-        apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
         apiKeyVisible = false
     }
 
-    val configurationReady = apiKeyInput.text.isNotBlank() &&
+    val configurationReady = apiKeyCommitted.isNotBlank() &&
         model.id.isNotBlank() &&
         (provider != OnlineRecognitionProvider.CUSTOM ||
             customBaseUrl.text.isNotBlank())
@@ -952,6 +958,8 @@ private fun OobeOnlineRecognitionSetup(
                                 savedKey,
                                 TextRange(savedKey.length),
                             )
+                            apiKeyCommitted = savedKey
+                            apiKeyEditing = savedKey.isBlank()
                             apiKeyVisible = false
                             prefs.edit()
                                 .putString(
@@ -1060,46 +1068,87 @@ private fun OobeOnlineRecognitionSetup(
                 )
             }
 
-            MiuixTextField(
-                value = apiKeyInput,
-                onValueChange = { value ->
-                    apiKeyInput = value
-                    keyStore.save(provider, value.text)
-                },
-                label = "${provider.displayName} API 密钥",
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                visualTransformation = if (apiKeyVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    MiuixIconButton(
-                        onClick = {
-                            performHaptic()
-                            apiKeyVisible = !apiKeyVisible
-                        },
-                    ) {
-                        MiuixIcon(
-                            imageVector = if (apiKeyVisible) {
-                                MiuixIcons.Regular.Hide
-                            } else {
-                                MiuixIcons.Regular.Show
+            if (apiKeyEditing) {
+                MiuixTextField(
+                    value = apiKeyInput,
+                    onValueChange = { value -> apiKeyInput = value },
+                    label = "${provider.displayName} API 密钥",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    visualTransformation = if (apiKeyVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        MiuixIconButton(
+                            onClick = {
+                                performHaptic()
+                                apiKeyVisible = !apiKeyVisible
                             },
-                            contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                        )
-                    }
-                },
-            )
+                        ) {
+                            MiuixIcon(
+                                imageVector = if (apiKeyVisible) {
+                                    MiuixIcons.Regular.Hide
+                                } else {
+                                    MiuixIcons.Regular.Show
+                                },
+                                contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                            )
+                        }
+                    },
+                )
+                MiuixTextButton(
+                    text = "完成",
+                    onClick = {
+                        performHaptic()
+                        val normalized = apiKeyInput.text.trim()
+                        apiKeyInput = TextFieldValue(normalized, TextRange(normalized.length))
+                        keyStore.save(provider, normalized)
+                        apiKeyCommitted = normalized
+                        apiKeyEditing = normalized.isBlank()
+                        apiKeyVisible = false
+                        focusManager.clearFocus()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            performHaptic()
+                            apiKeyInput = TextFieldValue(
+                                apiKeyCommitted,
+                                TextRange(apiKeyCommitted.length),
+                            )
+                            apiKeyEditing = true
+                        }
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MiuixText(
+                        text = "已保存 ${provider.displayName} API 密钥",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    MiuixText(
+                        text = "修改",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            }
 
             val statusText = when {
+                apiKeyCommitted.isBlank() -> "填写 API 密钥后点击「完成」获取模型列表。"
                 modelsState.loading -> "正在获取模型…"
                 modelsState.error != null -> modelsState.error.orEmpty()
                 provider == OnlineRecognitionProvider.CUSTOM && availableModels.isEmpty() ->
                     "填写 API 请求地址和密钥后将自动获取模型。"
-                apiKeyInput.text.isBlank() -> "填写 API 密钥后即可继续。"
                 model.id.isBlank() -> "请选择识别模型后继续。"
                 else -> "密钥已通过 Android Keystore 加密保存在当前设备。"
             }

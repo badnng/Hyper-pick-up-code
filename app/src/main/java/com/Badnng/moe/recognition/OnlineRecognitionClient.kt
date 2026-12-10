@@ -146,8 +146,18 @@ class OnlineRecognitionClient(context: Context) {
         val index = metadata.await()
         currentCoroutineContext().ensureActive()
         val (status, body) = providerResponse.getOrElse {
+            Log.w(
+                TAG,
+                "model directory request failed: provider=${provider.key} host=${request.url.host} " +
+                    "error=${it.message}",
+            )
             throw OnlineRecognitionException("获取 ${provider.displayName} 模型失败：网络请求失败，请检查网络连接")
         }
+        Log.i(
+            TAG,
+            "model directory response: provider=${provider.key} host=${request.url.host} status=$status " +
+                "bodyBytes=${body.length} metadataAvailable=${index != null}",
+        )
         if (status !in 200..299) {
             val detail = when (status) {
                 401, 403 -> "API 密钥无效或无权读取模型目录"
@@ -156,10 +166,24 @@ class OnlineRecognitionClient(context: Context) {
             }
             throw OnlineRecognitionException("获取 ${provider.displayName} 模型失败：$detail")
         }
-        val models = OnlineRecognitionModelDirectory.parse(
-            provider, body, index, mimoBillingMode, customBaseUrl,
-        )
+        val models = try {
+            OnlineRecognitionModelDirectory.parse(
+                provider, body, index, mimoBillingMode, customBaseUrl,
+            )
+        } catch (error: Exception) {
+            Log.w(
+                TAG,
+                "model directory parse failed: provider=${provider.key} status=$status " +
+                    "bodyBytes=${body.length} metadataAvailable=${index != null} error=${error.message}",
+            )
+            throw error
+        }
         currentCoroutineContext().ensureActive()
+        Log.i(
+            TAG,
+            "model directory parsed: provider=${provider.key} count=${models.size} " +
+                "ids=${models.joinToString(",") { it.id }.take(240)}",
+        )
         if (requestIdentity != OnlineRecognitionPreferences.modelCacheIdentity(
                 appContext, provider, mimoBillingMode, customBaseUrl,
             ) || configuredIdentityAtStart != currentModelCacheIdentity(provider) ||
