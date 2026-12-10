@@ -141,19 +141,16 @@ import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import com.Badnng.moe.ui.miuix.MiuixTopBarButtonOverlay
 import com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add as GlassAdd
-import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
-import top.yukonga.miuix.kmp.icon.glass.Ok as GlassOk
-import top.yukonga.miuix.kmp.icon.glass.Scan as GlassScan
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Alarm
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
-import top.yukonga.miuix.kmp.icon.extended.Location
-import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Scan
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Alarm
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Location
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -927,7 +924,7 @@ fun MiuixCaptureScreen(
                 ) {
                 IconButton(onClick = { performHaptic(); onAddClick() }) {
                     Icon(
-                        imageVector = MiuixIcons.Glass.GlassAdd,
+                        imageVector = MiuixIcons.Symbol.Add.vector(size = 28.dp),
                         contentDescription = "添加",
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(28.dp),
@@ -936,7 +933,7 @@ fun MiuixCaptureScreen(
                 IconButton(onClick = { performHaptic(); openTaobaoIdentityEntry(context) }) {
                     Box {
                         Icon(
-                            imageVector = MiuixIcons.Glass.GlassScan,
+                            imageVector = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                             contentDescription = "淘宝身份码",
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(28.dp),
@@ -952,7 +949,7 @@ fun MiuixCaptureScreen(
                 IconButton(onClick = { performHaptic(); openPddIdentityEntry(context) }) {
                     Box {
                         Icon(
-                            imageVector = MiuixIcons.Glass.GlassScan,
+                            imageVector = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                             contentDescription = "拼多多身份码",
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(28.dp),
@@ -973,7 +970,7 @@ fun MiuixCaptureScreen(
                 ) {
                     IconButton(onClick = { performHaptic(); onAddClick() }) {
                         Icon(
-                            imageVector = MiuixIcons.Glass.GlassAdd,
+                            imageVector = MiuixIcons.Symbol.Add.vector(size = 28.dp),
                             contentDescription = "添加",
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(28.dp),
@@ -982,7 +979,7 @@ fun MiuixCaptureScreen(
                     IconButton(onClick = { performHaptic(); openTaobaoIdentityEntry(context) }) {
                         Box {
                             Icon(
-                                imageVector = MiuixIcons.Glass.GlassScan,
+                                imageVector = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                                 contentDescription = "淘宝身份码",
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(28.dp),
@@ -998,7 +995,7 @@ fun MiuixCaptureScreen(
                     IconButton(onClick = { performHaptic(); openPddIdentityEntry(context) }) {
                         Box {
                             Icon(
-                                imageVector = MiuixIcons.Glass.GlassScan,
+                                imageVector = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                                 contentDescription = "拼多多身份码",
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(28.dp),
@@ -1061,6 +1058,7 @@ private fun MiuixQrCodeBottomSheet(
         backdrop = LocalPageBackdrop.current,
         modifier = Modifier.miuixBottomSheetBlurTracker(),
         dimColor = Color.Transparent,
+        progressiveBlur = true,
         title = "取餐二维码",
         allowDismiss = true,
         enableNestedScroll = true,
@@ -1289,7 +1287,7 @@ private fun MiuixOrderGroupCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Location,
+                        imageVector = MiuixIcons.Symbol.Location.vector(),
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.7f)
@@ -1336,7 +1334,7 @@ private fun MiuixOrderGroupCard(
                             targetValue = if (isExpanded) 180f else 0f
                         )
                         Icon(
-                            MiuixIcons.Regular.ExpandMore,
+                            MiuixIcons.Symbol.ExpandList.vector(),
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary,
                             modifier = Modifier
@@ -1485,7 +1483,7 @@ private fun MiuixOrderGroupCard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Regular.Alarm,
+                                    imageVector = MiuixIcons.Symbol.Alarm.vector(),
                                     contentDescription = "定时",
                                     modifier = Modifier.size(20.dp),
                                     tint = Color.White
@@ -1609,7 +1607,7 @@ private fun MiuixOrderCard(
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = MiuixIcons.Regular.Location,
+                                    imageVector = MiuixIcons.Symbol.Location.vector(),
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.7f)
@@ -1633,7 +1631,7 @@ private fun MiuixOrderCard(
                         onShowQr()
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Scan,
+                            imageVector = MiuixIcons.Symbol.Scan.vector(),
                             contentDescription = "二维码",
                             modifier = Modifier.size(24.dp),
                             tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.8f)
@@ -1758,7 +1756,7 @@ private fun MiuixOrderCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Alarm,
+                            imageVector = MiuixIcons.Symbol.Alarm.vector(),
                             contentDescription = "定时",
                             modifier = Modifier.size(20.dp),
                             tint = Color.White

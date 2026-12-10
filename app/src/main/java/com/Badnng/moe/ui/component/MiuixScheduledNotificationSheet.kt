@@ -69,6 +69,7 @@ fun MiuixScheduledNotificationSheet(
         backdrop = LocalPageBackdrop.current,
         modifier = Modifier.miuixBottomSheetBlurTracker(),
         dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = "选择推送时间",
         allowDismiss = true,
         enableNestedScroll = true,

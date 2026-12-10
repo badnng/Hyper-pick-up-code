@@ -76,8 +76,9 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ImageOutline
-import top.yukonga.miuix.kmp.icon.glass.Scan
+import top.yukonga.miuix.kmp.icon.symbol.Photos
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -120,6 +121,7 @@ fun AddOrderBottomSheet(
         backdrop = pageBackdrop,
         modifier = Modifier.miuixBottomSheetBlurTracker(),
         dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = "添加记录",
         allowDismiss = true,
         enableNestedScroll = true,
@@ -210,7 +212,7 @@ fun AddOrderBottomSheet(
                             photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }) {
                             Icon(
-                                if (detectedQrData != null) MiuixIcons.Glass.Scan else MiuixIcons.Glass.ImageOutline,
+                                if (detectedQrData != null) MiuixIcons.Symbol.Scan.vector(size = 28.dp) else MiuixIcons.Symbol.Photos.vector(size = 28.dp),
                                 contentDescription = "选择图片识别",
                                 modifier = Modifier.size(28.dp),
                             )

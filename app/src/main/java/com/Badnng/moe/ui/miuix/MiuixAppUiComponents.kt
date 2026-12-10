@@ -24,8 +24,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
@@ -147,7 +147,7 @@ fun MiuixPermissionItem(
                     color = MiuixTheme.colorScheme.onSurface
                 )
                 Icon(
-                    imageVector = if (isGranted) MiuixIcons.Regular.Ok else MiuixIcons.Regular.Close,
+                    imageVector = if (isGranted) MiuixIcons.Symbol.Ok.vector() else MiuixIcons.Symbol.Close1.vector(),
                     contentDescription = null,
                     tint = if (isGranted) Color(0xFF4CAF50) else Color(0xFFF44336),
                     modifier = Modifier.size(28.dp)

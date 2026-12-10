@@ -47,7 +47,7 @@ import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
@@ -274,7 +274,7 @@ private fun GlassPopupCustomLeadingItem(
             }
         }
         Icon(
-            imageVector = MiuixIcons.Basic.Check,
+            imageVector = MiuixIcons.Symbol.Ok.vector(),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = 12.dp)

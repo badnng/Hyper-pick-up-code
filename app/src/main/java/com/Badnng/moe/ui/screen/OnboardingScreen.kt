@@ -120,8 +120,9 @@ import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -1090,9 +1091,9 @@ private fun OobeOnlineRecognitionSetup(
                         ) {
                             MiuixIcon(
                                 imageVector = if (apiKeyVisible) {
-                                    MiuixIcons.Regular.Hide
+                                    MiuixIcons.Symbol.Hide.vector()
                                 } else {
-                                    MiuixIcons.Regular.Show
+                                    MiuixIcons.Symbol.Show.vector()
                                 },
                                 contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
                             )

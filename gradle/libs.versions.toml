@@ -1,15 +1,17 @@
 [versions]
-agp = "9.2.1"
+agp = "9.5.3"
 coreKtx = "1.16.0"
 junit = "4.13.2"
 junitVersion = "1.1.5"
 espressoCore = "3.5.1"
 lifecycleRuntimeKtx = "2.9.1"
 activityCompose = "1.10.1"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # 显式锁定 Compose 运行时与 Material3，避免依赖 Miuix 的传递版本抬升。
-# 当前没有同时包含 1.13.0-rc01 / 1.5.0-alpha22 的 Compose BOM，故逐项固定版本。
-compose = "1.13.0-rc01"
+# Miuix 0.9.5-rc06 依赖 Compose Multiplatform 1.13.0 → androidx Compose 1.13.0；
+# 它只传递 material3-window-size-class（不依赖 material3 主库），故 Material3 保持 alpha22，
+# 避免连带迁移 ExposedDropdownMenu 等在 1.5.0 稳定版变更的 API。
+compose = "1.13.0"
 material3 = "1.5.0-alpha22"
 # material-icons-extended 最后发布版本即 1.7.8（原 BOM 2025.05.01 也映射到该版本）。
 composeIcons = "1.7.8"
@@ -22,7 +24,7 @@ navigationCompose = "2.8.9"
 window = "1.3.0"
 appcompat = "1.6.1"
 navigationEvent = "1.2.0"
-ksp = "2.3.9"
+ksp = "2.3.15"
 zxing = "3.5.3"
 material = "1.12.0"
 onnxruntime = "1.21.1"
@@ -30,7 +32,7 @@ opencv = "4.12.0"
 glance = "1.2.0"
 # 与现有 Room 2.7 alpha 兼容，不由小组件依赖顺带升级数据库运行时。
 work = "2.10.1"
-miuix = "0.9.5-rc01"
+miuix = "0.9.5-rc06"
 benchmark = "1.5.0"
 profileinstaller = "1.4.1"
 uiautomator = "2.4.1"
@@ -78,9 +80,9 @@ miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", ver
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-android", version.ref = "miuix" }
 miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference-android", version.ref = "miuix" }
 miuix-glass = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-android", version.ref = "miuix" }
-miuix-glass-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-icons-android", version.ref = "miuix" }
+# 0.9.5-rc03 起 miuix-icons / miuix-glass-icons 被移除，统一为内置可变符号图标库。
+miuix-icons-symbol = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-symbol-android", version.ref = "miuix" }
 miuix-nav = { group = "top.yukonga.miuix.kmp", name = "miuix-nav", version.ref = "miuix" }
-miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-android", version.ref = "miuix" }
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }

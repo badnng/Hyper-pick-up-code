@@ -51,9 +51,10 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.glass.More as GlassMore
-import top.yukonga.miuix.kmp.icon.glass.Search
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 
 val miuixAppUi = AppUi(
@@ -121,7 +122,7 @@ val miuixAppUi = AppUi(
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
-                    MiuixIcons.Regular.Close,
+                    MiuixIcons.Symbol.Close1.vector(),
                     contentDescription = "关闭大图",
                     tint = Color.White,
                 )
@@ -185,7 +186,7 @@ private fun MiuixNotificationAppsTopBarAction(
         useOverlay = false,
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.Search,
+            imageVector = MiuixIcons.Symbol.Search.vector(size = 28.dp),
             contentDescription = "搜索应用",
             tint = MiuixTheme.colorScheme.onSurface,
             modifier = Modifier.size(28.dp),
@@ -202,7 +203,7 @@ private fun MiuixNotificationAppsTopBarAction(
         useOverlay = false,
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.GlassMore,
+            imageVector = MiuixIcons.Symbol.More.vector(size = 28.dp),
             contentDescription = "更多选项",
             tint = MiuixTheme.colorScheme.onSurface,
             modifier = Modifier
@@ -228,7 +229,7 @@ private fun MiuixNotificationAppsTopBarAction(
                 anchor = anchor,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Glass.GlassMore,
+                        imageVector = MiuixIcons.Symbol.More.vector(size = 28.dp),
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
                     )

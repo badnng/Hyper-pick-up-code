@@ -146,6 +146,7 @@ private fun MiuixNpuDownloadSheet(
         backdrop = LocalPageBackdrop.current,
         modifier = Modifier.miuixBottomSheetBlurTracker(),
         dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = if (isUpdate) "更新 NPU 运行库" else "下载 NPU 加速资源",
         allowDismiss = !isDownloading,
         enableNestedScroll = true,

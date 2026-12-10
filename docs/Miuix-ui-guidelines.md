@@ -3,10 +3,10 @@
 Compose / miuix 相关的全部约定与踩坑约束。改 `app/src/main/kotlin/.../ui/` 下任何文件之前先读本文件；
 其余架构约束在仓库根的 [AGENTS.md](../AGENTS.md)。
 
-- 所有组件用 miuix（其内部已 squircle 渲染圆角）。全量图标使用 `MiuixIcons.Glass.*`（原生 `28.dp`，避免无故压小导致描边过细；主页状态卡水印内置 MD3 `CheckCircleOutlineIcon`/`RemoveCircleOutlineIcon` 矢量路径）。返回按钮统一走 `BackNavigationIcon`（`GlassIconButton` + `MiuixIcons.Glass.ChevronBackward`），顶栏操作按钮走 `TopBarIconButton`（`GlassIconButton` + `28.dp` `MiuixIcons.Glass.*`）；底栏与侧边栏图标 `MiuixIcons.Glass.HomeFill` / `ControlCenter` / `Cloud` / `SettingsFill`；Badge `squircleBackground(color, 3.dp)` + 9.sp Bold Monospace。顶栏弹出菜单使用 `GlassIconButton`（`.glassPopupAnchor(anchor)` + 图标上的 `.glassPopupAnchorContent(anchor)`）配合 `TopLayer { GlassIconDropdownMenu(...) }`；分段标签使用 `GlassSegmentedTabRow`；对话框/底栏弹窗优先使用 `GlassDialog` / `GlassBottomSheet` / `GlassDropdownPreference`（配合 `PageBackdropBox` 提供的 `LocalPageBackdrop`），`GlassDialog` 内输入框统一用 `GlassTextField`。
+- 所有组件用 miuix（其内部已 squircle 渲染圆角）。全量图标使用 `MiuixIcons.Symbol.*`（0.9.5-rc03 起 `miuix-icons` / `miuix-glass-icons` 已移除，改为内置可变符号图标；经 `com.Badnng.moe.ui.miuix.vector()` 按 (symbol, weight, size) 缓文物化为 `ImageVector`，旧 Glass 图标传 `size = 28.dp` 避免无故压小导致描边过细；主页状态卡水印内置 MD3 `CheckCircleOutlineIcon`/`RemoveCircleOutlineIcon` 矢量路径）。返回按钮统一走 `BackNavigationIcon`（`GlassIconButton` + `MiuixIcons.Symbol.ChevronBackward`），顶栏操作按钮走 `TopBarIconButton`（`GlassIconButton` + `28.dp` `MiuixIcons.Symbol.*`）；底栏与侧边栏图标 `MiuixIcons.Symbol.HomeScreen` / `ControlCenter` / `Cloud` / `Settings`（符号库无填充变体，旧 `HomeFill`/`SettingsFill` 由线性图标替代；注意 `HomeButton` 是方形 Home 键、`HomeScreen` 才是房子）；Badge `squircleBackground(color, 3.dp)` + 9.sp Bold Monospace。顶栏弹出菜单使用 `GlassIconButton`（`.glassPopupAnchor(anchor)` + 图标上的 `.glassPopupAnchorContent(anchor)`）配合 `TopLayer { GlassIconDropdownMenu(...) }`；分段标签使用 `GlassSegmentedTabRow`；对话框/底栏弹窗优先使用 `GlassDialog` / `GlassBottomSheet` / `GlassDropdownPreference`（配合 `PageBackdropBox` 提供的 `LocalPageBackdrop`），`GlassDialog` 内输入框统一用 `GlassTextField`。
 - **自定义形状用 squircle modifier**（`top.yukonga.miuix.kmp.squircle.*`，非 miuix 组件的手搓形状不用 `RoundedCornerShape` clip/background）。按性能选：非点击纯色背景 → `squircleBackground`（无 offscreen layer，**不要 clip**）；图片/必须裁剪 → `squircleClip`（一个 offscreen layer）；可点击 → `squircleSurface` + `.clickable{}`（涟漪裁进圆角），条件可点击时退化为 `squircleBackground`。
 - **页面骨架**：Scaffold + TopAppBar(scrollBehavior) + LazyColumn。LazyColumn 必须加 `.scrollEndHaptic().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection)`；`contentPadding` 仅设 top，不设 bottom；首个 item 是 Card/表单时加 `item { Spacer(12.dp) }`，SmallTitle / RestartRequiredHint 开头**不加**（SmallTitle 自带 8dp 上下边距）；末尾统一 `item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }`。**二级页面签名禁止 `bottomPadding: Dp` 参数**（靠末尾 Spacer 自适应）；**4 个 Pager Tab 例外**——外层 `MainPage` Scaffold 持有 bottomBar，必须接 `bottomPadding` 透传给 `contentPadding`。
-- **顶栏/底栏毛玻璃**：所有页面 Scaffold 用 `BlurredBar` 包裹 `AdaptiveTopAppBar`（`GlassTopAppBar` 自带 `progressiveBlur` 与 `bandBrush`），MainPage 与每个二级页各自一份 backdrop（嵌套 layerBackdrop OK）。模式：顶层 `val backdrop = rememberBlurBackdrop()`、`blurActive = backdrop != null`、bar 色 `if (blurActive) Color.Transparent else surface`；内容区 `LazyColumn` 在 `.fillMaxSize()` 之后、`.horizontalCutoutPadding()` **之前**追加 `.then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)`——**`layerBackdrop` 绝不能放在 `horizontalCutoutPadding()`/`sidebarStartInset()` 之后**，否则横竖屏或侧边栏展开时采样层会被缩窄并向右偏移，导致顶栏模糊出现矩形截断与错位。窄屏底栏仅保留 `GlassNavigationBar` 与 `IosLiquidGlassNavigationBar`（均显示图标与文字，无固定底栏）。
+- **顶栏/底栏毛玻璃**：所有页面 Scaffold 用 `BlurredBar` 包裹 `AdaptiveTopAppBar`（`GlassTopAppBar` 自带 `progressiveBlur` 与 `bandBrush`），MainPage 与每个二级页各自一份 backdrop（嵌套 layerBackdrop OK）。**顶栏模糊一律走 [MiuixBlurredBar](../app/src/main/java/com/Badnng/moe/ui/miuix/MiuixPageUtils.kt) 自绘，参数见文末「模糊参数基线」**；`GlassTopAppBar` 的内建渐进模糊带在本项目 4 处调用均显式 `progressiveBlur = false`。模式：顶层 `val backdrop = rememberBlurBackdrop()`、`blurActive = backdrop != null`、bar 色 `if (blurActive) Color.Transparent else surface`；内容区 `LazyColumn` 在 `.fillMaxSize()` 之后、`.horizontalCutoutPadding()` **之前**追加 `.then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)`——**`layerBackdrop` 绝不能放在 `horizontalCutoutPadding()`/`sidebarStartInset()` 之后**，否则横竖屏或侧边栏展开时采样层会被缩窄并向右偏移，导致顶栏模糊出现矩形截断与错位。窄屏底栏仅保留 `GlassNavigationBar` 与 `IosLiquidGlassNavigationBar`（均显示图标与文字，无固定底栏）。
 - **搜索页骨架**：使用 `miuix.kmp.glass.GlassSearchOverlay` + `rememberGlassSearchBarAlpha` + `glassSearchBarTransition`。`Scaffold` 仅做 `graphicsLayer { alpha = barAlpha.value }` 与 `clearAndSetSemantics`（搜索展开时），`glassSearchBarTransition(expanded, blurEnabled) { 1f }` 只挂到 `AdaptiveTopAppBar.contentModifier`。将 `searchListState = rememberLazyListState()` 提至外层传给 `scrollOffset`，结果列表 `LazyColumn` 用匿名 `PaddingValues` 延迟计算顶部 `searchBarSpace + searchTopPadding()` 避开悬浮搜索框与渐进模糊顶带，并在 `LaunchedEffect(query)` 变动时归零滚动位置。
 - **下拉刷新间距**：`PullToRefresh.contentPadding` 只偏移刷新头，不给列表补边距；顶部偏移需包含列表首项自身的顶距（分应用代理首张卡片为 6dp），避免刷新提示上方留白不足。
 - **分应用列表计数**：标题统计当前展示列表的「已选数 / 总数」，分子分母使用同一份过滤结果；隐藏系统应用只影响展示与计数，不清除隐藏项的勾选。
@@ -29,3 +29,68 @@ Compose / miuix 相关的全部约定与踩坑约束。改 `app/src/main/kotlin/
 - **帧率级 State 不能在组合期读**：滚动折叠比例、动画进度这类每帧都变的值，用 `computedStateOf` 包成 `Dp`/`Float` 再 `by` 解包等于把失效上浮到整个 restart scope（值每帧都不同，结构相等去重不生效）。一律以 `State<T>` 或 `() -> T` 透传，由消费方在 **layout/draw 阶段**读：布局用自定义 `layout{}` modifier（`AdaptiveTopAppBar.kt` 中的 `topBarStartInset` 是现成范式，**不要** `Modifier.padding(value)`），绘制用 `graphicsLayer{}` / `onDrawBehind{}`（`Modifier.rotate/scale/alpha` 这些值形式包装同样是组合期读，合并进已有的 `graphicsLayer{}` 即可）。只有夹紧成布尔或离散档位后才可在组合期读。
 - **持续动画在不可见时必须停**：[BgEffectModifier](app/src/main/kotlin/top/yukonga/mishka/ui/component/effect/BgEffectModifier.kt) 的帧循环与 [BgEffectBackground](app/src/main/kotlin/top/yukonga/mishka/ui/component/effect/BgEffectBackground.kt) 的色阶推进都由 `alpha()` 门控——About 页滚到底后 alpha 归零，两者不停就是纯空转（色阶的 spring 还会持续让 draw 失效）。**判定只能在 draw 里做**：alpha 是延迟读的 lambda，组合期拿不到；draw 阶段的快照读会在 alpha 变回非零时自动重新触发 draw，故不需要额外唤醒路径。协程侧要门控则用 `snapshotFlow { alpha() > 0f }.first { it }` 挂起，**不能** `by` 解包（那正是上一条禁止的组合期读）。
 - **Compose 1.13.0 API 约定**：派生状态用 `computedStateOf`，条件显隐动画用 `CapturedAnimatedVisibility`。`TextField` / `BasicTextField` 统一使用 `TextFieldState`（`rememberTextFieldState`，按 ID/UUID 重置时包 `key(...)`，单行用 `TextFieldLineLimits.SingleLine`，长度限制用 `maxLengthReject`），无捕获 `InputTransformation` 提取为文件级顶层常量避免重组期重复分配。
+
+---
+
+## 模糊参数基线（写死，改动必须同步本节）
+
+以下数值是 **2026-12-11 对齐提交 `3d4cad05` 顶部观感后**的固定基线，代码中按此硬编码，不按主题/设备分档（仅低性能设备走降级路径）。任何一项要调，必须同时改本表并说明原因，否则视为偏离规范。
+
+### 顶栏 `MiuixBlurredBar`（[MiuixPageUtils.kt](../app/src/main/java/com/Badnng/moe/ui/miuix/MiuixPageUtils.kt)）
+
+| 参数 | `progressive = true`（默认） | `progressive = false` |
+| --- | --- | --- |
+| `blurRadius` | `18f`，实际上限 `min(18f, 52f / density)` | `20f` |
+| `blendAlpha` | `0.14f` | `0.8f` |
+| 渐变 | `ProgressiveBlur.Top.copy(startFraction = 0.15f, endFraction = 1f, curve = 1.25f)` | — |
+| 混合色 | `surface α = 0.52f × (1 − collapseProgress)`，再叠 `dim × blendAlpha × collapseProgress`（`BlurBlendMode.Multiply`）；`dim` 深色主题取 `surface`、浅色主题取 `onSurface` | 单色 `surface α = blendAlpha` |
+| 顶部薄雾（veil） | **无**——不要加回白色/底色纵向渐变 | — |
+| `featherHeight` | `16.dp`（截图页 `MiuixCaptureScreen` 显式 `44.dp`） | 同左 |
+| 低档设备降级 | 纯色纵向渐变 α `0.96@0 / 0.94@0.15 / 0.86@0.5 / 0.55@0.72 / 0.12@0.9 / 0@1`，另叠 `min(blendAlpha, 0.1f) × collapseProgress` 的 dim；不创建 RenderEffect | 同左（低档分支与 `progressive` 无关，`activeBackdrop` 为 null 时一律走它） |
+
+### 弹层遮罩 `MiuixModalScrim`
+
+| 项 | 数值 |
+| --- | --- |
+| 模糊半径 | `r = 36f × progress^0.92` |
+| 颜色矩阵 | `brightness = baseBrightness × blurCurve`（深色 `-0.05f` / 浅色 `-0.06f`）、`contrast = 1f + 0.10f × blurCurve`、`saturation = 1f + 0.05f × blurCurve` |
+| 背景缩放 | `1f − 0.06f × progress`（`applyBackdropScale = true` 时） |
+| 黑色覆盖 | `tintAlpha = 0.34f`（深）/`0.22f`（浅），α = `tintAlpha × progress^0.55 × (progress / 0.06f).coerceIn(0f, 1f)` |
+| 无 backdrop 降级 | `Color(0xFF5A5A5A)`，α = `0.34f`（深）/`0.26f`（浅）× 同上曲线 |
+| 可见阈值 | `progress > 0.003f`；整体 `graphicsLayer alpha = (progress / 0.06f).coerceIn(0f, 1f)` |
+
+### 卡片展开 / OOBE morph 背景（[MiuixCardMorph.kt](../app/src/main/java/com/Badnng/moe/ui/screen/miuix/MiuixCardMorph.kt)）
+
+| 项 | 数值 |
+| --- | --- |
+| 模糊半径 | `r = 60f × progress^0.70` |
+| 颜色矩阵 | `brightness` 深 `-0.08f` / 浅 `-0.10f` × `blurCurve`、`contrast = 1f + 0.10f × blurCurve`、`saturation = 1f + 0.05f × blurCurve` |
+| 背景缩放 | `1f − 0.06f × blurCurve` |
+| 黑色覆盖 | `0.46f`（深）/`0.32f`（浅）× `progress^0.30 × edgeFade`，`edgeFade = (progress / 0.07f).coerceIn(0f, 1f)` |
+| 进入阈值 | `progress > 0.003f` |
+
+### 其它固定模糊
+
+| 位置 | 参数 |
+| --- | --- |
+| [BlurBackdrop.kt](../app/src/main/java/com/Badnng/moe/ui/component/BlurBackdrop.kt)（底部弹层全屏背景） | `blurRadius = 34f × animatedAlpha`；`brightness = 0.18f × α`、`contrast = 1f + 0.2f × α`、`saturation = 1f + 0.08f × α`；底层黑 `0.3f`；alpha 动画 `spring(dampingRatio = 0.9f, stiffness = 300f)` |
+| [MiuixTopBarBackButton.kt](../app/src/main/java/com/Badnng/moe/ui/miuix/MiuixTopBarBackButton.kt)（顶栏玻璃按钮） | `blurRadius = 12f`、`noiseCoefficient = 0f`、`saturation = 1.1f`，混合色 `buttonColor × glassAlpha` |
+| [MiuixHomeScreen.kt](../app/src/main/java/com/Badnng/moe/ui/screen/miuix/MiuixHomeScreen.kt)（`GlassNavigationBar`） | `blurRadius = 25f`，混合色 `surface α = 0.8f` |
+| [MiuixHomeScreen.kt](../app/src/main/java/com/Badnng/moe/ui/screen/miuix/MiuixHomeScreen.kt)（`FloatingToolbar` 悬浮底栏） | `blurRadius = 25f`，混合色 `surfaceContainer α = 0.6f` |
+| [SettingsAbout.kt](../app/src/main/java/com/Badnng/moe/ui/screen/settings/SettingsAbout.kt)（About 页玻璃 logo / 应用名） | `blurRadius = 150f`、`contentBlendMode = DstIn`，形状圆角 `24.dp`（logo）/ `16.dp`（应用名） |
+| [MiuixProgressiveNumberPicker.kt](../app/src/main/java/com/Badnng/moe/ui/component/MiuixProgressiveNumberPicker.kt)（时间选择器上下候选区） | `maxBlurRadius = 5.5.dp`、`fadeEndFraction = 0.36f`（`clearHalfBand = 0.5 − 0.36` 夹到 `0.08f..0.28f`），AGSL 单通道对称模糊，中间选中带保持清晰 |
+| [IosLiquidGlassNavigationBar.kt](../app/src/main/java/com/Badnng/moe/ui/miuix/liquid/IosLiquidGlassNavigationBar.kt)（iOS 液态玻璃弹层） | `GlassMaterial(blurRadius = 4.dp)`，`surfaceContainer α = 0.4f` |
+
+### 浮层（组件内固定，无法传参）
+
+| 组件 | 规则 |
+| --- | --- |
+| `GlassBottomSheet` | 8 处调用显式 `progressiveBlur = true`；模糊半径固定 `GlassBottomSheetDefaults.ProgressiveBlurRadius = 32.dp`，rc05 起标题区模糊改为「内容与标题区重叠即淡入」（原 `ProgressiveBlurRampDistance` 已删除） |
+| `GlassTopAppBar` | 4 处调用 `progressiveBlur = false`；**禁止**改用它自带的渐进模糊带替代 `MiuixBlurredBar`（rc06 半径 `32.dp`、外扩 `10.dp` 不可按调用覆盖） |
+| `GlassSearchOverlay` | 只有 `blurEnabled` 开关，头部模糊半径取库常量 `GlassTopAppBarDefaults.ProgressiveBlurRadius`（rc06 = `32.dp`），不可传参 |
+
+### 禁止
+
+- 不要用 `GlassTopAppBar(progressiveBlur = true)` 或 `GlassBottomSheet` 的默认值来“顺手”产生顶栏模糊：前者半径/外扩不可控，后者默认已改为 `false`。
+- 不要在顶栏再叠 `Modifier.blur(...)` 或第二层 `textureBlur`：`MiuixBlurredBar` 内已有一条模糊管线，重复叠加会破坏 `layerBackdrop` 采样并显著掉帧。
+- 低性能设备（`MiuixDevicePerformanceTier.Low`）与平台不支持 RenderEffect 时必须走本表「低档设备降级」分支，不要给它们留 `null` modifier 导致画面露底。

@@ -113,7 +113,8 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator as MiuixInfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val STORAGE_CONTENT_MAX_WIDTH_DP = 760
@@ -1471,7 +1472,7 @@ private fun StorageCleanupRow(
                 colors = MiuixButtonDefaults.buttonColors(),
             ) {
                 MiuixIcon(
-                    imageVector = MiuixIcons.Regular.Delete,
+                    imageVector = MiuixIcons.Symbol.Delete.vector(),
                     contentDescription = null,
                     modifier = Modifier.size(17.dp),
                 )

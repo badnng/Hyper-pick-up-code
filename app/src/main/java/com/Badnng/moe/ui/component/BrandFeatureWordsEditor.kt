@@ -32,8 +32,9 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
@@ -68,7 +69,7 @@ fun BrandFeatureWordsEditor(
                         ) {
                             MiuixText(label, modifier = Modifier.widthIn(max = 240.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.width(6.dp))
-                            MiuixIcon(MiuixIcons.Regular.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            MiuixIcon(MiuixIcons.Symbol.Close1.vector(), contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     } else {
                         InputChip(
@@ -93,7 +94,7 @@ fun BrandFeatureWordsEditor(
             MiuixTextField(
                 value = input, onValueChange = { if (enabled) onInputChange(it.replace("\n", "")) },
                 label = "添加特征词", modifier = inputModifier, singleLine = true,
-                trailingIcon = { MiuixIconButton(onClick = add, enabled = enabled) { MiuixIcon(MiuixIcons.Regular.Add, "添加特征词") } },
+                trailingIcon = { MiuixIconButton(onClick = add, enabled = enabled) { MiuixIcon(MiuixIcons.Symbol.Add.vector(), "添加特征词") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { add() }),
             )

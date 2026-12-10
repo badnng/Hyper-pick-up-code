@@ -60,8 +60,9 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -261,7 +262,7 @@ fun MiuixCustomPickupLocationsEditor(
                     },
                 trailingIcon = {
                     MiuixIconButton(onClick = addLocation) {
-                        MiuixIcon(MiuixIcons.Regular.Add, contentDescription = "添加取件地点")
+                        MiuixIcon(MiuixIcons.Symbol.Add.vector(), contentDescription = "添加取件地点")
                     }
                 },
                 singleLine = true,
@@ -330,7 +331,7 @@ private fun MiuixCustomLocationChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            imageVector = MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )

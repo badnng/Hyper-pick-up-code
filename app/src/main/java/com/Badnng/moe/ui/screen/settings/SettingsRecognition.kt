@@ -143,10 +143,11 @@ import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults as MiuixTextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import com.Badnng.moe.ui.miuix.vector
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
 import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
@@ -1002,9 +1003,9 @@ private fun MiuixRecognitionSettingsSections(
                                 MiuixIconButton(onClick = onApiKeyVisibilityChange) {
                                     MiuixIcon(
                                         imageVector = if (apiKeyVisible) {
-                                            MiuixIcons.Regular.Hide
+                                            MiuixIcons.Symbol.Hide.vector()
                                         } else {
-                                            MiuixIcons.Regular.Show
+                                            MiuixIcons.Symbol.Show.vector()
                                         },
                                         contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
                                     )
@@ -1594,9 +1595,9 @@ internal fun ProviderUsageGuide(
                     )
                     MiuixIcon(
                         imageVector = if (expanded) {
-                            MiuixIcons.Regular.ExpandLess
+                            MiuixIcons.Symbol.CollapseList.vector()
                         } else {
-                            MiuixIcons.Regular.ExpandMore
+                            MiuixIcons.Symbol.ExpandList.vector()
                         },
                         contentDescription = if (expanded) "收起" else "展开",
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,

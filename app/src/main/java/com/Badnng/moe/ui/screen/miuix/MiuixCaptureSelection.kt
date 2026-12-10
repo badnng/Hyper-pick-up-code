@@ -60,11 +60,12 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 
@@ -222,7 +223,7 @@ fun MiuixEditModeCloseButton(
         alwaysShowGlass = alwaysShowGlass,
     ) {
         Icon(
-            imageVector = MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = "退出多选",
             tint = MiuixTheme.colorScheme.onSurface,
         )
@@ -249,7 +250,7 @@ fun MiuixEditModeActionButton(
             alwaysShowGlass = alwaysShowGlass,
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.ListView,
+                imageVector = MiuixIcons.Symbol.ListView.vector(),
                 contentDescription = "管理",
                 tint = MiuixTheme.colorScheme.onSurface,
             )
@@ -268,7 +269,7 @@ fun MiuixEditModeActionButton(
             alwaysShowGlass = alwaysShowGlass,
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.SelectAll,
+                imageVector = MiuixIcons.Symbol.SelectAll.vector(),
                 contentDescription = if (isAllSelected) "取消全选" else "全选",
                 tint = tint,
             )
@@ -363,7 +364,7 @@ fun BoxScope.MiuixSelectionOverlay(
             ) {
                 if (selectedTab != 1) {
                     MiuixSelectionBarAction(
-                        icon = MiuixIcons.Regular.Ok,
+                        icon = MiuixIcons.Symbol.Ok.vector(),
                         label = "已取",
                         activeColor = MiuixTheme.colorScheme.primary,
                         enabled = enabled,
@@ -374,7 +375,7 @@ fun BoxScope.MiuixSelectionOverlay(
                     )
                 }
                 MiuixSelectionBarAction(
-                    icon = MiuixIcons.Regular.Delete,
+                    icon = MiuixIcons.Symbol.Delete.vector(),
                     label = "删除",
                     activeColor = MiuixTheme.colorScheme.error,
                     enabled = enabled,

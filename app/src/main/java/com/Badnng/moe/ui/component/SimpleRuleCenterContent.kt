@@ -90,11 +90,13 @@ import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Photos
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Photos
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.utils.MiuixIndication
@@ -1034,7 +1036,7 @@ private fun CustomIconsPage(
                             Image(bitmap, null, Modifier.fillMaxSize())
                         } else if (isMiuix) {
                             top.yukonga.miuix.kmp.basic.Icon(
-                                top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Photos,
+                                MiuixIcons.Symbol.Photos.vector(),
                                 contentDescription = "选择图标",
                             )
                         } else {
@@ -1056,7 +1058,7 @@ private fun CustomIconsPage(
                     if (isMiuix) {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = deleteMapping) {
                             top.yukonga.miuix.kmp.basic.Icon(
-                                top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Delete,
+                                MiuixIcons.Symbol.Delete.vector(),
                                 contentDescription = "删除图标规则",
                             )
                         }
@@ -1356,7 +1358,7 @@ private fun WordCategoryPage(
                                 trailingIcon = {
                                     MiuixIconButton(onClick = { addWord() }) {
                                         MiuixIcon(
-                                            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Add,
+                                            imageVector = MiuixIcons.Symbol.Add.vector(),
                                             contentDescription = "添加${type.displayName}",
                                         )
                                     }
@@ -1476,7 +1478,7 @@ private fun MiuixWordChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )

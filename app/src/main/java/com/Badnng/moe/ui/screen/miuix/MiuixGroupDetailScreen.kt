@@ -128,8 +128,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -210,7 +211,7 @@ fun MiuixGroupDetailScreen(
                                     onClick = { performHaptic(); onMarkAllCompleted() },
                                 ) {
                                     Icon(
-                                        MiuixIcons.Regular.Ok,
+                                        MiuixIcons.Symbol.Ok.vector(),
                                         contentDescription = "全部完成",
                                         tint = MiuixTheme.colorScheme.onSurface,
                                     )
@@ -366,7 +367,7 @@ fun MiuixGroupDetailScreen(
                                             ?.setPrimaryClip(ClipData.newPlainText("组识别原文", originalText))
                                     },
                                 ) {
-                                    Icon(MiuixIcons.Regular.Copy, contentDescription = "复制原文")
+                                    Icon(MiuixIcons.Symbol.Copy.vector(), contentDescription = "复制原文")
                                 }
                             }
                             Spacer(Modifier.size(8.dp))
@@ -1245,7 +1246,7 @@ internal fun MiuixGroupOrderItem(
                 )
                 if (!order.isCompleted) {
                     IconButton(onClick = onMarkCompleted) {
-                        Icon(MiuixIcons.Regular.Ok, contentDescription = "标记完成")
+                        Icon(MiuixIcons.Symbol.Ok.vector(), contentDescription = "标记完成")
                     }
                 }
             }

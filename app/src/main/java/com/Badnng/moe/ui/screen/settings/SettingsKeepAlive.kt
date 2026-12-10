@@ -73,10 +73,11 @@ import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -252,7 +253,7 @@ private fun MiuixInfoCard() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             MiuixIcon(
-                imageVector = MiuixIcons.Regular.Info,
+                imageVector = MiuixIcons.Symbol.Info.vector(),
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
@@ -317,7 +318,7 @@ private fun MiuixLockBackgroundContent() {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MiuixIcon(
-                    imageVector = MiuixIcons.Regular.Lock,
+                    imageVector = MiuixIcons.Symbol.Lock.vector(),
                     contentDescription = null,
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
@@ -422,7 +423,7 @@ private fun ThemedVendorKeepAliveItem(
                         color = MiuixTheme.colorScheme.primary
                     )
                     MiuixIcon(
-                        imageVector = if (expanded) MiuixIcons.Regular.ExpandLess else MiuixIcons.Regular.ExpandMore,
+                        imageVector = if (expanded) MiuixIcons.Symbol.CollapseList.vector() else MiuixIcons.Symbol.ExpandList.vector(),
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )

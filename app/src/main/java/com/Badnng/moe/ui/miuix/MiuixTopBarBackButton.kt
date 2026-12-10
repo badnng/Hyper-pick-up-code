@@ -46,8 +46,8 @@ import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -249,7 +249,7 @@ internal fun MiuixTopBarBackButton(
     val iconColor = MiuixTheme.colorScheme.onSurface
     MiuixTopBarGlassIconButton(onClick = onClick) {
         Icon(
-            imageVector = if (supportingPane) MiuixIcons.Regular.Close else MiuixIcons.Regular.Back,
+            imageVector = if (supportingPane) MiuixIcons.Symbol.Close1.vector() else MiuixIcons.Symbol.Back.vector(),
             contentDescription = if (supportingPane) "关闭" else "返回",
             tint = iconColor,
             modifier = Modifier.size(27.dp),

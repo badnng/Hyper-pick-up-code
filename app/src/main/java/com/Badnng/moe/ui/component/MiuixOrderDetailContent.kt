@@ -54,9 +54,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -174,9 +175,9 @@ fun MiuixOrderDetailContent(
                             )
                             Icon(
                                 imageVector = if (state.technicalExpanded) {
-                                    MiuixIcons.Regular.ExpandLess
+                                    MiuixIcons.Symbol.CollapseList.vector()
                                 } else {
-                                    MiuixIcons.Regular.ExpandMore
+                                    MiuixIcons.Symbol.ExpandList.vector()
                                 },
                                 contentDescription = if (state.technicalExpanded) "收起" else "展开",
                             )
@@ -282,7 +283,7 @@ private fun MiuixOrderSummary(state: OrderDetailUiState, actions: OrderDetailAct
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
-                        MiuixIcons.Regular.Copy,
+                        MiuixIcons.Symbol.Copy.vector(),
                         contentDescription = "复制取餐码",
                         tint = MiuixTheme.colorScheme.primary,
                     )
@@ -382,11 +383,11 @@ private fun MiuixOriginalTextSection(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onCopy, enabled = text != null, modifier = Modifier.size(48.dp)) {
-                        Icon(MiuixIcons.Regular.Copy, contentDescription = "复制原文")
+                        Icon(MiuixIcons.Symbol.Copy.vector(), contentDescription = "复制原文")
                     }
                     IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
                         Icon(
-                            if (expanded) MiuixIcons.Regular.ExpandLess else MiuixIcons.Regular.ExpandMore,
+                            if (expanded) MiuixIcons.Symbol.CollapseList.vector() else MiuixIcons.Symbol.ExpandList.vector(),
                             contentDescription = if (expanded) "收起原文" else "展开原文",
                         )
                     }

@@ -94,7 +94,8 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Update
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -915,7 +916,7 @@ private fun MiuixAboutPage(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 } else {
-                                    MiuixIcon(MiuixIcons.Regular.Update, null, modifier = Modifier.size(18.dp))
+                                    MiuixIcon(MiuixIcons.Symbol.Update.vector(), null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 MiuixText(if (isChecking) "检查中..." else "检查更新")

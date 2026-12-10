@@ -101,7 +101,8 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Promotions
+import top.yukonga.miuix.kmp.icon.symbol.Promotions
+import com.Badnng.moe.ui.miuix.vector
 import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
 import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
@@ -880,7 +881,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         MiuixIcon(
-                            imageVector = MiuixIcons.Regular.Promotions,
+                            imageVector = MiuixIcons.Symbol.Promotions.vector(),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )

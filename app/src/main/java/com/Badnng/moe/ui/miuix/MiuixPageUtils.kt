@@ -132,10 +132,8 @@ fun rememberMiuixIconColorMixingBackdrop(): LayerBackdrop? {
 private fun rememberAllowedMiuixBackdrop(allowed: Boolean): LayerBackdrop? {
     if (!allowed || !isRenderEffectSupported() || !isRuntimeShaderSupported()) return null
     val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    // Miuix 0.9.5-rc06 起 rememberLayerBackdrop 移除 onDraw，纯色底层改用 backgroundColor。
+    return rememberLayerBackdrop(backgroundColor = surfaceColor)
 }
 
 /**
@@ -241,7 +239,7 @@ fun MiuixBlurredBar(
     progressive: Boolean = true,
     blurRadius: Float = if (progressive) 18f else 20f,
     blendAlpha: Float = if (progressive) 0.14f else 0.8f,
-    featherHeight: Dp = 36.dp,
+    featherHeight: Dp = 16.dp,
     collapseProgress: () -> Float = { 0f },
     content: @Composable () -> Unit,
 ) {
@@ -253,14 +251,16 @@ fun MiuixBlurredBar(
             // 避免高密度屏进入过高降采样倍率导致小字号文字在模糊过渡区出现采样伪影。
             val maxRadius = minOf(18f, 52f / LocalDensity.current.density)
             val colorScheme = MiuixTheme.colorScheme
-            val isLightSurface = colorScheme.surface.luminance() >= 0.5f
-            val veilColor = colorScheme.surface
-            val dimColor = if (isLightSurface) colorScheme.onSurface else colorScheme.surface
+            val dimColor = if (colorScheme.surface.luminance() < 0.5f) {
+                colorScheme.surface
+            } else {
+                colorScheme.onSurface
+            }
             val gradient = remember {
                 ProgressiveBlur.Top.copy(
-                    startFraction = 0.08f,
+                    startFraction = 0.15f,
                     endFraction = 1f,
-                    curve = 0.72f,
+                    curve = 1.25f,
                 )
             }
             Modifier
@@ -271,56 +271,26 @@ fun MiuixBlurredBar(
                     // 与 effects 共用渐变，保留库的全分辨率清晰端采样。
                     progressiveGradient = gradient,
                     effects = {
-                        // 浅色保留白色半透明薄雾保证文字可读性，收起时不再降为 0。
+                        // 只在绘制阶段读折叠进度，展开保持亮色，收起时逐渐压暗。
                         val collapsed = collapseProgress().coerceIn(0f, 1f)
-                        val baseBlendColors = if (isLightSurface) {
-                            listOf(
-                                BlendColorEntry(
-                                    color = colorScheme.surface.copy(alpha = 0.46f - 0.08f * collapsed),
-                                ),
-                                BlendColorEntry(
-                                    color = dimColor.copy(alpha = (blendAlpha * 0.25f).coerceIn(0f, 0.05f) * collapsed),
-                                    mode = BlurBlendMode.Multiply,
-                                ),
-                            )
-                        } else {
-                            listOf(
-                                BlendColorEntry(
-                                    color = colorScheme.surface.copy(alpha = 0.54f - 0.16f * collapsed),
-                                ),
-                                BlendColorEntry(
-                                    color = dimColor.copy(alpha = blendAlpha.coerceIn(0f, 1f) * collapsed),
-                                    mode = BlurBlendMode.Multiply,
-                                ),
-                            )
-                        }
                         progressiveTextureBlurEffect(
                             blurRadiusX = blurRadius.coerceIn(0f, maxRadius),
                             gradient = gradient,
                             noiseCoefficient = 0f,
                             colors = BlurColors(
-                                blendColors = baseBlendColors,
+                                blendColors = listOf(
+                                    BlendColorEntry(
+                                        color = colorScheme.surface.copy(alpha = 0.52f * (1f - collapsed)),
+                                    ),
+                                    BlendColorEntry(
+                                        color = dimColor.copy(alpha = blendAlpha.coerceIn(0f, 1f) * collapsed),
+                                        mode = BlurBlendMode.Multiply,
+                                    ),
+                                ),
                             ),
                         )
                     },
                 )
-                .drawWithCache {
-                    // 浅色叠加柔和的白色半透明纵向渐变，深色叠加主题底色渐变，
-                    // 拖尾区平滑淡出到完全透明，强化渐进过渡观感与文字可读性。
-                    val topAlpha = if (isLightSurface) 0.44f else 0.36f
-                    val veilBrush = Brush.verticalGradient(
-                        0f to veilColor.copy(alpha = topAlpha),
-                        0.34f to veilColor.copy(alpha = topAlpha * 0.86f),
-                        0.64f to veilColor.copy(alpha = topAlpha * 0.48f),
-                        0.85f to veilColor.copy(alpha = topAlpha * 0.15f),
-                        1f to Color.Transparent,
-                        endY = size.height,
-                    )
-                    onDrawWithContent {
-                        drawContent()
-                        drawRect(brush = veilBrush)
-                    }
-                }
         } else {
             Modifier
                 .fillMaxWidth()

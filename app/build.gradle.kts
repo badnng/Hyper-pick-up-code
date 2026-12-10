@@ -30,7 +30,7 @@ val generatePrivacyAssets by tasks.registering(Copy::class) {
 android {
     namespace = "com.Badnng.moe"
     compileSdk = 37
-    // Miuix 0.9.5-rc01 要求 minCompileSdk=37.2，Google SDK 仓库对应 android-37.2。
+    // Miuix 0.9.5-rc06 要求 minCompileSdk=37.2，Google SDK 仓库对应 android-37.2。
     compileSdkMinor = 2
 
     lint {
@@ -120,7 +120,7 @@ android {
     }
 
     compileOptions {
-        // Miuix 0.9.5-rc01 的 miuix-nav 使用 JVM 21 编译，Android 编译链需保持一致。
+        // Miuix 0.9.5-rc06 的 miuix-nav 使用 JVM 21 编译，Android 编译链需保持一致。
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
@@ -190,7 +190,7 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.navigation.compose)
-    // Miuix 0.9.5-rc01 的导航事件 API 在源码中被直接引用；其发布元数据标为 runtime，
+    // Miuix 0.9.5-rc06 的导航事件 API 在源码中被直接引用；其发布元数据标为 runtime，
     // 因此需要显式加入编译 classpath。
     implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.window)
@@ -211,12 +211,12 @@ dependencies {
     implementation(libs.miuix.preference)
     // Miuix Glass (OS4 玻璃材质组件库，供后续视觉迁移使用)
     implementation(libs.miuix.glass)
-    // Miuix Glass Icons (MiuixIcons.Glass.* 图标集，供后续视觉迁移使用)
-    implementation(libs.miuix.glass.icons)
-    // Miuix 0.9.5-rc01 自研导航运行时，替代已移除的 miuix-navigation3-ui。
+    // Miuix 0.9.5-rc06 自研导航运行时，替代已移除的 miuix-navigation3-ui。
     implementation(libs.miuix.nav)
-    // Miuix Extended Icons (保留以兼容现有 MiuixIcons.Regular.* 引用)
-    implementation(libs.miuix.icons)
+    // Miuix 内置可变符号图标库 (MiuixIcons.Symbol.*)；0.9.5-rc03 起取代
+    // 已移除的 miuix-icons / miuix-glass-icons，且只出现在 miuix-ui 的 runtime 变体中，
+    // 必须显式加入编译 classpath。
+    implementation(libs.miuix.icons.symbol)
     // 保留 ML Kit 条码扫描
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.zxing.core)

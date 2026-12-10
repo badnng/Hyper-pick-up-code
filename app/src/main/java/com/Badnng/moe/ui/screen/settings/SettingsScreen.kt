@@ -66,7 +66,8 @@ import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import com.Badnng.moe.ui.miuix.vector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
@@ -631,7 +632,7 @@ fun SubPage(
                         color = MiuixTheme.colorScheme.surface,
                         navigationIcon = {
                             MiuixIconButton(onClick = onBack) {
-                                MiuixIcon(MiuixIcons.Regular.Back, "返回")
+                                MiuixIcon(MiuixIcons.Symbol.Back.vector(), "返回")
                             }
                         },
                         actions = {

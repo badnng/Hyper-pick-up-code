@@ -82,7 +82,8 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Info
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Stable
@@ -336,7 +337,7 @@ private fun MiuixNotificationAppsList(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MiuixIcon(
-                        imageVector = MiuixIcons.Regular.Info,
+                        imageVector = MiuixIcons.Symbol.Info.vector(),
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)

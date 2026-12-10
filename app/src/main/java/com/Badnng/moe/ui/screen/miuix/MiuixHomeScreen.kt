@@ -80,21 +80,17 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Sidebar
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.UploadCloud
-import top.yukonga.miuix.kmp.icon.glass.Add as GlassAdd
-import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
-import top.yukonga.miuix.kmp.icon.glass.Edit as GlassEdit
-import top.yukonga.miuix.kmp.icon.glass.HomeFill
-import top.yukonga.miuix.kmp.icon.glass.Info as GlassInfo
-import top.yukonga.miuix.kmp.icon.glass.Scan as GlassScan
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
-import top.yukonga.miuix.kmp.icon.glass.Share as GlassShare
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
+import com.Badnng.moe.ui.miuix.vector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -1648,25 +1644,25 @@ private fun MiuixMainContent(
                     NavigationBarItem(
                         selected = navigationSelectedPage == 0,
                         onClick = { navigateToTopLevelPage(0) },
-                        icon = MiuixIcons.Regular.Home,
+                        icon = MiuixIcons.Symbol.HomeScreen.vector(),
                         label = "主页"
                     )
                     NavigationBarItem(
                         selected = navigationSelectedPage == 1,
                         onClick = { navigateToTopLevelPage(1) },
-                        icon = MiuixIcons.Regular.Edit,
+                        icon = MiuixIcons.Symbol.Edit.vector(),
                         label = "规则"
                     )
                     NavigationBarItem(
                         selected = navigationSelectedPage == 2,
                         onClick = { navigateToTopLevelPage(2) },
-                        icon = MiuixIcons.Regular.Settings,
+                        icon = MiuixIcons.Symbol.Settings.vector(),
                         label = "设置"
                     )
                     NavigationBarItem(
                         selected = navigationSelectedPage == 3,
                         onClick = { navigateToTopLevelPage(3) },
-                        icon = MiuixIcons.Regular.Info,
+                        icon = MiuixIcons.Symbol.Info.vector(),
                         label = "关于"
                     )
                 }
@@ -1792,7 +1788,7 @@ private fun MiuixMainContent(
                             indication = quickActionIndication,
                         ) {
                             Icon(
-                                imageVector = MiuixIcons.Glass.GlassAdd,
+                                imageVector = MiuixIcons.Symbol.Add.vector(size = 28.dp),
                                 contentDescription = "快捷添加与身份码",
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier
@@ -1828,7 +1824,7 @@ private fun MiuixMainContent(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Glass.GlassAdd,
+                                    imageVector = MiuixIcons.Symbol.Add.vector(size = 28.dp),
                                     contentDescription = "快捷添加与身份码",
                                     tint = MiuixTheme.colorScheme.onSurface,
                                     modifier = Modifier
@@ -1848,10 +1844,10 @@ private fun MiuixMainContent(
         if (useFloatingNavBar && isGlassFloatingBar) {
             val glassNavigationItems = remember {
                 listOf(
-                    GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = "主页"),
-                    GlassNavigationItem(icon = MiuixIcons.Glass.GlassEdit, label = "规则"),
-                    GlassNavigationItem(icon = MiuixIcons.Glass.SettingsFill, label = "设置"),
-                    GlassNavigationItem(icon = MiuixIcons.Glass.GlassInfo, label = "关于"),
+                    GlassNavigationItem(icon = MiuixIcons.Symbol.HomeScreen.vector(size = 28.dp), label = "主页"),
+                    GlassNavigationItem(icon = MiuixIcons.Symbol.Edit.vector(size = 28.dp), label = "规则"),
+                    GlassNavigationItem(icon = MiuixIcons.Symbol.Settings.vector(size = 28.dp), label = "设置"),
+                    GlassNavigationItem(icon = MiuixIcons.Symbol.Info.vector(size = 28.dp), label = "关于"),
                 )
             }
             val glassBarModifier = (if (isLargeScreen) {
@@ -1979,7 +1975,7 @@ private fun MiuixMainContent(
                     ) {
                         MiuixGlassQuickActionItem(
                             text = "添加订单",
-                            icon = MiuixIcons.Glass.GlassAdd,
+                            icon = MiuixIcons.Symbol.Add.vector(size = 28.dp),
                             onClick = {
                                 performHaptic()
                                 quickActionExpanded = false
@@ -1988,7 +1984,7 @@ private fun MiuixMainContent(
                         )
                         MiuixGlassQuickActionItem(
                             text = "淘宝身份码",
-                            icon = MiuixIcons.Glass.GlassScan,
+                            icon = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                             badgeColor = Color(0xFFFF8A00),
                             onClick = {
                                 performHaptic()
@@ -1998,7 +1994,7 @@ private fun MiuixMainContent(
                         )
                         MiuixGlassQuickActionItem(
                             text = "拼多多身份码",
-                            icon = MiuixIcons.Glass.GlassScan,
+                            icon = MiuixIcons.Symbol.Scan.vector(size = 28.dp),
                             badgeColor = Color(0xFFE53935),
                             onClick = {
                                 performHaptic()
@@ -2070,10 +2066,10 @@ private fun MiuixMainContent(
                 if (isIosLikeFloatingBar) {
                     val navigationItems = remember {
                         listOf(
-                            NavigationItem(label = "主页", icon = MiuixIcons.Regular.Home),
-                            NavigationItem(label = "规则", icon = MiuixIcons.Regular.Edit),
-                            NavigationItem(label = "设置", icon = MiuixIcons.Regular.Settings),
-                            NavigationItem(label = "关于", icon = MiuixIcons.Regular.Info),
+                            NavigationItem(label = "主页", icon = MiuixIcons.Symbol.HomeScreen.vector()),
+                            NavigationItem(label = "规则", icon = MiuixIcons.Symbol.Edit.vector()),
+                            NavigationItem(label = "设置", icon = MiuixIcons.Symbol.Settings.vector()),
+                            NavigationItem(label = "关于", icon = MiuixIcons.Symbol.Info.vector()),
                         )
                     }
                     val iosBarModifier = if (isLargeScreen) {
@@ -2162,25 +2158,25 @@ private fun MiuixMainContent(
                             FloatingNavigationBarItem(
                                 selected = navigationSelectedPage == 0,
                                 onClick = { navigateToTopLevelPage(0) },
-                                icon = MiuixIcons.Regular.Home,
+                                icon = MiuixIcons.Symbol.HomeScreen.vector(),
                                 label = "主页"
                             )
                             FloatingNavigationBarItem(
                                 selected = navigationSelectedPage == 1,
                                 onClick = { navigateToTopLevelPage(1) },
-                                icon = MiuixIcons.Regular.Edit,
+                                icon = MiuixIcons.Symbol.Edit.vector(),
                                 label = "规则"
                             )
                             FloatingNavigationBarItem(
                                 selected = navigationSelectedPage == 2,
                                 onClick = { navigateToTopLevelPage(2) },
-                                icon = MiuixIcons.Regular.Settings,
+                                icon = MiuixIcons.Symbol.Settings.vector(),
                                 label = "设置"
                             )
                             FloatingNavigationBarItem(
                                 selected = navigationSelectedPage == 3,
                                 onClick = { navigateToTopLevelPage(3) },
-                                icon = MiuixIcons.Regular.Info,
+                                icon = MiuixIcons.Symbol.Info.vector(),
                                 label = "关于"
                             )
                         }
@@ -2252,7 +2248,7 @@ private fun MiuixMainContent(
                         if (rulesMenuRename != null) {
                             GlassPopupItem(
                                 text = "重命名",
-                                icon = MiuixIcons.Glass.GlassEdit,
+                                icon = MiuixIcons.Symbol.Edit.vector(size = 28.dp),
                                 onClick = {
                                     performHaptic()
                                     rulesMenuRename?.invoke()
@@ -2263,7 +2259,7 @@ private fun MiuixMainContent(
                         if (rulesMenuExport != null) {
                             GlassPopupItem(
                                 text = "导出规则",
-                                icon = MiuixIcons.Glass.GlassShare,
+                                icon = MiuixIcons.Symbol.Share.vector(size = 28.dp),
                                 onClick = {
                                     performHaptic()
                                     rulesMenuExport?.invoke()
@@ -2274,7 +2270,7 @@ private fun MiuixMainContent(
                         if (rulesMenuDelete != null) {
                             GlassPopupItem(
                                 text = "删除",
-                                icon = MiuixIcons.Glass.GlassDelete,
+                                icon = MiuixIcons.Symbol.Delete.vector(size = 28.dp),
                                 contentColor = MiuixTheme.colorScheme.error,
                                 onClick = {
                                     performHaptic()
@@ -2341,10 +2337,10 @@ private fun MiuixHomeNavigationRail(
 ) {
     val railItems = remember {
         listOf(
-            GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = "主页"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.GlassEdit, label = "规则"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.SettingsFill, label = "设置"),
-            GlassNavigationItem(icon = MiuixIcons.Glass.GlassInfo, label = "关于"),
+            GlassNavigationItem(icon = MiuixIcons.Symbol.HomeScreen.vector(size = 28.dp), label = "主页"),
+            GlassNavigationItem(icon = MiuixIcons.Symbol.Edit.vector(size = 28.dp), label = "规则"),
+            GlassNavigationItem(icon = MiuixIcons.Symbol.Settings.vector(size = 28.dp), label = "设置"),
+            GlassNavigationItem(icon = MiuixIcons.Symbol.Info.vector(size = 28.dp), label = "关于"),
         )
     }
     GlassNavigationRail(
@@ -2366,7 +2362,7 @@ internal fun MiuixNavigationRailExpandButton(
 ) {
     com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton(onClick = onClick) {
         Icon(
-            imageVector = MiuixIcons.Basic.Sidebar,
+            imageVector = MiuixIcons.Symbol.Sidebar.vector(),
             contentDescription = "展开侧边导航",
             tint = MiuixTheme.colorScheme.onSurface,
         )
