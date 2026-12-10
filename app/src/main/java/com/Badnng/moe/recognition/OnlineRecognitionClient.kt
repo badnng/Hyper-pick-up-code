@@ -25,8 +25,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -35,7 +38,6 @@ class OnlineRecognitionClient(context: Context) {
     private val apiKeyStore = SecureApiKeyStore(appContext)
     private val isDebuggable =
         appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    private val systemPrompt by lazy { OnlineRecognitionPreferences.effectivePrompt(appContext) }
 
     private enum class ApiKind {
         RESPONSES,
@@ -50,8 +52,28 @@ class OnlineRecognitionClient(context: Context) {
         mimoBillingMode: MimoBillingMode,
         barcodeBrandHint: String? = null,
     ): List<RecognitionResult> {
+        val totalStartedAtMs = SystemClock.elapsedRealtime()
         // 缩放 + JPEG + Base64 是纯 CPU 的重活，必须在进入 request() 的 IO 段之前切走主线程。
-        val imageDataUrl = withContext(Dispatchers.Default) { bitmap.toImageDataUrl() }
+        val imageDataUrl = try {
+            withContext(Dispatchers.Default) { bitmap.toImageDataUrl() }
+        } catch (error: CancellationException) {
+            val elapsedMs = SystemClock.elapsedRealtime() - totalStartedAtMs
+            logSegmentedOutcome(
+                provider = provider,
+                modelId = model.id,
+                protocol = "UNKNOWN",
+                reasoningControl = model.reasoningControl.name,
+                customPrompt = OnlineRecognitionPreferences.customPrompt(appContext) != null,
+                encodeMs = elapsedMs,
+                base64Bytes = 0,
+                requestMs = 0,
+                parseMs = 0,
+                totalMs = elapsedMs,
+                outcome = "cancelled",
+            )
+            throw error
+        }
+        val encodeMs = SystemClock.elapsedRealtime() - totalStartedAtMs
         return request(
             provider = provider,
             model = model,
@@ -59,6 +81,8 @@ class OnlineRecognitionClient(context: Context) {
             imageDataUrl = imageDataUrl,
             sourceText = null,
             imageHint = barcodeBrandHint?.let(::buildBarcodeBrandHint),
+            encodeMs = encodeMs,
+            totalStartedAtMs = totalStartedAtMs,
         )
     }
 
@@ -74,6 +98,8 @@ class OnlineRecognitionClient(context: Context) {
         imageDataUrl = null,
         sourceText = text,
         imageHint = null,
+        encodeMs = 0,
+        totalStartedAtMs = SystemClock.elapsedRealtime(),
     )
 
     suspend fun fetchCustomModels(baseUrl: String): List<OnlineRecognitionModel> =
@@ -174,6 +200,74 @@ class OnlineRecognitionClient(context: Context) {
             })
         }
 
+    /**
+     * 识别请求可取消 await：与模型目录共用 enqueue 机制但职责独立，
+     * 避免目录策略变更波及识别链路（反之亦然）。
+     * 必须在 OkHttp 回调内、[Response.use] 关闭响应前完整读完响应体再恢复协程，
+     * 使等待响应头与慢响应体两个阶段都受协程取消控制：
+     * 取消时 [cancel] 中止 Call，回调内因 isActive 守卫不会再恢复已取消的协程，
+     * 且 use 保证成功/HTTP 错误/读取异常/取消四条路径都关闭 Response。
+     */
+    private suspend fun Call.awaitRecognitionResponse(): Pair<Int, String> =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        // 取消回调与响应回调可能并发；即使协程已取消，use 仍负责关闭响应。
+                        if (!continuation.isActive) return@use
+                        try {
+                            // 必须在 response.use 内读完整个 body，再恢复协程。
+                            val result = resp.code to resp.body?.string().orEmpty()
+                            if (continuation.isActive) continuation.resume(result)
+                        } catch (error: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(error)
+                        }
+                    }
+                }
+            })
+        }
+
+    /**
+     * P0-0 分段基线日志：一条结构化日志承载全部归因字段。
+     * 只记录数值与错误类别——不记录图片/Base64 内容、码值、Prompt 正文或密钥，
+     * 也不改变任何请求参数与结果契约。
+     */
+    private fun logSegmentedOutcome(
+        provider: OnlineRecognitionProvider,
+        modelId: String,
+        protocol: String,
+        reasoningControl: String,
+        customPrompt: Boolean,
+        encodeMs: Long,
+        base64Bytes: Int,
+        requestMs: Long,
+        parseMs: Long,
+        totalMs: Long,
+        outcome: String,
+    ) {
+        val safeModelId = modelId.trim().map { char ->
+            if (char.isWhitespace()) '_' else char
+        }.joinToString("").ifBlank { "unknown" }
+        Log.i(
+            TAG,
+            "online-recognition provider=${provider.key} model=$safeModelId protocol=$protocol " +
+                "reasoningControl=$reasoningControl customPrompt=$customPrompt encodeMs=$encodeMs " +
+                "base64Bytes=$base64Bytes requestMs=$requestMs parseMs=$parseMs totalMs=$totalMs " +
+                "outcome=$outcome",
+        )
+    }
+
+    private fun isRecognitionTimeout(error: Throwable): Boolean =
+        error is SocketTimeoutException ||
+            error is InterruptedIOException ||
+            error.message?.contains("timeout", ignoreCase = true) == true
+
     private suspend fun request(
         provider: OnlineRecognitionProvider,
         model: OnlineRecognitionModel,
@@ -181,6 +275,8 @@ class OnlineRecognitionClient(context: Context) {
         imageDataUrl: String?,
         sourceText: String?,
         imageHint: String?,
+        encodeMs: Long = 0,
+        totalStartedAtMs: Long = SystemClock.elapsedRealtime(),
     ): List<RecognitionResult> = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         val inputType = if (imageDataUrl != null) "image" else "text"
@@ -189,26 +285,56 @@ class OnlineRecognitionClient(context: Context) {
             "request start: provider=${provider.displayName}, model=${model.id}, " +
                 "input=$inputType, textLength=${sourceText?.length ?: 0}",
         )
+        // P0-0 分段日志的上下文：只取数值/枚举，不取图片、码值、Prompt 正文或密钥。
+        // Base64 字节数即 data URL 逗号后字符数（ASCII 一字符一字节）；文本路径记 0。
+        val base64Bytes = imageDataUrl?.substringAfter(',', "")?.length ?: 0
+        // 同一次设置快照同时决定 Prompt 正文、customPrompt 日志和输出上限，
+        // 避免用户恰好在请求构造期间修改 Prompt 时出现“全文 Prompt + 600 上限”。
+        val customPrompt = OnlineRecognitionPreferences.customPrompt(appContext)
+        val customPromptUsed = customPrompt != null
+        val promptText = customPrompt ?: OnlineRecognitionPreferences.defaultPrompt(appContext)
+        var protocol = "UNKNOWN"
+        var reasoningControl = model.reasoningControl.name
+        var callStartedAtMs = 0L
+        var requestMs = 0L
+        var parseMs = 0L
+        var outcome = "failed"
 
         try {
             val requestModel = OnlineRecognitionPreferences.enrichModel(
                 appContext, provider, model, allowMetadataDiskRead = true, mimoBillingMode = mimoBillingMode,
             )
+            reasoningControl = requestModel.reasoningControl.name
             OnlineRecognitionModelDirectory.validateForRequest(requestModel, imageDataUrl != null)
             val apiKey = apiKeyStore.get(provider)
                 ?.takeIf { it.isNotBlank() }
                 ?: throw OnlineRecognitionException("尚未配置 ${provider.displayName} API 密钥")
             val kind = apiKind(provider, requestModel)
+            protocol = kind.name
             val requestUrl = endpoint(provider, mimoBillingMode, kind)
+            // 输出上限只由请求开始时快照的 customPromptUsed 决定（内置短输出 600 /
+            // 旧自定义 Prompt 兼容上限 1200）。三个 body 构造函数统一使用同一 promptText，
+            // 不再分别读取设置，也不为此二次请求。
+            val outputTokenLimit = if (customPromptUsed) {
+                CUSTOM_PROMPT_MAX_OUTPUT_TOKENS
+            } else {
+                BUILT_IN_PROMPT_MAX_OUTPUT_TOKENS
+            }
             val body = when (kind) {
                 ApiKind.RESPONSES -> {
-                    createResponsesBody(requestModel, imageDataUrl, sourceText, imageHint, provider)
+                    createResponsesBody(
+                        requestModel, imageDataUrl, sourceText, imageHint, provider, promptText, outputTokenLimit,
+                    )
                 }
                 ApiKind.ANTHROPIC -> {
-                    createAnthropicMessagesBody(requestModel, imageDataUrl, sourceText, imageHint)
+                    createAnthropicMessagesBody(
+                        requestModel, imageDataUrl, sourceText, imageHint, promptText, outputTokenLimit,
+                    )
                 }
                 ApiKind.CHAT -> {
-                    createChatCompletionsBody(requestModel, imageDataUrl, sourceText, imageHint)
+                    createChatCompletionsBody(
+                        requestModel, imageDataUrl, sourceText, imageHint, promptText, outputTokenLimit,
+                    )
                 }
             }
             logFullPayload("request url", requestUrl)
@@ -239,40 +365,93 @@ class OnlineRecognitionClient(context: Context) {
                 }
                 .build()
 
-            HTTP_CLIENT.newCall(request).execute().use { response ->
-                val responseText = response.body?.string().orEmpty()
-                logFullPayload("response body", responseText)
-                val elapsedMs = SystemClock.elapsedRealtime() - startedAt
-                Log.i(
-                    TAG,
-                    "response: provider=${provider.displayName}, model=${model.id}, " +
-                        "http=${response.code}, elapsedMs=$elapsedMs, bodyLength=${responseText.length}",
+            // 可取消识别请求：awaitRecognitionResponse 在响应关闭前读完整响应体，
+            // Response 由其 use 关闭；HTTP 错误也在读完响应体后按状态码在外层归因。
+            callStartedAtMs = SystemClock.elapsedRealtime()
+            val (statusCode, responseText) =
+                RECOGNITION_HTTP_CLIENT.newCall(request).awaitRecognitionResponse()
+            requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+            logFullPayload("response body", responseText)
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+            Log.i(
+                TAG,
+                "response: provider=${provider.displayName}, model=${model.id}, " +
+                    "http=$statusCode, elapsedMs=$elapsedMs, bodyLength=${responseText.length}",
+            )
+            if (statusCode !in 200..299) {
+                outcome = "http_error"
+                Log.w(TAG, "error response: ${responseText.logSnippet()}")
+                throw OnlineRecognitionException(
+                    message = httpErrorMessage(statusCode, provider),
+                    diagnosticDetail = responseText,
+                    httpStatus = statusCode,
                 )
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "error response: ${responseText.logSnippet()}")
-                    throw OnlineRecognitionException(
-                        message = httpErrorMessage(response.code, provider),
-                        diagnosticDetail = responseText,
-                        httpStatus = response.code,
-                    )
-                }
-                try {
-                    val content = when (kind) {
-                        ApiKind.RESPONSES -> extractResponsesContent(responseText)
-                        ApiKind.ANTHROPIC -> extractAnthropicContent(responseText)
-                        ApiKind.CHAT -> extractChatContent(responseText)
-                    }
-                    Log.d(TAG, "model content: ${content.logSnippet()}")
-                    parseRecognitionContent(content, sourceText).also(::logRecognitionResults)
-                } catch (error: OnlineRecognitionException) {
-                    if (error.diagnosticDetail != null) throw error
-                    throw OnlineRecognitionException(
-                        message = error.message ?: "在线识别响应处理失败",
-                        diagnosticDetail = responseText,
-                        httpStatus = response.code,
-                    )
-                }
             }
+            val parseStartedAtMs = SystemClock.elapsedRealtime()
+            try {
+                val content = when (kind) {
+                    ApiKind.RESPONSES -> extractResponsesContent(responseText)
+                    ApiKind.ANTHROPIC -> extractAnthropicContent(responseText)
+                    ApiKind.CHAT -> extractChatContent(responseText)
+                }
+                val results = parseRecognitionContent(content, sourceText)
+                // 只统计内容提取与 JSON 解析，避免既有结果日志的 I/O 进入 parseMs。
+                parseMs = SystemClock.elapsedRealtime() - parseStartedAtMs
+                Log.d(TAG, "model content: ${content.logSnippet()}")
+                logRecognitionResults(results)
+                outcome = "success"
+                logSegmentedOutcome(
+                    provider = provider,
+                    modelId = requestModel.id,
+                    protocol = protocol,
+                    reasoningControl = reasoningControl,
+                    customPrompt = customPromptUsed,
+                    encodeMs = encodeMs,
+                    base64Bytes = base64Bytes,
+                    requestMs = requestMs,
+                    parseMs = parseMs,
+                    totalMs = SystemClock.elapsedRealtime() - totalStartedAtMs,
+                    outcome = outcome,
+                )
+                results
+            } catch (error: CancellationException) {
+                parseMs = SystemClock.elapsedRealtime() - parseStartedAtMs
+                outcome = "cancelled"
+                throw error
+            } catch (error: OnlineRecognitionException) {
+                parseMs = SystemClock.elapsedRealtime() - parseStartedAtMs
+                outcome = error.errorKind ?: "parse_error"
+                if (error.diagnosticDetail != null) throw error
+                throw OnlineRecognitionException(
+                    message = error.message ?: "在线识别响应处理失败",
+                    diagnosticDetail = responseText,
+                    httpStatus = statusCode,
+                    errorKind = error.errorKind,
+                )
+            } catch (error: Exception) {
+                parseMs = SystemClock.elapsedRealtime() - parseStartedAtMs
+                outcome = "parse_error"
+                throw error
+            }
+        } catch (error: CancellationException) {
+            // 外部取消不属于在线失败：打 cancelled 分段日志后原样向外抛出，不转离线回退。
+            if (callStartedAtMs > 0L && requestMs == 0L) {
+                requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+            }
+            logSegmentedOutcome(
+                provider = provider,
+                modelId = model.id,
+                protocol = protocol,
+                reasoningControl = reasoningControl,
+                customPrompt = customPromptUsed,
+                encodeMs = encodeMs,
+                base64Bytes = base64Bytes,
+                requestMs = requestMs,
+                parseMs = parseMs,
+                totalMs = SystemClock.elapsedRealtime() - totalStartedAtMs,
+                outcome = "cancelled",
+            )
+            throw error
         } catch (error: Exception) {
             val elapsedMs = SystemClock.elapsedRealtime() - startedAt
             Log.e(
@@ -280,6 +459,30 @@ class OnlineRecognitionClient(context: Context) {
                 "request failed: provider=${provider.displayName}, model=${model.id}, " +
                     "input=$inputType, elapsedMs=$elapsedMs, error=${error.message}",
                 error,
+            )
+            if (callStartedAtMs > 0L && requestMs == 0L) {
+                requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+            }
+            if (outcome == "failed") {
+                outcome = when {
+                    error is OnlineRecognitionException && error.errorKind != null -> error.errorKind
+                    isRecognitionTimeout(error) -> "timeout"
+                    error is OnlineRecognitionException && error.httpStatus != null -> "http_error"
+                    else -> "failed"
+                }
+            }
+            logSegmentedOutcome(
+                provider = provider,
+                modelId = model.id,
+                protocol = protocol,
+                reasoningControl = reasoningControl,
+                customPrompt = customPromptUsed,
+                encodeMs = encodeMs,
+                base64Bytes = base64Bytes,
+                requestMs = requestMs,
+                parseMs = parseMs,
+                totalMs = SystemClock.elapsedRealtime() - totalStartedAtMs,
+                outcome = outcome,
             )
             throw error
         }
@@ -312,6 +515,8 @@ class OnlineRecognitionClient(context: Context) {
         imageDataUrl: String?,
         sourceText: String?,
         imageHint: String?,
+        promptText: String,
+        outputTokenLimit: Int,
     ): JSONObject {
         val userContent = if (imageDataUrl != null) {
             JSONArray()
@@ -329,14 +534,14 @@ class OnlineRecognitionClient(context: Context) {
             .put(
                 "messages",
                 JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    .put(JSONObject().put("role", "system").put("content", promptText))
                     .put(JSONObject().put("role", "user").put("content", userContent))
             )
             .put("stream", false)
             .apply {
                 when {
-                    model.id.startsWith("mimo-") -> put("max_completion_tokens", 1200)
-                    else -> put("max_tokens", 1200)
+                    model.id.startsWith("mimo-") -> put("max_completion_tokens", outputTokenLimit)
+                    else -> put("max_tokens", outputTokenLimit)
                 }
                 when (model.reasoningControl) {
                     ReasoningControl.THINKING_DISABLED -> {
@@ -358,6 +563,8 @@ class OnlineRecognitionClient(context: Context) {
         imageDataUrl: String?,
         sourceText: String?,
         imageHint: String?,
+        promptText: String,
+        outputTokenLimit: Int,
     ): JSONObject {
         val userContent = JSONArray()
         if (imageDataUrl != null) {
@@ -387,8 +594,8 @@ class OnlineRecognitionClient(context: Context) {
         }
         return JSONObject()
             .put("model", model.id)
-            .put("max_tokens", 1200)
-            .put("system", systemPrompt)
+            .put("max_tokens", outputTokenLimit)
+            .put("system", promptText)
             .put(
                 "messages",
                 JSONArray().put(
@@ -411,6 +618,8 @@ class OnlineRecognitionClient(context: Context) {
         sourceText: String?,
         imageHint: String?,
         provider: OnlineRecognitionProvider,
+        promptText: String,
+        outputTokenLimit: Int,
     ): JSONObject {
         val content = JSONArray()
         if (imageDataUrl != null) {
@@ -437,7 +646,7 @@ class OnlineRecognitionClient(context: Context) {
 
         return JSONObject()
             .put("model", model.id)
-            .put("instructions", systemPrompt)
+            .put("instructions", promptText)
             .put(
                 "input",
                 JSONArray().put(
@@ -449,7 +658,7 @@ class OnlineRecognitionClient(context: Context) {
             .put("stream", false)
             .apply {
                 if (provider != OnlineRecognitionProvider.CUSTOM) {
-                    put("max_output_tokens", 1200)
+                    put("max_output_tokens", outputTokenLimit)
                     put("store", false)
                 }
                 when (model.reasoningControl) {
@@ -548,6 +757,15 @@ class OnlineRecognitionClient(context: Context) {
     private fun extractChatContent(responseText: String): String {
         val root = runCatching { JSONObject(responseText) }
             .getOrElse { throw OnlineRecognitionException("供应商返回了无法解析的数据") }
+        // 截断优先于残缺内容提取：finish_reason=length（及同类 max_tokens）表示
+        // 已触顶被截断，残缺文本不可当结果解析，按解析失败包装交 Router 回退，
+        // 不重试、不二次请求。
+        val finishReason = root.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optString("finish_reason")
+        if (finishReason == "length" || finishReason == "max_tokens") {
+            throw OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated")
+        }
         return root.optJSONArray("choices")
             ?.optJSONObject(0)
             ?.optJSONObject("message")
@@ -559,6 +777,11 @@ class OnlineRecognitionClient(context: Context) {
     private fun extractAnthropicContent(responseText: String): String {
         val root = runCatching { JSONObject(responseText) }
             .getOrElse { throw OnlineRecognitionException("供应商返回了无法解析的数据") }
+        // stop_reason=max_tokens 同 Chat 的 finish_reason=length：已截断，
+        // 部分文本不可当结果解析，按解析失败包装交 Router 回退，不重试/二次请求。
+        if (root.optString("stop_reason") == "max_tokens") {
+            throw OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated")
+        }
         val content = root.optJSONArray("content")
             ?: throw OnlineRecognitionException("供应商没有返回识别内容")
         val text = buildString {
@@ -600,6 +823,12 @@ class OnlineRecognitionClient(context: Context) {
                     .takeIf { it.isNotBlank() }
                     ?.let { completedText = it }
                 "response.completed" -> completedResponse = event.optJSONObject("response")
+                // 流式不在本轮扩围：仅对可明确识别的 response.incomplete 事件抛截断，
+                // 不改动既有 delta/completed 缓冲解析。
+                "response.incomplete" -> throw OnlineRecognitionException(
+                    "供应商输出已截断（达到输出上限）",
+                    errorKind = "truncated",
+                )
             }
         }
 
@@ -610,6 +839,15 @@ class OnlineRecognitionClient(context: Context) {
     }
 
     private fun extractResponsesJsonContent(root: JSONObject): String? {
+        // 非流式 Responses 截断：status=incomplete 或 incomplete_details 非 null
+        // （含 reason=max_output_tokens 等）均表示已触顶被截断，残缺 output 不可解析，
+        // 按解析失败包装交 Router 回退，不重试、不二次请求。SSE 的已完成 response
+        // 走同一判定，不影响 completed/in_progress 正常路径。
+        if (root.optString("status") == "incomplete" ||
+            (root.has("incomplete_details") && !root.isNull("incomplete_details"))
+        ) {
+            throw OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated")
+        }
         root.optString("output_text").takeIf { it.isNotBlank() }?.let { return it }
 
         val text = buildString {
@@ -655,13 +893,19 @@ class OnlineRecognitionClient(context: Context) {
                 val item = orders.optJSONObject(index) ?: continue
                 val code = item.optNullableString("code") ?: continue
                 if (!isPlausibleCode(code) || !seenCodes.add(code)) continue
+                // P0-4 空全文最小保护：模型省略/返回空白 fullText 时不把空白当全文。
+                // 文本路径经 sourceText 回退原始输入；图片路径无原始文本时保持现有
+                // 非空 String 空串契约（展示文本是否覆盖由消费层 isNotBlank 判空决定）。
                 add(
                     RecognitionResult(
                         code = code,
                         qr = null,
                         type = normalizeType(item.optNullableString("type").orEmpty()),
                         brand = item.optNullableString("brand"),
-                        fullText = item.optNullableString("fullText", "full_text") ?: sourceText,
+                        fullText = item.optNullableString("fullText", "full_text")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: sourceText.takeIf { it.isNotBlank() }
+                            ?: "",
                         pickupLocation = item.optNullableString(
                             "pickupLocation",
                             "pickup_location",
@@ -722,8 +966,23 @@ class OnlineRecognitionClient(context: Context) {
     }
 
     private fun Bitmap.toImageDataUrl(): String {
-        val scale = (MAX_LONG_EDGE.toFloat() / maxOf(width, height)).coerceAtMost(1f)
-        val scaled = if (scale < 1f) {
+        // 长边仍以 2048 封顶，另加面积上限约 2.1 MP（Double 计算避免大图宽高乘积溢出）。
+        // 面积封顶仅在长边缩放后像素超过上限时生效，等价于宽高比 <2 的图片实际降像素；
+        // 手机截图/长截图（宽高比 >=2）结果与原最长边 2048 策略一致。扫码用原图不受影响，
+        // JPEG 质量与 OpenAI detail:high 保持不变。
+        val longEdgeScale = (MAX_LONG_EDGE.toDouble() / maxOf(width, height).toDouble()).coerceAtMost(1.0)
+        val scaledWidthAfterLongEdge = width.toDouble() * longEdgeScale
+        val scaledHeightAfterLongEdge = height.toDouble() * longEdgeScale
+        val areaAfterLongEdge = scaledWidthAfterLongEdge * scaledHeightAfterLongEdge
+        val areaScale = if (areaAfterLongEdge > MAX_IMAGE_PIXELS.toDouble()) {
+            sqrt(MAX_IMAGE_PIXELS.toDouble() / areaAfterLongEdge)
+        } else {
+            1.0
+        }
+        // areaScale 是相对于“长边缩放后”面积的二次因子，必须与 longEdgeScale 相乘；
+        // 取 min 会让 4:3/方形图停留在长边缩放后的面积，无法落实 2.1 MP 上限。
+        val scale = (longEdgeScale * areaScale).coerceAtMost(1.0)
+        val scaled = if (scale < 1.0) {
             Bitmap.createScaledBitmap(
                 this,
                 (width * scale).toInt().coerceAtLeast(1),
@@ -757,9 +1016,17 @@ class OnlineRecognitionClient(context: Context) {
         private const val MAX_LOG_TEXT_LENGTH = 2_000
         private const val MAX_LOG_CHUNK_LENGTH = 3_000
         private const val MAX_LONG_EDGE = 2048
+        // 面积上限约 2.1 MP：在长边 2048 封顶之上再封顶像素总数。
+        // 仅宽高比 <2 的图片会出现实际降像素；宽高比 >=2 与原 2048 长边结果一致。
+        private const val MAX_IMAGE_PIXELS = 2_100_000L
         private const val JPEG_QUALITY = 60
         private const val MAX_BARCODE_BRAND_HINT_LENGTH = 40
         private const val ANTHROPIC_VERSION = "2023-06-01"
+        // 第二阶段短输出上限：内置 Prompt 600；旧自定义 Prompt 为兼容既有
+        // fullText/全文习惯保留 1200。CUSTOM Responses 仍不发送 max_output_tokens，
+        // 该上限仅经请求开始时的 customPromptUsed 快照传入 body 构造函数。
+        private const val BUILT_IN_PROMPT_MAX_OUTPUT_TOKENS = 600
+        private const val CUSTOM_PROMPT_MAX_OUTPUT_TOKENS = 1200
 
         // OpenCode 要求客户端提供自身专属的 user agent（不能用通用 SDK/HTTP 库名），
         // 并随每段对话发送稳定的 x-opencode-session。
@@ -778,6 +1045,25 @@ class OnlineRecognitionClient(context: Context) {
             .callTimeout(25, TimeUnit.SECONDS)
             .build()
 
+        // 识别专用超时基线占位：正式值应由 P0-0 实测推导
+        // call = clamp(p95 * 1.5, 15s, 30s)。
+        // 基线未测前先取区间上限 30s 占位，避免预设过短超时把“慢但成功”的请求误判为
+        // 超时回退；第二阶段短输出已落地，是否收紧必须使用新输出样本重新评估，
+        // 不能把旧 1200 tokens + fullText 的样本直接当作新链路的定值依据。
+        // 后续只需改此单一常量即可回滚/调参：connect = call/2、read = call、write <= call。
+        // 用毫秒保存，未来基线得到 15s 等奇数秒值时也不会因整除损失连接超时精度。
+        private const val RECOGNITION_CALL_TIMEOUT_MS = 30_000L
+
+        // 识别专用 object 级单例：与模型目录 client 同为 companion 单例，
+        // 保留 OkHttp 连接池与连接复用，不按请求新建 client；不改变 MODEL_HTTP_CLIENT。
+        private val RECOGNITION_HTTP_CLIENT = HTTP_CLIENT.newBuilder()
+            .connectTimeout(RECOGNITION_CALL_TIMEOUT_MS / 2, TimeUnit.MILLISECONDS)
+            .readTimeout(RECOGNITION_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(RECOGNITION_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(RECOGNITION_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
         private const val IMAGE_REQUEST_PROMPT =
             "识别图片中的全部有效取餐码或快递取件码，严格按照指定 JSON 返回。"
         private const val TEXT_REQUEST_PROMPT =
@@ -789,4 +1075,6 @@ class OnlineRecognitionException(
     message: String,
     val diagnosticDetail: String? = null,
     val httpStatus: Int? = null,
+    /** 可选的稳定归因类别；仅用于日志与 metadata，不改变异常提示或回退契约。 */
+    val errorKind: String? = null,
 ) : Exception(message)

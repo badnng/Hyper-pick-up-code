@@ -14,6 +14,7 @@ import com.paddle.ocr.PaddleOCR
 import com.paddle.ocr.PaddleOCRConfig
 import com.paddle.ocr.model.OCRRunResult
 import com.paddle.ocr.util.OpenCVUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -256,6 +257,11 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                 )
                 scheduleIdleRelease()
                 true
+            } catch (error: CancellationException) {
+                ocr = null
+                initialized = false
+                npuActive = false
+                throw error
             } catch (error: Throwable) {
                 ocr = null
                 initialized = false
@@ -276,6 +282,8 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                 val currentOcr = ocr ?: return@withLock null
                 val result = try {
                     currentOcr.recognize(bitmap)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
                     // NPU 识别失败,自动降级为 CPU 并重试
                     if (currentOcr.activeBackend == AccelBackend.NPU) {
@@ -306,6 +314,8 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                     logRawResults(it)
                     parseResult(it, bitmap.width, bitmap.height)
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 Log.e(TAG, "PP-OCRv6 Tiny 识别失败: ${error.message}", error)
                 null
@@ -327,6 +337,8 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                 val currentOcr = ocr ?: return@withLock null
                 val result = try {
                     currentOcr.recognize(bitmap)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
                     // NPU 诊断识别失败,自动降级为 CPU 并重试
                     if (currentOcr.activeBackend == AccelBackend.NPU) {
@@ -367,6 +379,8 @@ class PaddleOcrHelper private constructor(private val context: Context) {
                         totalTimeMs = it.totalTimeMs,
                     )
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 Log.e(TAG, "PP-OCRv6 Tiny 诊断识别失败: ${error.message}", error)
                 null

@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeoutException
 import com.Badnng.moe.ocr.MultiRecognitionResult
 import com.Badnng.moe.ocr.EngineRecognitionSummary
 import com.Badnng.moe.ocr.OcrDiagnosticSnapshotCodec
@@ -16,7 +19,12 @@ import com.Badnng.moe.rules.RecognitionRuleEngine
 import com.Badnng.moe.rules.LuckinQrRule
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -31,6 +39,7 @@ data class RoutedRecognitionResult(
 private data class OfflineImageRecognition(
     val orders: List<RecognitionResult>,
     val ocrDiagnosticData: String?,
+    val rawFullText: String,
 )
 
 class RecognitionRouter(context: Context) {
@@ -73,44 +82,173 @@ class RecognitionRouter(context: Context) {
 
         var provider: OnlineRecognitionProvider? = null
         var model: OnlineRecognitionModel? = null
+        var barcodeMs: Long? = null
+        var barcodeStartedAt: Long? = null
+        var onlineStartedAt: Long? = null
+        var onlineMs: Long? = null
+        var ocrStartedAt: Long? = null
+        var ocrMs: Long? = null
+        var parallelOcrResult: Result<OfflineImageRecognition>? = null
         return try {
             requirePrivacyConsent()
             val selectedProvider = OnlineRecognitionPreferences.provider(appContext)
             val selectedModel = OnlineRecognitionPreferences.model(appContext, selectedProvider)
             provider = selectedProvider
             model = selectedModel
+            val barcodeStarted = SystemClock.elapsedRealtime()
+            barcodeStartedAt = barcodeStarted
             val barcodeMatch = scanBarcode(bitmap)
+            barcodeMs = SystemClock.elapsedRealtime() - barcodeStarted
             val qrCode = barcodeMatch?.value
             val qrBrand = barcodeMatch?.brand
-            val orders = OnlineRecognitionClient(appContext).recognizeImage(
-                bitmap = bitmap,
-                provider = selectedProvider,
-                model = selectedModel,
-                mimoBillingMode = OnlineRecognitionPreferences.mimoBillingMode(appContext),
-                barcodeBrandHint = qrBrand?.name,
-            )
-            if (orders.isEmpty()) {
-                val message = qrBrand?.let { "在线识别未返回${it.name}二维码订单" } ?: "在线识别未返回有效订单"
-                throw OnlineRecognitionException(message)
+            val onlineStarted = SystemClock.elapsedRealtime()
+            onlineStartedAt = onlineStarted
+            ocrStartedAt = onlineStarted
+            // 第二阶段：在线请求与本地 OCR 并行。supervisorScope 保证 OCR 初始化/识别的
+            // 业务失败不会取消在线请求；两边业务异常分别封装为 Result，
+            // CancellationException 单独重抛（禁止 runCatching 吞外部取消）。
+            // Router 已扫过条码，在线并行时传 skipBarcodeScan=true 与已知二维码，避免重复扫描。
+            val (onlineOutcome, ocrOutcome) = supervisorScope {
+                val onlineDeferred = async {
+                    val deferredStartedAt = SystemClock.elapsedRealtime()
+                    val deferredResult: Result<List<RecognitionResult>> = try {
+                        val onlineOrders = OnlineRecognitionClient(appContext).recognizeImage(
+                            bitmap = bitmap,
+                            provider = selectedProvider,
+                            model = selectedModel,
+                            mimoBillingMode = OnlineRecognitionPreferences.mimoBillingMode(appContext),
+                            barcodeBrandHint = qrBrand?.name,
+                        )
+                        if (onlineOrders.isEmpty()) {
+                            val message = qrBrand?.let { "在线识别未返回${it.name}二维码订单" }
+                                ?: "在线识别未返回有效订单"
+                            throw OnlineRecognitionException(message)
+                        }
+                        Result.success(onlineOrders)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                    deferredResult to (SystemClock.elapsedRealtime() - deferredStartedAt)
+                }
+                val ocrDeferred = async {
+                    val deferredStartedAt = SystemClock.elapsedRealtime()
+                    val deferredResult: Result<OfflineImageRecognition> = try {
+                        Result.success(
+                            offlineRecognizeImage(
+                                bitmap = bitmap,
+                                sourceApp = sourceApp,
+                                sourcePackage = sourcePackage,
+                                trigger = trigger,
+                                skipBarcodeScan = true,
+                                knownQrCode = qrCode,
+                            ),
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        // OCR 侧的 Error 也只降级该分支，不能拖垮已经成功的在线结果。
+                        Result.failure(error)
+                    }
+                    deferredResult to (SystemClock.elapsedRealtime() - deferredStartedAt)
+                }
+                val onlinePair = onlineDeferred.await()
+                val ocrPair = ocrDeferred.await()
+                // 原生 OCR 不可中断时，等待结束后仍须在合并/回退前检查父协程取消。
+                currentCoroutineContext().ensureActive()
+                onlinePair to ocrPair
             }
-            RoutedRecognitionResult(
-                orders = applyCustomPickupLocations(mergeBarcodeResult(orders, qrCode, qrBrand)),
+            onlineMs = onlineOutcome.second
+            ocrMs = ocrOutcome.second
+            parallelOcrResult = ocrOutcome.first
+            val onlineError = onlineOutcome.first.exceptionOrNull()
+            if (onlineError != null) {
+                // 在线失败/空订单：交给外层 catch(Exception) 走既有回退路径；
+                // 回退直接复用 parallelOcrResult，不再串行重跑 OCR。
+                throw (onlineError as? Exception) ?: OnlineRecognitionException("在线识别失败")
+            }
+            val orders = onlineOutcome.first.getOrThrow()
+            val ocrSuccess = ocrOutcome.first.getOrNull()
+            if (ocrSuccess == null) {
+                // OCR 失败而在线成功：降级保留在线订单与模型已有 fullText（无则为空），
+                // 不整体失败、不标 usedOfflineFallback；日志不含正文/码值。
+                val ocrErrorKind = ocrOutcome.first.exceptionOrNull()?.javaClass?.simpleName ?: "unknown"
+                Log.w(
+                    TAG,
+                    "parallel OCR failed while online succeeded; keeping online result " +
+                        "errorKind=$ocrErrorKind ocrMs=${ocrOutcome.second}",
+                )
+            }
+            val ocrRawText = ocrSuccess?.rawFullText.orEmpty()
+            // 页面级 fullText 合并：仅补空白的在线 fullText，不按位置合并品牌/二维码，
+            // 不混入任何离线候选订单；后续仍走既有条码/自定义地点/品牌后处理。
+            val ordersWithFullText = if (ocrSuccess != null && ocrRawText.isNotBlank()) {
+                orders.map { order ->
+                    if (order.fullText.isBlank()) order.copy(fullText = ocrRawText) else order
+                }
+            } else {
+                orders
+            }
+            val totalMs = SystemClock.elapsedRealtime() - startedAt
+            val result = RoutedRecognitionResult(
+                orders = applyCustomPickupLocations(mergeBarcodeResult(ordersWithFullText, qrCode, qrBrand)),
                 metadata = RecognitionExecutionMetadata(
                     mode = RecognitionMode.ONLINE,
                     inputType = RecognitionInputType.IMAGE,
                     trigger = trigger,
                     providerKey = selectedProvider.key,
                     modelId = selectedModel.id,
-                    durationMs = SystemClock.elapsedRealtime() - startedAt,
+                    durationMs = totalMs,
+                    ocrDiagnosticData = ocrSuccess?.ocrDiagnosticData,
                 ),
             )
+            logOnlineOutcome(
+                inputType = RecognitionInputType.IMAGE,
+                trigger = trigger,
+                providerKey = selectedProvider.key,
+                modelId = selectedModel.id,
+                barcodeMs = barcodeMs,
+                onlineMs = onlineMs,
+                ocrMs = ocrMs,
+                totalMs = totalMs,
+                outcome = "success",
+                errorKind = if (ocrSuccess == null) "ocr_failed" else "none",
+            )
+            result
+        } catch (error: CancellationException) {
+            // 外部取消（父协程/页面/服务销毁）：只记录归因后向上抛，
+            // 不 Toast、不启动离线 OCR；在线自身 callTimeout 由客户端作为
+            // 普通 IOException 抛出，仍走下面的 Exception 回退分支。
+            val now = SystemClock.elapsedRealtime()
+            logOnlineOutcome(
+                inputType = RecognitionInputType.IMAGE,
+                trigger = trigger,
+                providerKey = provider?.key,
+                modelId = model?.id,
+                barcodeMs = barcodeMs ?: barcodeStartedAt?.let { now - it },
+                onlineMs = onlineMs ?: onlineStartedAt?.let { now - it },
+                ocrMs = ocrMs ?: ocrStartedAt?.let { now - it },
+                totalMs = now - startedAt,
+                outcome = "cancelled",
+                errorKind = "cancelled",
+            )
+            throw error
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            val failedOnlineMs = onlineMs
+                ?: onlineStartedAt?.let { SystemClock.elapsedRealtime() - it }
             val secrets = diagnosticSecrets(provider)
             val message = RecognitionDiagnosticRedactor.redact(error.message ?: "在线识别失败", secrets)
                 ?: "在线识别失败"
             notifyOfflineFallback()
-            val offlineResult = offlineRecognizeImage(bitmap, sourceApp, sourcePackage, trigger)
-            RoutedRecognitionResult(
+            // 在线失败时优先复用并行完成的离线结果；若 OCR 也失败，则用全新 helper
+            // 按原串行路径再试一次，给瞬态初始化失败恢复机会，而不是直接吞掉在线错误。
+            // 重试仍失败才向外抛离线异常，与既有“离线识别失败外抛”语义一致。
+            val offlineResult = parallelOcrResult?.getOrNull()
+                ?: offlineRecognizeImage(bitmap, sourceApp, sourcePackage, trigger)
+            val totalMs = SystemClock.elapsedRealtime() - startedAt
+            val result = RoutedRecognitionResult(
                 orders = offlineResult.orders,
                 metadata = RecognitionExecutionMetadata(
                     mode = RecognitionMode.ONLINE,
@@ -124,10 +262,23 @@ class RecognitionRouter(context: Context) {
                         (error as? OnlineRecognitionException)?.diagnosticDetail,
                         secrets,
                     ),
-                    durationMs = SystemClock.elapsedRealtime() - startedAt,
+                    durationMs = totalMs,
                     ocrDiagnosticData = offlineResult.ocrDiagnosticData,
                 ),
             )
+            logOnlineOutcome(
+                inputType = RecognitionInputType.IMAGE,
+                trigger = trigger,
+                providerKey = provider?.key,
+                modelId = model?.id,
+                barcodeMs = barcodeMs,
+                onlineMs = failedOnlineMs,
+                ocrMs = ocrMs,
+                totalMs = totalMs,
+                outcome = "fallback",
+                errorKind = onlineErrorKind(error),
+            )
+            result
         }
     }
 
@@ -171,38 +322,75 @@ class RecognitionRouter(context: Context) {
 
         var provider: OnlineRecognitionProvider? = null
         var model: OnlineRecognitionModel? = null
+        var onlineStartedAt: Long? = null
+        var onlineMs: Long? = null
         return try {
             requirePrivacyConsent()
             val selectedProvider = OnlineRecognitionPreferences.provider(appContext)
             val selectedModel = OnlineRecognitionPreferences.model(appContext, selectedProvider)
             provider = selectedProvider
             model = selectedModel
-            RoutedRecognitionResult(
-                orders = applyCustomPickupLocations(
-                    orders = OnlineRecognitionClient(appContext).recognizeText(
-                        text = text,
-                        provider = selectedProvider,
-                        model = selectedModel,
-                        mimoBillingMode = OnlineRecognitionPreferences.mimoBillingMode(appContext),
-                    ),
-                    sourceText = text,
-                ),
+            val onlineStarted = SystemClock.elapsedRealtime()
+            onlineStartedAt = onlineStarted
+            val orders = OnlineRecognitionClient(appContext).recognizeText(
+                text = text,
+                provider = selectedProvider,
+                model = selectedModel,
+                mimoBillingMode = OnlineRecognitionPreferences.mimoBillingMode(appContext),
+            )
+            onlineMs = SystemClock.elapsedRealtime() - onlineStarted
+            val totalMs = SystemClock.elapsedRealtime() - startedAt
+            val result = RoutedRecognitionResult(
+                orders = applyCustomPickupLocations(orders = orders, sourceText = text),
                 metadata = RecognitionExecutionMetadata(
                     mode = RecognitionMode.ONLINE,
                     inputType = RecognitionInputType.TEXT,
                     trigger = trigger,
                     providerKey = selectedProvider.key,
                     modelId = selectedModel.id,
-                    durationMs = SystemClock.elapsedRealtime() - startedAt,
+                    durationMs = totalMs,
                 ),
             )
+            logOnlineOutcome(
+                inputType = RecognitionInputType.TEXT,
+                trigger = trigger,
+                providerKey = selectedProvider.key,
+                modelId = selectedModel.id,
+                barcodeMs = null,
+                onlineMs = onlineMs,
+                totalMs = totalMs,
+                outcome = "success",
+                errorKind = "none",
+            )
+            result
+        } catch (error: CancellationException) {
+            // 外部取消：只记录归因后向上抛，不 Toast、不启动离线识别；
+            // 在线自身 callTimeout 是普通在线异常，仍走下面的回退分支。
+            val now = SystemClock.elapsedRealtime()
+            logOnlineOutcome(
+                inputType = RecognitionInputType.TEXT,
+                trigger = trigger,
+                providerKey = provider?.key,
+                modelId = model?.id,
+                barcodeMs = null,
+                onlineMs = onlineMs ?: onlineStartedAt?.let { now - it },
+                totalMs = now - startedAt,
+                outcome = "cancelled",
+                errorKind = "cancelled",
+            )
+            throw error
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            val failedOnlineMs = onlineMs
+                ?: onlineStartedAt?.let { SystemClock.elapsedRealtime() - it }
             val secrets = diagnosticSecrets(provider)
             val message = RecognitionDiagnosticRedactor.redact(error.message ?: "在线识别失败", secrets)
                 ?: "在线识别失败"
             notifyOfflineFallback()
-            RoutedRecognitionResult(
-                orders = offlineRecognizeText(text, source),
+            val offlineOrders = offlineRecognizeText(text, source)
+            val totalMs = SystemClock.elapsedRealtime() - startedAt
+            val result = RoutedRecognitionResult(
+                orders = offlineOrders,
                 metadata = RecognitionExecutionMetadata(
                     mode = RecognitionMode.ONLINE,
                     inputType = RecognitionInputType.TEXT,
@@ -215,9 +403,21 @@ class RecognitionRouter(context: Context) {
                         (error as? OnlineRecognitionException)?.diagnosticDetail,
                         secrets,
                     ),
-                    durationMs = SystemClock.elapsedRealtime() - startedAt,
+                    durationMs = totalMs,
                 ),
             )
+            logOnlineOutcome(
+                inputType = RecognitionInputType.TEXT,
+                trigger = trigger,
+                providerKey = provider?.key,
+                modelId = model?.id,
+                barcodeMs = null,
+                onlineMs = failedOnlineMs,
+                totalMs = totalMs,
+                outcome = "fallback",
+                errorKind = onlineErrorKind(error),
+            )
+            result
         }
     }
 
@@ -271,6 +471,8 @@ class RecognitionRouter(context: Context) {
         sourceApp: String?,
         sourcePackage: String?,
         trigger: RecognitionTrigger,
+        skipBarcodeScan: Boolean = false,
+        knownQrCode: String? = null,
     ): OfflineImageRecognition {
         val recognitionBitmap = cropForOfflineRecognition(bitmap, trigger)
         if (!RecognitionRuleEngine.isInitialized) {
@@ -279,7 +481,14 @@ class RecognitionRouter(context: Context) {
         val helper = TextRecognitionHelper(appContext)
         return try {
             if (!helper.paddleOcr.isInitialized) helper.initOcr()
-            val (singleResult, ocrResult) = helper.recognizeAll(recognitionBitmap, sourceApp, sourcePackage)
+            val (singleResult, ocrResult) = helper.recognizeAll(
+                recognitionBitmap,
+                sourceApp,
+                sourcePackage,
+                existingOcr = null,
+                skipBarcodeScan = skipBarcodeScan,
+                knownQrCode = knownQrCode,
+            )
             // 词汇引擎优先：引擎识别出多个码时（分享快递列表图等），直接生成多订单，
             // 不再被 SimpleRule 模板结果覆盖（模板只在引擎无结果时兜底）。
             val engineResult = ocrResult.engineResult
@@ -340,7 +549,11 @@ class RecognitionRouter(context: Context) {
                 ocr = if (OcrDiagnosticsPreferences.shouldCapture(appContext)) ocrResult.diagnosticResult else null,
                 engine = engineSummary,
             )
-            OfflineImageRecognition(applyCustomPickupLocations(orders), diagnosticData)
+            OfflineImageRecognition(
+                orders = applyCustomPickupLocations(orders),
+                ocrDiagnosticData = diagnosticData,
+                rawFullText = ocrResult.rawFullText,
+            )
         } finally {
             helper.close()
             if (recognitionBitmap !== bitmap && !recognitionBitmap.isRecycled) {
@@ -416,6 +629,9 @@ class RecognitionRouter(context: Context) {
                         !value.startsWith("https://", ignoreCase = true)
                 }
             }.distinct()
+        } catch (error: CancellationException) {
+            // 条码扫描含挂起等待，外部取消必须透传，不得当作无码继续走在线/离线。
+            throw error
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -430,6 +646,66 @@ class RecognitionRouter(context: Context) {
             if (brand != null) return BarcodeMatch(value, brand)
         }
         return BarcodeMatch(values.first(), null)
+    }
+
+    /**
+     * 路由侧分段归因日志（P0-0）：只记结构化数值与类别。
+     * encodeMs/requestMs/parseMs/reasoningControl 由 OnlineRecognitionClient 侧日志提供，
+     * 路由侧不重复记录；未测得的阶段记 -1。禁止记录码值、图片、正文与密钥，
+     * 因此不带 error.message 全文，失败原因只落到 errorKind 类别。
+     */
+    private fun logOnlineOutcome(
+        inputType: RecognitionInputType,
+        trigger: RecognitionTrigger,
+        providerKey: String?,
+        modelId: String?,
+        barcodeMs: Long?,
+        onlineMs: Long?,
+        ocrMs: Long? = null,
+        totalMs: Long,
+        outcome: String,
+        errorKind: String,
+    ) {
+        val safeModelId = modelId
+            ?.trim()
+            ?.map { char -> if (char.isWhitespace()) '_' else char }
+            ?.joinToString("")
+            ?.ifBlank { "unknown" }
+            ?: "none"
+        val barcodeField = barcodeMs?.let { "barcodeMs=$it " }.orEmpty()
+        val ocrField = ocrMs?.let { "ocrMs=$it " }.orEmpty()
+        Log.i(
+            TAG,
+            "online-recognition input=${inputType.key} trigger=${trigger.key} " +
+                "provider=${providerKey ?: "none"} model=$safeModelId " +
+                barcodeField +
+                "onlineMs=${onlineMs ?: -1} " +
+                ocrField +
+                "totalMs=$totalMs outcome=$outcome errorKind=$errorKind",
+        )
+    }
+
+    /**
+     * 仅按异常类型/HTTP 状态做类别归因，不输出异常消息原文。
+     * 客户端对 2xx 响应解析失败时以 httpStatus=2xx 重新抛出，故 2xx 归 parse_error；
+     * 在线 callTimeout 表现为 SocketTimeoutException/TimeoutException 或消息含 timeout
+     * 的 IOException，归 timeout（仍走既有离线回退）；其余在线异常归 unknown。
+     */
+    private fun onlineErrorKind(error: Exception): String {
+        if (error is CancellationException) return "cancelled"
+        if (error is OnlineRecognitionException) {
+            error.errorKind?.let { return it }
+            val status = error.httpStatus
+            if (status != null) {
+                return if (status in 200..299) "parse_error" else "http_error"
+            }
+        }
+        if (error is SocketTimeoutException || error is TimeoutException) return "timeout"
+        if (error is IOException) {
+            val message = error.message?.lowercase() ?: return "unknown"
+            if ("timeout" in message || "timed out" in message) return "timeout"
+        }
+        return "unknown"
     }
 
     private fun diagnosticSecrets(provider: OnlineRecognitionProvider?): List<String> =
