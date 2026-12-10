@@ -7,13 +7,17 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.Badnng.moe.ocr.RecognitionResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +25,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,6 +35,7 @@ import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -339,10 +346,12 @@ class OnlineRecognitionClient(context: Context) {
             // 输出上限只由请求开始时快照的 customPromptUsed 决定（内置短输出 600 /
             // 旧自定义 Prompt 兼容上限 1200）。三个 body 构造函数统一使用同一 promptText，
             // 不再分别读取设置，也不为此二次请求。
-            val outputTokenLimit = if (customPromptUsed) {
-                CUSTOM_PROMPT_MAX_OUTPUT_TOKENS
-            } else {
-                BUILT_IN_PROMPT_MAX_OUTPUT_TOKENS
+            // OpenCode Go 的模型普遍带思考，reasoning 计入输出上限；600 会被思考耗尽，
+            // 返回 response.incomplete(max_output_tokens)。这里单独给足空间。
+            val outputTokenLimit = when {
+                provider == OnlineRecognitionProvider.OPENCODE_GO -> OPENCODE_MAX_OUTPUT_TOKENS
+                customPromptUsed -> CUSTOM_PROMPT_MAX_OUTPUT_TOKENS
+                else -> BUILT_IN_PROMPT_MAX_OUTPUT_TOKENS
             }
             val body = when (kind) {
                 ApiKind.RESPONSES -> {
@@ -391,10 +400,43 @@ class OnlineRecognitionClient(context: Context) {
 
             // 可取消识别请求：awaitRecognitionResponse 在响应关闭前读完整响应体，
             // Response 由其 use 关闭；HTTP 错误也在读完响应体后按状态码在外层归因。
+            // OpenCode Go 的 DeepSeek V4.1 Flash 走 Responses WebSocket；失败时回退同一
+            // Responses HTTP 端点，避免单点协议故障直接降级到离线识别。
+            var directContent: String? = null
             callStartedAtMs = SystemClock.elapsedRealtime()
-            val (statusCode, responseText) =
-                RECOGNITION_HTTP_CLIENT.newCall(request).awaitRecognitionResponse()
-            requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+            val (statusCode, responseText) = if (requestModel.responsesWebSocket && provider.isOpenCode()) {
+                try {
+                    val received = withTimeoutOrNull(RECOGNITION_CALL_TIMEOUT_MS) {
+                        recognizeResponsesWebSocket(apiKey, body, requestModel)
+                    } ?: run {
+                        currentCoroutineContext().ensureActive()
+                        throw OnlineRecognitionException("Responses WebSocket 超时")
+                    }
+                    requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+                    directContent = received
+                    Log.i(
+                        TAG,
+                        "responses websocket completed: model=${requestModel.id}, " +
+                            "elapsedMs=$requestMs, contentLength=${received.length}",
+                    )
+                    HTTP_OK to received
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+                    Log.w(
+                        TAG,
+                        "responses websocket failed, falling back to HTTP: model=${requestModel.id}, " +
+                            "elapsedMs=$requestMs, error=${error.message}",
+                    )
+                    directContent = null
+                    RECOGNITION_HTTP_CLIENT.newCall(request).awaitRecognitionResponse()
+                }
+            } else {
+                RECOGNITION_HTTP_CLIENT.newCall(request).awaitRecognitionResponse().also {
+                    requestMs = SystemClock.elapsedRealtime() - callStartedAtMs
+                }
+            }
             logFullPayload("response body", responseText)
             val elapsedMs = SystemClock.elapsedRealtime() - startedAt
             Log.i(
@@ -413,7 +455,7 @@ class OnlineRecognitionClient(context: Context) {
             }
             val parseStartedAtMs = SystemClock.elapsedRealtime()
             try {
-                val content = when (kind) {
+                val content = directContent ?: when (kind) {
                     ApiKind.RESPONSES -> extractResponsesContent(responseText)
                     ApiKind.ANTHROPIC -> extractAnthropicContent(responseText)
                     ApiKind.CHAT -> extractChatContent(responseText)
@@ -572,10 +614,11 @@ class OnlineRecognitionClient(context: Context) {
                         put("thinking", JSONObject().put("type", "disabled"))
                     }
                     ReasoningControl.OPENCODE_COMBINED -> {
-                        // OpenCode Go 网关：同时携带两种关闭思考参数，
-                        // 兼容 OpenAI 风格与 DeepSeek/Qwen 风格的网关实现。
-                        put("reasoning_effort", "none")
+                        // OpenCode Go 网关：同时携带多种关闭思考参数，兼容 OpenAI 风格
+                        // 与 DeepSeek/Qwen/GLM 风格；目录声明的最低档优先，避免枚举被拒。
+                        model.reasoningEffort?.let { put("reasoning_effort", it) }
                         put("enable_thinking", false)
+                        put("thinking", JSONObject().put("type", "disabled"))
                     }
                     else -> Unit
                 }
@@ -688,7 +731,13 @@ class OnlineRecognitionClient(context: Context) {
                 when (model.reasoningControl) {
                     ReasoningControl.OPENAI_EFFORT_NONE,
                     ReasoningControl.MINIMAX_EFFORT_NONE -> {
-                        put("reasoning", JSONObject().put("effort", "none"))
+                        // OpenCode Go 目录给出最低可用档（多为 low）；未声明时退回 none。
+                        val effort = if (provider == OnlineRecognitionProvider.OPENCODE_GO) {
+                            model.reasoningEffort ?: "none"
+                        } else {
+                            "none"
+                        }
+                        put("reasoning", JSONObject().put("effort", effort))
                     }
                     else -> Unit
                 }
@@ -862,31 +911,29 @@ class OnlineRecognitionClient(context: Context) {
             ?: throw OnlineRecognitionException("供应商的流式响应中没有识别内容")
     }
 
-    private fun extractResponsesJsonContent(root: JSONObject): String? {
-        // 非流式 Responses 截断：status=incomplete 或 incomplete_details 非 null
-        // （含 reason=max_output_tokens 等）均表示已触顶被截断，残缺 output 不可解析，
-        // 按解析失败包装交 Router 回退，不重试、不二次请求。SSE 的已完成 response
-        // 走同一判定，不影响 completed/in_progress 正常路径。
-        if (root.optString("status") == "incomplete" ||
-            (root.has("incomplete_details") && !root.isNull("incomplete_details"))
-        ) {
-            throw OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated")
-        }
-        root.optString("output_text").takeIf { it.isNotBlank() }?.let { return it }
-
-        val text = buildString {
-            val output = root.optJSONArray("output") ?: return@buildString
-            for (index in 0 until output.length()) {
-                val content = output.optJSONObject(index)?.optJSONArray("content") ?: continue
-                for (contentIndex in 0 until content.length()) {
-                    content.optJSONObject(contentIndex)
-                        ?.optString("text")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { append(it) }
-                }
+    /**
+     * OpenCode Go 的 Responses WebSocket：同一进程内复用一条连接，单轮识别发送
+     * response.create 并收集 output_text 增量。不发送 previous_response_id——
+     * 每次识别都是独立请求，没有可复用的会话上下文。
+     */
+    private suspend fun recognizeResponsesWebSocket(
+        apiKey: String,
+        body: JSONObject,
+        model: OnlineRecognitionModel,
+    ): String {
+        val payload = JSONObject().put("type", "response.create").apply {
+            for (key in body.keys()) {
+                // 与 OpenCode 的 WebSocket 通道一致：由传输层决定流式行为。
+                if (key == "stream" || key == "stream_options" || key == "background") continue
+                put(key, body.get(key))
             }
         }
-        return text.takeIf { it.isNotBlank() }
+        return responsesWebSocketSession.request(
+            apiKey = apiKey,
+            sessionId = openCodeSessionId(),
+            modelId = model.id,
+            payload = payload.toString(),
+        )
     }
 
     private fun parseRecognitionContent(content: String, originalText: String?): List<RecognitionResult> {
@@ -1037,6 +1084,41 @@ class OnlineRecognitionClient(context: Context) {
     companion object {
         private const val TAG = "OnlineRecognition"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        private fun extractResponsesJsonContent(root: JSONObject): String? {
+            // 非流式 Responses 截断：status=incomplete 或 incomplete_details 非 null
+            // （含 reason=max_output_tokens 等）均表示已触顶被截断，残缺 output 不可解析，
+            // 按解析失败包装交 Router 回退，不重试、不二次请求。SSE 的已完成 response
+            // 走同一判定，不影响 completed/in_progress 正常路径。
+            if (root.optString("status") == "incomplete" ||
+                (root.has("incomplete_details") && !root.isNull("incomplete_details"))
+            ) {
+                throw OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated")
+            }
+            root.optString("output_text").takeIf { it.isNotBlank() }?.let { return it }
+
+            val text = buildString {
+                val output = root.optJSONArray("output") ?: return@buildString
+                for (index in 0 until output.length()) {
+                    val content = output.optJSONObject(index)?.optJSONArray("content") ?: continue
+                    for (contentIndex in 0 until content.length()) {
+                        content.optJSONObject(contentIndex)
+                            ?.optString("text")
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { append(it) }
+                    }
+                }
+            }
+            return text.takeIf { it.isNotBlank() }
+        }
+
+        private fun responsesWebSocketError(event: JSONObject): String {
+            val message = event.optString("message").takeIf { it.isNotBlank() }
+                ?: event.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: "Responses WebSocket 返回错误"
+            val status = event.optInt("status", 0).takeIf { it in 400..599 }
+            return if (status != null) "$message（HTTP $status）" else message
+        }
         private const val MAX_LOG_TEXT_LENGTH = 2_000
         private const val MAX_LOG_CHUNK_LENGTH = 3_000
         private const val MAX_LONG_EDGE = 2048
@@ -1051,12 +1133,20 @@ class OnlineRecognitionClient(context: Context) {
         // 该上限仅经请求开始时的 customPromptUsed 快照传入 body 构造函数。
         private const val BUILT_IN_PROMPT_MAX_OUTPUT_TOKENS = 600
         private const val CUSTOM_PROMPT_MAX_OUTPUT_TOKENS = 1200
+        // OpenCode Go 的推理模型把 reasoning token 计入输出上限；600 会在生成答案前耗尽。
+        private const val OPENCODE_MAX_OUTPUT_TOKENS = 8_192
 
         // OpenCode 要求客户端提供自身专属的 user agent（不能用通用 SDK/HTTP 库名），
         // 并随每段对话发送稳定的 x-opencode-session。
         private const val OPENCODE_USER_AGENT = "HyperNote/1.0 (Android)"
         private const val OPENCODE_SESSION_PREFS = "opencode_session"
         private const val OPENCODE_SESSION_KEY = "session_id"
+        // OpenCode Go 的 DeepSeek V4.1 Flash 1017 专用 Responses WebSocket 端点；
+        // 握手必须带稳定 session 与协议版本头（服务端返回 400 时会提示 requires a session）。
+        private const val OPENCODE_RESPONSES_WEBSOCKET_URL =
+            "wss://opencode.ai/inference/go/openai/v1/responses"
+        private const val OPENCODE_RESPONSES_WEBSOCKET_BETA = "responses_websockets=2026-02-06"
+        private const val HTTP_OK = 200
         private val HTTP_CLIENT = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -1068,6 +1158,182 @@ class OnlineRecognitionClient(context: Context) {
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
             .build()
+        // WebSocket 连接由外层 withTimeoutOrNull 控制总时长；读超时置 0 避免长响应被提前断开。
+        // 注意：OkHttp 的 RealWebSocket 内部会强制 EventListener.NONE，外层挂的
+        // EventListener 收不到 WebSocket 握手的 DNS/TCP/TLS 事件；握手耗时只能用
+        // onOpen 的 handshakeMs 统计，无法再细分。
+        private val WEBSOCKET_HTTP_CLIENT = HTTP_CLIENT.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+
+        /**
+         * 进程内复用的 Responses WebSocket。串行执行：同一时刻只有一个在途响应，
+         * 连接在响应之间保持打开，避免每次识别重新做 DNS/TCP/TLS/Upgrade。
+         */
+        private class ResponsesWebSocketSession {
+            private val mutex = Mutex()
+            private val pending = AtomicReference<WsPending?>(null)
+
+            @Volatile
+            private var socket: WebSocket? = null
+
+            @Volatile
+            private var fingerprint: Int? = null
+
+            @Volatile
+            private var connectStartedAt = 0L
+
+            suspend fun request(
+                apiKey: String,
+                sessionId: String,
+                modelId: String,
+                payload: String,
+            ): String = mutex.withLock {
+                ensureConnected(apiKey, sessionId, modelId)
+                val current = WsPending(CompletableDeferred())
+                pending.set(current)
+                try {
+                    val accepted = socket?.send(payload) == true
+                    if (!accepted) throw OnlineRecognitionException("Responses WebSocket 发送失败")
+                    current.deferred.await()
+                } catch (cancelled: CancellationException) {
+                    closeLocked()
+                    throw cancelled
+                } finally {
+                    pending.compareAndSet(current, null)
+                }
+            }
+
+            private fun ensureConnected(apiKey: String, sessionId: String, modelId: String) {
+                val key = (apiKey + "\n" + sessionId).hashCode()
+                if (socket != null && fingerprint == key) {
+                    Log.i(TAG, "responses websocket reuse: model=$modelId")
+                    return
+                }
+                closeLocked()
+                val request = Request.Builder()
+                    .url(OPENCODE_RESPONSES_WEBSOCKET_URL)
+                    .header("Authorization", "Bearer $apiKey")
+                    .header("x-opencode-session", sessionId)
+                    .header("User-Agent", OPENCODE_USER_AGENT)
+                    .header("openai-beta", OPENCODE_RESPONSES_WEBSOCKET_BETA)
+                    .build()
+                connectStartedAt = SystemClock.elapsedRealtime()
+                socket = WEBSOCKET_HTTP_CLIENT.newWebSocket(request, WsListener(this, modelId))
+                fingerprint = key
+                Log.i(TAG, "responses websocket connecting: model=$modelId")
+            }
+
+            fun onOpen(webSocket: WebSocket, modelId: String) {
+                if (socket !== webSocket) return
+                Log.i(
+                    TAG,
+                    "responses websocket open: model=$modelId, " +
+                        "handshakeMs=${SystemClock.elapsedRealtime() - connectStartedAt}",
+                )
+            }
+
+            fun onMessage(text: String) {
+                val current = pending.get() ?: return
+                val event = runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (event.optString("type")) {
+                    "response.output_text.delta" -> current.collected.append(event.optString("delta"))
+                    "response.completed" -> {
+                        val content = try {
+                            event.optJSONObject("response")?.let { extractResponsesJsonContent(it) }
+                                ?: current.collected.toString()
+                        } catch (error: OnlineRecognitionException) {
+                            complete(current, error)
+                            return
+                        }
+                        complete(current, content = content)
+                    }
+                    "response.incomplete" -> complete(
+                        current,
+                        OnlineRecognitionException("供应商输出已截断（达到输出上限）", errorKind = "truncated"),
+                    )
+                    "response.failed", "error" -> complete(
+                        current,
+                        OnlineRecognitionException(
+                            responsesWebSocketError(event),
+                            diagnosticDetail = event.toString(),
+                        ),
+                    )
+                }
+            }
+
+            fun onFailure(webSocket: WebSocket, error: Throwable) {
+                if (socket !== webSocket) return
+                socket = null
+                fingerprint = null
+                val current = pending.getAndSet(null) ?: return
+                current.deferred.completeExceptionally(
+                    OnlineRecognitionException("Responses WebSocket 连接失败：${error.message ?: "网络错误"}"),
+                )
+            }
+
+            fun onClosed(webSocket: WebSocket, reason: String) {
+                if (socket !== webSocket) return
+                socket = null
+                fingerprint = null
+                val current = pending.getAndSet(null) ?: return
+                if (current.collected.isNotBlank()) {
+                    current.deferred.complete(current.collected.toString())
+                } else {
+                    current.deferred.completeExceptionally(
+                        OnlineRecognitionException("Responses WebSocket 提前关闭：$reason"),
+                    )
+                }
+            }
+
+            private fun complete(
+                current: WsPending,
+                error: OnlineRecognitionException? = null,
+                content: String? = null,
+            ) {
+                if (!pending.compareAndSet(current, null)) return
+                if (error != null) {
+                    current.deferred.completeExceptionally(error)
+                } else {
+                    current.deferred.complete(content.orEmpty())
+                }
+            }
+
+            private fun closeLocked() {
+                socket?.close(1000, "client close")
+                socket = null
+                fingerprint = null
+                pending.getAndSet(null)?.deferred?.completeExceptionally(
+                    OnlineRecognitionException("Responses WebSocket 已关闭"),
+                )
+            }
+        }
+
+        private class WsPending(val deferred: CompletableDeferred<String>) {
+            val collected = StringBuilder()
+        }
+
+        private class WsListener(
+            private val session: ResponsesWebSocketSession,
+            private val modelId: String,
+        ) : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) =
+                session.onOpen(webSocket, modelId)
+
+            override fun onMessage(webSocket: WebSocket, text: String) = session.onMessage(text)
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                session.onFailure(webSocket, t)
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) =
+                session.onClosed(webSocket, reason)
+        }
+
+        private val responsesWebSocketSession = ResponsesWebSocketSession()
 
         // 识别专用超时基线占位：正式值应由 P0-0 实测推导
         // call = clamp(p95 * 1.5, 15s, 30s)。

@@ -8,6 +8,9 @@ import java.util.Locale
 
 /** 模型发现、缓存使用同一套纯数据规则；未知能力不等于不支持。 */
 internal object OnlineRecognitionModelDirectory {
+    /** 已确认支持 Responses WebSocket 的 OpenCode Go 模型；其余模型保持 HTTP 传输。 */
+    private val OPENCODE_RESPONSES_WEBSOCKET_MODELS = setOf("deepseek-v4.1-flash")
+
     fun modelsUrl(
         provider: OnlineRecognitionProvider,
         mimoBillingMode: MimoBillingMode,
@@ -92,8 +95,16 @@ internal object OnlineRecognitionModelDirectory {
                 if (supportsImages != true || supportsTextOutput == false || explicitlyNonConversational(item)) continue
 
                 val protocol = protocol(item)
-                val kind = if (provider == OnlineRecognitionProvider.CUSTOM) null else protocol.kind ?: matched?.apiKind
-                val unsupportedProtocol = provider == OnlineRecognitionProvider.OPENCODE_GO && when {
+                // OpenCode Go 的 DeepSeek V4.1 Flash 1017 已支持 Responses WebSocket，
+                // 单独映射为 Responses 协议并标记 WebSocket 传输；其余模型保持目录推荐。
+                val responsesWebSocket = provider == OnlineRecognitionProvider.OPENCODE_GO &&
+                    id in OPENCODE_RESPONSES_WEBSOCKET_MODELS
+                val kind = when {
+                    responsesWebSocket -> OnlineRecognitionApiKind.RESPONSES
+                    provider == OnlineRecognitionProvider.CUSTOM -> null
+                    else -> protocol.kind ?: matched?.apiKind
+                }
+                val unsupportedProtocol = !responsesWebSocket && provider == OnlineRecognitionProvider.OPENCODE_GO && when {
                     protocol.kind != null -> false
                     protocol.unsupported -> true
                     else -> matched?.unsupportedProtocol == true
@@ -101,6 +112,14 @@ internal object OnlineRecognitionModelDirectory {
                 if (unsupportedProtocol || (provider == OnlineRecognitionProvider.OPENCODE_GO && kind == null)) continue
                 val reasoning = when {
                     provider == OnlineRecognitionProvider.CUSTOM -> ReasoningControl.NONE
+                    responsesWebSocket -> ReasoningControl.OPENAI_EFFORT_NONE
+                    // OpenCode Go 的模型思考参数各不相同，统一按协议下发关闭/最低档。
+                    provider == OnlineRecognitionProvider.OPENCODE_GO -> when (kind) {
+                        OnlineRecognitionApiKind.RESPONSES -> ReasoningControl.OPENAI_EFFORT_NONE
+                        OnlineRecognitionApiKind.ANTHROPIC -> ReasoningControl.ANTHROPIC_DISABLED
+                        OnlineRecognitionApiKind.CHAT -> ReasoningControl.OPENCODE_COMBINED
+                        null -> ReasoningControl.NONE
+                    }
                     item.has("reasoning_options") -> metadataReasoningControl(item, kind)
                     else -> matched?.reasoningControl ?: ReasoningControl.NONE
                 }
@@ -113,6 +132,10 @@ internal object OnlineRecognitionModelDirectory {
                     supportsImages = supportsImages,
                     supportsTextOutput = supportsTextOutput,
                     unsupportedProtocol = unsupportedProtocol,
+                    // 该模型底层支持 none（Together 上的同款 DeepSeek V4.1 Flash 已声明）；
+                    // OpenCode Go 的目录只列 low/high/max，这里强制关闭思考，失败再回退最低档。
+                    reasoningEffort = if (responsesWebSocket) "none" else matched?.reasoningEffort,
+                    responsesWebSocket = responsesWebSocket,
                 ))
             }
         }.distinctBy { it.id }.sortedBy { it.displayName.lowercase(Locale.ROOT) }
@@ -154,7 +177,9 @@ internal object OnlineRecognitionModelDirectory {
                 model.apiKind?.let { put("apiKind", it.name) }
                 model.supportsImages?.let { put("supportsImages", it) }
                 model.supportsTextOutput?.let { put("supportsTextOutput", it) }
+                model.reasoningEffort?.let { put("reasoningEffort", it) }
                 put("unsupportedProtocol", model.unsupportedProtocol)
+                put("responsesWebSocket", model.responsesWebSocket)
             })
         }
     }.toString()
@@ -174,6 +199,8 @@ internal object OnlineRecognitionModelDirectory {
                     supportsImages = item.optionalBoolean("supportsImages"),
                     supportsTextOutput = item.optionalBoolean("supportsTextOutput"),
                     unsupportedProtocol = item.optionalBoolean("unsupportedProtocol") == true,
+                    reasoningEffort = item.nonBlankString("reasoningEffort"),
+                    responsesWebSocket = item.optionalBoolean("responsesWebSocket") == true,
                 ))
             }
         }.distinctBy { it.id }

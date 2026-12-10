@@ -102,6 +102,26 @@ class OnlineRecognitionModelDirectoryTest {
     }
 
     @Test
+    fun openCodeGoDeepSeekFlashIsMappedToResponsesWebSocket() {
+        val models = OnlineRecognitionModelDirectory.parse(OnlineRecognitionProvider.OPENCODE_GO, """
+            {"data":[
+              {"id":"deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash 1017",
+               "recommended_api":"chat-completions",
+               "modalities":{"input":["text","image/png"],"output":["text"]}},
+              {"id":"another-model","recommended_api":"chat-completions",
+               "modalities":{"input":["text","image/png"],"output":["text"]}}
+            ]}
+        """.trimIndent())
+        val flash = models.first { it.id == "deepseek-v4.1-flash" }
+        assertEquals(OnlineRecognitionApiKind.RESPONSES, flash.apiKind)
+        assertTrue(flash.responsesWebSocket)
+        assertEquals(ReasoningControl.OPENAI_EFFORT_NONE, flash.reasoningControl)
+        val other = models.first { it.id == "another-model" }
+        assertFalse(other.responsesWebSocket)
+        assertEquals(OnlineRecognitionApiKind.CHAT, other.apiKind)
+    }
+
+    @Test
     fun compatibleEndpointTakesPrecedenceOverUnsupportedNativeProtocol() {
         val models = OnlineRecognitionModelDirectory.parse(OnlineRecognitionProvider.OPENCODE_GO, """
             {"data":[
