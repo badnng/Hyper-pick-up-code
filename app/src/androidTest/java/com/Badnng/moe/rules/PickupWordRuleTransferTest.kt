@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.Badnng.moe.recognition.PickupLocationGroupStore
 import com.Badnng.moe.recognition.RecognitionBlockedWordsPreferences
 import com.Badnng.moe.recognition.RecognitionPickupLocationPolicy
 import java.io.File
@@ -172,9 +173,11 @@ class PickupWordRuleTransferTest {
 
     private fun setCustomSettings(locations: List<String>, blockedWords: List<String>) {
         RecognitionBlockedWordsPreferences.save(testContext, blockedWords)
+        val groups = PickupLocationGroupStore.migrateFromLegacy(locations.joinToString(","))
         assertTrue(
             preferences.edit()
                 .putString(RecognitionPickupLocationPolicy.SETTINGS_KEY, locations.joinToString(","))
+                .putString(PickupLocationGroupStore.GROUPS_KEY, PickupLocationGroupStore.encodeGroups(groups))
                 .commit(),
         )
     }
@@ -184,6 +187,9 @@ class PickupWordRuleTransferTest {
             locations.joinToString(","),
             preferences.getString(RecognitionPickupLocationPolicy.SETTINGS_KEY, null).orEmpty(),
         )
+        val groups = PickupLocationGroupStore.load(testContext)
+        assertEquals(locations, groups.map { it.name })
+        assertTrue(groups.all { it.aliases.isEmpty() })
         assertEquals(blockedWords, RecognitionBlockedWordsPreferences.load(testContext))
     }
 

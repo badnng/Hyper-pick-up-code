@@ -21,6 +21,9 @@ interface OrderGroupDao {
     @Query("SELECT * FROM order_groups WHERE id = :id")
     suspend fun getGroupById(id: Long): OrderGroup?
 
+    @Query("SELECT * FROM order_groups WHERE id = :id")
+    fun observeGroupById(id: Long): Flow<OrderGroup?>
+
     @Query("SELECT * FROM order_groups ORDER BY createdAt DESC")
     fun getAllGroups(): Flow<List<OrderGroup>>
 
@@ -56,4 +59,10 @@ interface OrderGroupDao {
 
     @Query("UPDATE order_groups SET orderCount = :count WHERE id = :groupId")
     suspend fun updateOrderCount(groupId: Long, count: Int)
+
+    @Query("UPDATE order_groups SET name = :name, isManualGroup = :isManualGroup WHERE id = :groupId")
+    suspend fun renameGroup(groupId: Long, name: String, isManualGroup: Boolean)
+
+    @Query("UPDATE order_groups SET isManualGroup = :isManualGroup WHERE id = :groupId")
+    suspend fun setManualGroup(groupId: Long, isManualGroup: Boolean)
 }

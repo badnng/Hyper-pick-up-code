@@ -77,6 +77,7 @@ object RecognizedOrderFactory {
             sourcePackage = sourcePackage,
             fullText = result.fullText,
             pickupLocation = result.pickupLocation,
+            rawPickupLocation = result.rawPickupLocation ?: result.pickupLocation,
             groupId = groupId,
             metadata = metadata,
         )
@@ -94,6 +95,7 @@ object RecognizedOrderFactory {
         sourcePackage: String? = null,
         fullText: String? = null,
         pickupLocation: String? = null,
+        rawPickupLocation: String? = null,
         groupId: Long? = null,
     ): OrderEntity = OrderEntity(
             takeoutCode = takeoutCode,
@@ -106,6 +108,7 @@ object RecognizedOrderFactory {
             sourcePackage = sourcePackage,
             fullText = fullText,
             pickupLocation = normalizePickupLocation(pickupLocation),
+            rawPickupLocation = normalizePickupLocation(rawPickupLocation ?: pickupLocation),
             groupId = groupId,
             recognitionMode = metadata.mode.key,
             recognitionInputType = metadata.inputType.key,

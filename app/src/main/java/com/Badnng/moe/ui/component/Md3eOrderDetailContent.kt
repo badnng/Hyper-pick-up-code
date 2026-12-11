@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -161,6 +163,18 @@ fun Md3eOrderDetailContent(
             Box(modifier = constrainedModifier) {
                 Md3eDetailSection("识别结果") {
                     Md3eDetailRow("取件位置", displayablePickupLocation(order.pickupLocation) ?: UNRECORDED_VALUE)
+                    displayableRawPickupLocation(order)?.let { raw ->
+                        Md3eDetailRow("原始地址", raw)
+                    }
+                    TextButton(
+                        onClick = {
+                            actions.performHaptic()
+                            actions.onEditPickupLocation()
+                        },
+                        shape = RoundedCornerShape(15.dp),
+                    ) {
+                        Text("调整取件地点")
+                    }
                     Md3eDetailRow("来源应用", order.sourceApp ?: UNRECORDED_VALUE)
                     Md3eDetailRow("来源包名", order.sourcePackage ?: UNRECORDED_VALUE)
                     Md3eDetailRow("触发方式", recognitionTriggerLabel(order))

@@ -1,10 +1,14 @@
 package com.Badnng.moe.ui.screen
 
+import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,11 +33,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.Badnng.moe.ui.theme.Md3eShapes
 import com.Badnng.moe.ui.theme.Md3eSpacing
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -41,7 +47,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -50,6 +58,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Surface
@@ -62,6 +71,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,10 +89,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
 import com.Badnng.moe.activity.MainActivity
+import com.Badnng.moe.data.db.OrderDatabase
 import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.data.db.OrderGroup
 import com.Badnng.moe.helper.BrandIconResolver
@@ -91,6 +105,7 @@ import com.Badnng.moe.ui.component.formatOrderTime
 import com.Badnng.moe.ui.component.rememberCustomBrandIcon
 import com.Badnng.moe.ui.component.rememberScreenshotAspectRatio
 import com.Badnng.moe.ui.component.toRoundedCornerShape
+import com.Badnng.moe.viewmodel.OrderViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -114,6 +129,27 @@ fun GroupDetailScreen(
     val performHaptic = {
         if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
+    val orderViewModelFactory = remember(context) {
+        ViewModelProvider.AndroidViewModelFactory.getInstance(
+            context.applicationContext as Application,
+        )
+    }
+    val viewModel: OrderViewModel = viewModel(factory = orderViewModelFactory)
+    val db = remember(context) { OrderDatabase.getDatabase(context) }
+    val observedGroup by db.orderGroupDao()
+        .observeGroupById(group.id)
+        .collectAsStateWithLifecycle(initialValue = group)
+    val currentGroup = observedGroup ?: group
+    val allIncompleteGroups by viewModel.incompleteGroups.collectAsStateWithLifecycle()
+    LaunchedEffect(observedGroup) {
+        if (observedGroup == null) {
+            onBack()
+        }
+    }
+    var showRenameDialog by remember(group.id) { mutableStateOf(false) }
+    var showSplitConfirm by remember(group.id) { mutableStateOf(false) }
+    var managingOrder by remember(group.id) { mutableStateOf<OrderEntity?>(null) }
+
     val completedCount = orders.count(OrderEntity::isCompleted)
     val totalCount = orders.size
     val progress = if (totalCount > 0) completedCount.toFloat() / totalCount else 0f
@@ -122,8 +158,8 @@ fun GroupDetailScreen(
         (configuration.screenHeightDp * 0.50f).dp.coerceIn(240.dp, 460.dp)
     }
     val screenshotCornerPercents = rememberDisplayCornerPercents()
-    val screenshotPaths = remember(context, group.screenshotPath, group.screenshotPathsJson, orders) {
-        GroupScreenshotPaths.all(group, orders)
+    val screenshotPaths = remember(context, currentGroup.screenshotPath, currentGroup.screenshotPathsJson, orders) {
+        GroupScreenshotPaths.all(currentGroup, orders)
             .filter { ScreenshotStorage.exists(context, it) }
     }
     LaunchedEffect(screenshotPaths) {
@@ -133,6 +169,7 @@ fun GroupDetailScreen(
     var originalExpanded by remember(group.id) { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val placementSpec = rememberExpressiveSpatialSpec<IntOffset>()
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -196,7 +233,27 @@ fun GroupDetailScreen(
             }
             item(key = "groupSummary") {
                 Box(modifier = constrainedModifier) {
-                    Md3eGroupSummary(group, completedCount, totalCount, progress)
+                    Md3eGroupSummary(currentGroup, completedCount, totalCount, progress)
+                }
+            }
+            item(key = "groupManageActions") {
+                Box(modifier = constrainedModifier) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            onClick = { performHaptic(); showRenameDialog = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(15.dp),
+                        ) {
+                            Text("重命名分组")
+                        }
+                        OutlinedButton(
+                            onClick = { performHaptic(); showSplitConfirm = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(15.dp),
+                        ) {
+                            Text("拆分分组")
+                        }
+                    }
                 }
             }
             item { Box(modifier = constrainedModifier) { Md3eGroupSectionTitle("订单列表") } }
@@ -218,7 +275,7 @@ fun GroupDetailScreen(
                 }
             } else {
                 items(orders, key = OrderEntity::id) { order ->
-                    Box(modifier = constrainedModifier) {
+                    Box(modifier = constrainedModifier.animateItem(placementSpec = placementSpec)) {
                         Md3eGroupOrderItem(
                             order = order,
                             onClick = { performHaptic(); onOpenOrder(order) },
@@ -226,11 +283,15 @@ fun GroupDetailScreen(
                                 performHaptic()
                                 onMarkOrderCompleted(order)
                             },
+                            onManageGroup = {
+                                performHaptic()
+                                managingOrder = order
+                            },
                         )
                     }
                 }
             }
-            if (group.orderType == "快递") {
+            if (currentGroup.orderType == "快递") {
                 item { Box(modifier = constrainedModifier) { Md3eGroupSectionTitle("身份码快捷入口") } }
                 item {
                     Box(modifier = constrainedModifier) {
@@ -265,17 +326,18 @@ fun GroupDetailScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Md3eGroupInfoRow("来源应用", group.sourceApp ?: "未记录")
-                            Md3eGroupInfoRow("来源包名", group.sourcePackage ?: "未记录")
-                            Md3eGroupInfoRow("创建时间", formatOrderTime(group.createdAt))
-                            Md3eGroupInfoRow("订单组 ID", group.id.toString(), monospace = true)
+                            Md3eGroupInfoRow("取件地点", currentGroup.pickupLocation ?: "未指定")
+                            Md3eGroupInfoRow("来源应用", currentGroup.sourceApp ?: "未记录")
+                            Md3eGroupInfoRow("来源包名", currentGroup.sourcePackage ?: "未记录")
+                            Md3eGroupInfoRow("创建时间", formatOrderTime(currentGroup.createdAt))
+                            Md3eGroupInfoRow("订单组 ID", currentGroup.id.toString(), monospace = true)
                         }
                     }
                 }
             }
             item { Box(modifier = constrainedModifier) { Md3eGroupSectionTitle("原文记录") } }
             item {
-                val originalText = group.recognizedText.ifBlank { "未记录" }
+                val originalText = currentGroup.recognizedText.ifBlank { "未记录" }
                 Box(modifier = constrainedModifier) {
                     Surface(
                         onClick = { performHaptic(); originalExpanded = !originalExpanded },
@@ -319,6 +381,113 @@ fun GroupDetailScreen(
 
     fullScreenImagePath?.let { path ->
         FullScreenImageDialog(path) { fullScreenImagePath = null }
+    }
+
+    if (showRenameDialog) {
+        var draftName by remember(currentGroup.id, currentGroup.name) { mutableStateOf(currentGroup.name) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("重命名分组") },
+            text = {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it.replace("\n", "") },
+                    label = { Text("分组名称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    performHaptic()
+                    if (draftName.trim().isNotBlank()) {
+                        viewModel.renameGroup(currentGroup.id, draftName)
+                        showRenameDialog = false
+                    } else {
+                        Toast.makeText(context, "请输入分组名称", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showSplitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSplitConfirm = false },
+            title = { Text("拆分此分组？") },
+            text = { Text("拆分后不会删除订单，所有取件码将恢复为独立显示，并保留各自状态与原始地址。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    performHaptic()
+                    showSplitConfirm = false
+                    // 不在此直接 onBack()：分组删除后 observedGroup 变为 null，由上方 LaunchedEffect 统一出栈，避免双导航。
+                    viewModel.splitGroup(currentGroup.id)
+                }) {
+                    Text("确认拆分")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSplitConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+
+    managingOrder?.let { targetOrder ->
+        val otherGroups = allIncompleteGroups.filter { it.id != currentGroup.id && !it.isCompleted }
+        AlertDialog(
+            onDismissRequest = { managingOrder = null },
+            title = { Text("调整取件码「${targetOrder.takeoutCode}」") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            performHaptic()
+                            viewModel.removeOrderFromGroup(targetOrder.id)
+                            managingOrder = null
+                            Toast.makeText(context, "已移出分组", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(15.dp),
+                    ) {
+                        Text("移出此分组（单独显示）")
+                    }
+                    if (otherGroups.isNotEmpty()) {
+                        Text(
+                            text = "移动到其他分组：",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        otherGroups.forEach { dest ->
+                            OutlinedButton(
+                                onClick = {
+                                    performHaptic()
+                                    viewModel.moveOrderToGroup(targetOrder.id, dest.id)
+                                    managingOrder = null
+                                    Toast.makeText(context, "已移动到「${dest.name}」", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(15.dp),
+                            ) {
+                                Text(dest.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { managingOrder = null }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -446,6 +615,7 @@ private fun Md3eGroupOrderItem(
     order: OrderEntity,
     onClick: () -> Unit,
     onMarkCompleted: () -> Unit,
+    onManageGroup: () -> Unit,
 ) {
     val context = LocalContext.current
     val customIcon = rememberCustomBrandIcon(order.brandName, targetSize = 38.dp)
@@ -512,6 +682,9 @@ private fun Md3eGroupOrderItem(
                         IconButton(onClick = onMarkCompleted) {
                             Icon(Icons.Default.Done, contentDescription = "标记完成")
                         }
+                    }
+                    IconButton(onClick = onManageGroup) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "分组操作")
                     }
                     Icon(
                         Icons.Default.ChevronRight,

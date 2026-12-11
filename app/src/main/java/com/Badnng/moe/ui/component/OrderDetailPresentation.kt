@@ -27,6 +27,12 @@ fun brandFeatureLabel(order: OrderEntity): String? =
 
 fun displayablePickupLocation(value: String?): String? = value?.trim()?.takeIf { it.isNotBlank() && it.any(Char::isLetterOrDigit) }
 
+fun displayableRawPickupLocation(order: OrderEntity): String? {
+    val raw = displayablePickupLocation(order.rawPickupLocation) ?: return null
+    val current = displayablePickupLocation(order.pickupLocation)
+    return if (current != null && raw.equals(current, ignoreCase = true)) null else raw
+}
+
 data class OrderDetailUiState(
     val order: OrderEntity,
     val fullTextExpanded: Boolean,
@@ -82,6 +88,7 @@ data class OrderDetailActions(
     val onShowImage: () -> Unit,
     val onShareScreenshot: () -> Unit,
     val performHaptic: () -> Unit,
+    val onEditPickupLocation: () -> Unit = {},
 )
 
 fun recognitionModeLabel(order: OrderEntity): String {

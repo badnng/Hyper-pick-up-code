@@ -34,6 +34,7 @@ data class OrderEntity(
     val sourcePackage: String? = null,
     val fullText: String? = null,
     val pickupLocation: String? = null,
+    val rawPickupLocation: String? = null,
     val groupId: Long? = null,  // 关联到 OrderGroup 的 id
     val recognitionMode: String? = null,
     val recognitionInputType: String? = null,

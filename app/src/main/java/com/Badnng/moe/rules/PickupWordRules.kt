@@ -2,6 +2,7 @@ package com.Badnng.moe.rules
 
 import android.content.Context
 import android.util.Log
+import com.Badnng.moe.recognition.PickupLocationGroupStore
 import com.Badnng.moe.recognition.RecognitionBlockedWordsPolicy
 import com.Badnng.moe.recognition.RecognitionBlockedWordsPreferences
 import com.Badnng.moe.recognition.RecognitionPickupLocationPolicy
@@ -237,6 +238,9 @@ class PickupWordRuleRepository(private val context: Context) {
                     require(locations.none { ',' in it }) { "单条自定义取件地点不能包含英文逗号" }
                     val keywords = RecognitionPickupLocationPolicy.keywords(locations.joinToString(","))
                     put(RecognitionPickupLocationPolicy.SETTINGS_KEY, keywords.joinToString(","))
+                    // 导入的每个旧地点成为独立地点组，并与 legacy 同一次原子写入，避免旧组 JSON 覆盖导入结果。
+                    val groups = PickupLocationGroupStore.migrateFromLegacy(keywords.joinToString(","))
+                    put(PickupLocationGroupStore.GROUPS_KEY, PickupLocationGroupStore.encodeGroups(groups))
                 }
                 json.optionalStringList(RecognitionBlockedWordsPreferences.PREF_KEY)?.let { words ->
                     val normalized = RecognitionBlockedWordsPolicy.normalize(words)

@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [OrderEntity::class, OrderGroup::class], version = 11, exportSchema = false)
+@Database(entities = [OrderEntity::class, OrderGroup::class], version = 12, exportSchema = false)
 abstract class OrderDatabase : RoomDatabase() {
     abstract fun orderDao(): OrderDao
     abstract fun orderGroupDao(): OrderGroupDao
@@ -141,6 +141,14 @@ abstract class OrderDatabase : RoomDatabase() {
                 addColumnIfMissing(db, "order_groups", "screenshotPathsJson", "TEXT NOT NULL DEFAULT '[]'")
             }
         }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "orders", "rawPickupLocation", "TEXT")
+                addColumnIfMissing(db, "order_groups", "pickupLocation", "TEXT")
+                addColumnIfMissing(db, "order_groups", "isManualGroup", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean =
             db.query("PRAGMA table_info(`$table`)").use { cursor ->
                 val nameIndex = cursor.getColumnIndex("name")
@@ -193,6 +201,7 @@ abstract class OrderDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
+                        MIGRATION_11_12,
                     )
                     .build()
                 INSTANCE = instance

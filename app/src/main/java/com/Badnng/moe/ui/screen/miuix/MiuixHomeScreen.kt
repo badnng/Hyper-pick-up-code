@@ -1065,18 +1065,20 @@ private fun MiuixGroupDetailRouteContent(
     val context = LocalContext.current
     val db = remember(context) { OrderDatabase.getDatabase(context) }
     // 与识别详情同一边界：内存命中第 0 帧直出，冷恢复未命中才异步查库，查不到不渲染。
+    // 组名变更等实时刷新由详情页内部 observeGroupById 承担，这里不做 runBlocking 种子查询。
     val group = rememberMiuixGroupDetailRecord(groupId, initialGroup)
     val orders by db.orderGroupDao()
         .getOrdersByGroupId(groupId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val completedCount = orders.count { it.isCompleted }
     val totalCount = orders.size
-    if (group != null) {
+    group?.let { currentGroup ->
         com.Badnng.moe.ui.screen.miuix.MiuixGroupDetailScreen(
-            group = group,
+            group = currentGroup,
             orders = orders,
             completedCount = completedCount,
             totalCount = totalCount,
+            orderViewModel = orderViewModel,
             supportingPane = supportingPane,
             onBack = onBack,
             onOpenOrder = onOpenOrder,
