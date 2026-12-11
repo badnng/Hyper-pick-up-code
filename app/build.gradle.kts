@@ -41,8 +41,8 @@ android {
         applicationId = "com.Badnng.moe"
         minSdk = 35
         targetSdk = 37
-        versionCode = 20261024_01
-        versionName = "26.10.24.C01"
+        versionCode = 20261212_01
+        versionName = "26.12.12.C01"
         buildConfigField("String", "GIT_HASH", "\"$buildGitHash\"")
         buildConfigField("boolean", "ENABLE_LOGCAT_CAPTURE", "true")
 
