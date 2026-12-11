@@ -43,7 +43,7 @@ fun Md3ePromptEditor(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(

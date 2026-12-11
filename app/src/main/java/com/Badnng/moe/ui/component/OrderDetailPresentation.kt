@@ -12,8 +12,9 @@ import com.Badnng.moe.recognition.RecognitionInputType
 import com.Badnng.moe.recognition.RecognitionMode
 import com.Badnng.moe.recognition.RecognitionTrigger
 import com.Badnng.moe.recognition.RecognitionDiagnosticRedactor
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 const val LEGACY_DIAGNOSTIC_VALUE = "旧版数据未记录"
@@ -43,6 +44,16 @@ data class OrderDetailUiState(
     val topSpacing: Dp = 0.dp,
     val ocrDebugState: OcrDebugUiState? = null,
     val hideLowConfidenceOcr: Boolean = true,
+    val brandFeatureLabel: String? = null,
+    /** 识别流程排查（原图 → 二次截图 → 提取结果）；无引擎摘要时为 null */
+    val ocrTrace: OcrTraceUiState? = null,
+)
+
+/** 「识别流程排查」页要展示的数据：引擎摘要 + 原图位置。 */
+data class OcrTraceUiState(
+    val summary: EngineRecognitionSummary,
+    val screenshotPath: String,
+    val screenshotAvailable: Boolean,
 )
 
 data class ScreenshotCornerPercents(
@@ -64,6 +75,7 @@ data class OrderDetailActions(
     val onCopyOriginal: () -> Unit,
     val onCopyDiagnostics: () -> Unit,
     val onCopyOcrDebug: () -> Unit,
+    val onOpenOcrTrace: () -> Unit,
     val onToggleOcrLowConfidence: () -> Unit,
     val onToggleFullText: () -> Unit,
     val onToggleTechnical: () -> Unit,
@@ -132,8 +144,12 @@ fun orderOriginalText(order: OrderEntity): String? {
     }
 }
 
+private val ORDER_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
 fun formatOrderTime(value: Long?): String = value?.let {
-    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it))
+    Instant.ofEpochMilli(it)
+        .atZone(ZoneId.systemDefault())
+        .format(ORDER_TIME_FORMATTER.withLocale(Locale.getDefault()))
 } ?: "未完成"
 
 object OrderDiagnosticReportFormatter {
@@ -186,6 +202,7 @@ object OrderDiagnosticReportFormatter {
                 appendLine("品牌: ${engine.brand.orUnrecordedValue()}")
                 appendLine("关键词命中: ${engine.keywordHitCount}")
                 appendLine("裁剪区: ${engine.cropCount}")
+                appendLine("屏蔽区域: ${engine.blockedRegionCount}")
                 appendLine("识别码数: ${engine.codeCount}")
                 appendLine("识别码: ${engine.codes.joinToString("、").ifBlank { "无" }}")
                 appendLine("引擎耗时: ${engine.totalMs} ms")

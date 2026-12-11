@@ -5,6 +5,7 @@ internal const val MIUIX_FLOATING_NAV_BAR_STYLE_KEY = "miuix_floating_nav_bar_st
 internal enum class MiuixFloatingNavigationBarStyle(val preferenceValue: String) {
     Default("default"),
     IosLike("ios_like"),
+    Glass("glass"),
     ;
 
     companion object {

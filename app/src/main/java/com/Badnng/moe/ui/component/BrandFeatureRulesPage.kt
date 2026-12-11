@@ -48,12 +48,22 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
+
+/** 品牌特征词父级 Map 缓存；重复名称保留首个，保持与原先 firstOrNull 的语义一致。 */
+internal fun buildBrandFeatureRuleMap(
+    rules: List<BrandFeatureRule>,
+): Map<String, BrandFeatureRule> = buildMap(rules.size) {
+    for (rule in rules) {
+        putIfAbsent(BrandFeatureMatcher.normalize(rule.name), rule)
+    }
+}
 
 /** 品牌列表页：每个品牌内联输入框，样式与自定义取件地点保持一致。 */
 @Composable
@@ -91,6 +101,9 @@ fun BrandFeatureRulesPage(
         }
     }
     val brandNames = remember(pack, loading) { BrandFeatureRecognition.editableNames(pack) }
+    val rulesByNormalizedName = remember(pack.brandFeatures) {
+        buildBrandFeatureRuleMap(pack.brandFeatures)
+    }
 
     fun saveBrandWords(brandName: String, updated: BrandFeatureRule?) {
         if (saving) return
@@ -126,12 +139,38 @@ fun BrandFeatureRulesPage(
             Spacer(Modifier.height(12.dp))
         }
         if (loading) {
-            item { appUi.messageBlock("正在读取品牌…", false) }
-        } else {
-            items(brandNames, key = { BrandFeatureMatcher.normalize(it) }) { brandName ->
-                val rule = pack.brandFeatures.firstOrNull {
-                    BrandFeatureMatcher.normalize(it.name) == BrandFeatureMatcher.normalize(brandName)
+            item {
+                if (isMiuix) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                                size = 32.dp,
+                                strokeWidth = 2.5.dp,
+                                orbitingDotSize = 4.dp,
+                            )
+                            top.yukonga.miuix.kmp.basic.Text(
+                                text = "正在读取品牌…",
+                                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                } else {
+                    appUi.messageBlock("正在读取品牌…", false)
                 }
+            }
+        } else {
+            items(
+                brandNames,
+                key = { BrandFeatureMatcher.normalize(it) },
+                contentType = { BRAND_FEATURE_CONTENT_TYPE },
+            ) { brandName ->
+                val rule = rulesByNormalizedName[BrandFeatureMatcher.normalize(brandName)]
                 BrandInlineCard(
                     brandName = brandName,
                     rule = rule,
@@ -240,7 +279,17 @@ fun BrandFeatureRulesPage(
         pageError?.let { message ->
             item { appUi.messageBlock(message, true) }
         }
-        item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
+        item {
+            Spacer(
+                Modifier
+                    .height(24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
+        }
     }
 }
 
@@ -322,7 +371,7 @@ private fun BrandInlineCard(
                     singleLine = true,
                     trailingIcon = {
                         MiuixIconButton(onClick = { tryAdd() }, enabled = enabled) {
-                            MiuixIcon(MiuixIcons.Regular.Add, contentDescription = "添加特征词")
+                            MiuixIcon(MiuixIcons.Symbol.Add.vector(), contentDescription = "添加特征词")
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -346,7 +395,7 @@ private fun BrandInlineCard(
     } else {
         Surface(
             modifier = cardModifier,
-            shape = RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(
@@ -386,7 +435,7 @@ private fun BrandInlineCard(
                                         modifier = Modifier.size(16.dp),
                                     )
                                 },
-                                shape = RoundedCornerShape(15.dp),
+                                shape = MaterialTheme.shapes.large,
                             )
                         }
                     }
@@ -410,7 +459,7 @@ private fun BrandInlineCard(
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { tryAdd() }),
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.large,
                 )
                 if (error != null) {
                     Text(
@@ -467,7 +516,7 @@ private fun MiuixWordChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            MiuixIcons.Regular.Close,
+            MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )
@@ -479,6 +528,7 @@ private fun MiuixWordChip(
 fun BrandFeatureBrandPage(
     brandName: String,
     contentPadding: PaddingValues,
+    isMiuix: Boolean,
     performHaptic: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -539,7 +589,31 @@ fun BrandFeatureBrandPage(
     ) {
         item { Spacer(Modifier.height(12.dp)) }
         if (loading) {
-            item { appUi.messageBlock("正在读取特征词…", false) }
+            item {
+                if (isMiuix) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                                size = 32.dp,
+                                strokeWidth = 2.5.dp,
+                                orbitingDotSize = 4.dp,
+                            )
+                            top.yukonga.miuix.kmp.basic.Text(
+                                text = "正在读取特征词…",
+                                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                } else {
+                    appUi.messageBlock("正在读取特征词…", false)
+                }
+            }
         } else if (BrandFeatureMatcher.usesDedicatedRecognition(brandName)) {
             item { appUi.messageBlock("瑞幸使用内置专用识别算法，不参与品牌特征词判定。", false) }
         } else {
@@ -600,9 +674,21 @@ fun BrandFeatureBrandPage(
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
+        item {
+            Spacer(
+                Modifier
+                    .height(24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
+        }
     }
 }
+
+private const val BRAND_FEATURE_CONTENT_TYPE = "brand_feature"
 
 @Composable
 private fun Modifier.brandFeaturePageInsets(): Modifier = fillMaxSize()

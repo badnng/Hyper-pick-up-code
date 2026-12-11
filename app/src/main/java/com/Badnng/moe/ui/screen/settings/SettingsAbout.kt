@@ -41,6 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.R
 import com.Badnng.moe.BuildConfig
 import com.Badnng.moe.helper.AppLogger
@@ -72,6 +75,8 @@ import com.Badnng.moe.ui.miuix.rememberMiuixBlurAllowed
 import com.Badnng.moe.ui.miuix.rememberMiuixDevicePerformanceTier
 import com.Badnng.moe.ui.miuix.rememberMiuixIconColorMixingBackdrop
 import com.Badnng.moe.ui.oobe.OobeCarvedLogoView
+import com.Badnng.moe.ui.theme.Md3eShapes
+import com.Badnng.moe.ui.theme.Md3eSpacing
 import com.Badnng.moe.ui.screen.miuix.MiuixNavigationRailExpandButton
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,17 +84,26 @@ import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Update
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val DEVELOPER_OPTIONS_TAP_THRESHOLD = 7
+
+/** 下载进度的整数百分比分桶；null 表示不确定态。 */
+internal fun downloadProgressPercent(progress: Float?): Int? =
+    progress?.let { (it.coerceIn(0f, 1f) * 100f).toInt() }
 
 @Composable
 private fun AboutBuildGitHashItem(performHaptic: () -> Unit) {
@@ -132,6 +146,7 @@ fun AboutSettingsContent(
     val appContext = context.applicationContext
     val uriHandler = LocalUriHandler.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val versionName = remember { getVersionName(context) }
     val versionCode = remember { getVersionCode(context) }
 
@@ -260,8 +275,8 @@ fun AboutSettingsContent(
             onCheckUpdate = checkUpdateAction,
             performHaptic = performHaptic,
             topPadding = topPadding,
-            scrollState = scrollState,
             onVersionTap = onVersionTap,
+            onNavigateToCredits = onNavigateToCredits,
             onNavigateToSponsor = onNavigateToSponsor,
             onNavigateToBackup = onNavigateToBackup,
             privacyAccepted = privacyAccepted,
@@ -376,12 +391,18 @@ fun AboutSettingsContent(
 
     // 下载进度弹窗
     if (showProgressDialog) {
-        LaunchedEffect(showProgressDialog, isStartingDownload) {
-            while (showProgressDialog) {
-                downloadProgress = UpdateHelper.currentProgress
-                isPaused = UpdateHelper.isPaused
-                if (!isStartingDownload && !UpdateHelper.isDownloading) break
-                kotlinx.coroutines.delay(100)
+        LaunchedEffect(showProgressDialog, isStartingDownload, lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (showProgressDialog) {
+                    // 按整数百分比节流，避免每 100ms 的无变化状态写入触发重组。
+                    val latestProgress = UpdateHelper.currentProgress
+                    if (downloadProgressPercent(downloadProgress) != downloadProgressPercent(latestProgress)) {
+                        downloadProgress = latestProgress
+                    }
+                    isPaused = UpdateHelper.isPaused
+                    if (!isStartingDownload && !UpdateHelper.isDownloading) break
+                    kotlinx.coroutines.delay(100)
+                }
             }
         }
     }
@@ -456,11 +477,7 @@ private fun MiuixAboutPage(
     var logoHeightPx by rememberSaveable(density.density, density.fontScale) {
         mutableIntStateOf(with(density) { 300.dp.roundToPx() })
     }
-    var aboutContentHeightPx by rememberSaveable(density.density, density.fontScale) {
-        mutableIntStateOf(0)
-    }
     val logoHeightDp = with(density) { logoHeightPx.toDp() }
-    val aboutContentHeightDp = with(density) { aboutContentHeightPx.toDp() }
 
     val scrollProgress by remember(iconFadeEndPx) {
         derivedStateOf {
@@ -474,52 +491,54 @@ private fun MiuixAboutPage(
     }
 
     val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
-    val sheetBackdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
     val fullBlurAllowed = rememberMiuixBlurAllowed()
     val performanceTier = rememberMiuixDevicePerformanceTier()
-    val collapsed by remember { derivedStateOf { scrollProgress >= 0.999f } }
-    val blurActive by remember(backdrop) {
-        derivedStateOf { backdrop != null && scrollProgress >= 0.999f }
+    // 连续性进度只在 Draw/Lambda 中读取；这里只派生「是否收起到顶」这类离散布尔，
+    // 用 computedStateOf 保证仅在跨越阈值时失效一次，而不是每个像素都驱动整页重组。
+    val collapsed by remember(iconFadeEndPx) {
+        computedStateOf { scrollProgress >= 0.999f }
     }
+    val blurActive by remember(backdrop, iconFadeEndPx) {
+        computedStateOf { backdrop != null && scrollProgress >= 0.999f }
+    }
+    val navigationRailActive = com.Badnng.moe.ui.miuix.LocalMiuixNavigationRailActive.current
+    val railTitleAlpha = com.Badnng.moe.ui.miuix.LocalMiuixTopBarTitleAlpha.current
+    val railStartInsetModifier = com.Badnng.moe.ui.miuix.LocalMiuixRailStartInsetModifier.current
     val aboutTopBar: @Composable () -> Unit = {
-        val titleColor = MiuixTheme.colorScheme.onSurface.copy(
-            alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
-        )
-        val topBarContent: @Composable () -> Unit = {
-            top.yukonga.miuix.kmp.basic.SmallTopAppBar(
-                title = "关于",
-                scrollBehavior = topAppBarScrollBehavior,
-                color = Color.Transparent,
-                titleColor = titleColor,
-                defaultWindowInsetsPadding = false,
-                navigationIcon = {
-                    when {
-                        onExpandNavigationRail != null -> {
-                            MiuixNavigationRailExpandButton(onClick = onExpandNavigationRail)
-                        }
-                        showBackButton -> {
-                            CompositionLocalProvider(
-                                LocalMiuixTopBarBackdrop provides backdrop,
-                                LocalMiuixTopBarCollapseProgress provides { scrollProgress },
-                            ) {
-                                LocalAppUi.current.topBarBackButton(onBack, supportingPane)
-                            }
-                        }
-                    }
-                },
-            )
-        }
-
-        if (!collapsed) {
-            // 首屏保持透明顶栏，让动态背景延伸到页面顶部。
-            MiuixTopBarButtonOverlay(content = topBarContent)
-        } else {
-            com.Badnng.moe.ui.miuix.MiuixBlurredBar(
-                backdrop = backdrop,
-                blurEnabled = blurActive,
-            ) {
-                MiuixTopBarButtonOverlay(content = topBarContent)
+        if (navigationRailActive) {
+            val railAboutBar: @Composable () -> Unit = {
+                top.yukonga.miuix.kmp.glass.GlassTopAppBar(
+                    title = "关于",
+                    contentModifier = railStartInsetModifier,
+                    expandable = false,
+                    progressiveBlur = false,
+                    backdrop = null,
+                    scrollBehavior = topAppBarScrollBehavior,
+                    defaultWindowInsetsPadding = false,
+                    titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) * railTitleAlpha() },
+                    backgroundAlpha = { 0f },
+                )
             }
+            if (!collapsed) {
+                railAboutBar()
+            } else {
+                com.Badnng.moe.ui.miuix.MiuixBlurredBar(
+                    backdrop = backdrop,
+                    blurEnabled = blurActive,
+                    content = railAboutBar,
+                )
+            }
+        } else {
+            // 顶栏颜色随滚动渐变，必须把逐像素重组隔离在这段微型顶栏内，避免整页（含 LazyColumn/AndroidView）重组。
+            AboutSmallTopBar(
+                scrollProgressProvider = { scrollProgress },
+                backdrop = backdrop,
+                scrollBehavior = topAppBarScrollBehavior,
+                showBackButton = showBackButton,
+                supportingPane = supportingPane,
+                onBack = onBack,
+                onExpandNavigationRail = onExpandNavigationRail,
+            )
         }
     }
     val headerScrollOffsetPx by remember {
@@ -548,14 +567,14 @@ private fun MiuixAboutPage(
                 .coerceIn(0f, 1f)
         }
     }
+    // 点击阈值只关心「是否已淡出到 0.95 以上」，用离散布尔避免组合期每像素读取连续进度。
+    val versionTapEnabled by remember(versionFadeEndPx) {
+        computedStateOf { versionFadeProgress < 0.95f }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         top.yukonga.miuix.kmp.basic.Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (sheetBackdrop != null) Modifier.layerBackdrop(sheetBackdrop) else Modifier,
-                ),
+            modifier = Modifier.fillMaxSize(),
             topBar = { aboutTopBar() },
         ) { innerPadding ->
         Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
@@ -582,55 +601,7 @@ private fun MiuixAboutPage(
                 "dark" -> true
                 else -> isSystemInDarkTheme()
             }
-            val cardBlend = remember(isInDark) {
-                if (isInDark) {
-                    listOf(
-                        top.yukonga.miuix.kmp.blur.BlendColorEntry(
-                            Color(0x4DA9A9A9),
-                            top.yukonga.miuix.kmp.blur.BlurBlendMode.Luminosity,
-                        ),
-                        top.yukonga.miuix.kmp.blur.BlendColorEntry(
-                            Color(0x1A9C9C9C),
-                            top.yukonga.miuix.kmp.blur.BlurBlendMode.PlusDarker,
-                        ),
-                    )
-                } else {
-                    listOf(
-                        top.yukonga.miuix.kmp.blur.BlendColorEntry(
-                            Color(0x340034F9),
-                            top.yukonga.miuix.kmp.blur.BlurBlendMode.Overlay,
-                        ),
-                        top.yukonga.miuix.kmp.blur.BlendColorEntry(
-                            Color(0xB3FFFFFF),
-                            top.yukonga.miuix.kmp.blur.BlurBlendMode.HardLight,
-                        ),
-                    )
-                }
-            }
-            val aboutCardModifier = Modifier
-                .padding(horizontal = 12.dp)
-                .miuixReadableCardShadow()
-                .then(
-                    if (contentBlurBackdrop != null) {
-                        Modifier.textureBlur(
-                            backdrop = contentBlurBackdrop,
-                            shape = RoundedCornerShape(16.dp),
-                            blurRadius = 60f,
-                            colors = top.yukonga.miuix.kmp.blur.BlurDefaults.blurColors(
-                                blendColors = cardBlend,
-                                brightness = 0f,
-                                contrast = 1f,
-                                saturation = 1f,
-                            ),
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-            val aboutCardColors = CardDefaults.defaultColors(
-                if (contentBlurBackdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                Color.Transparent,
-            )
+            val aboutCardModifier = Modifier.padding(horizontal = 12.dp)
             val logoBlend = remember(isInDark) {
                 if (isInDark) {
                     listOf(
@@ -654,17 +625,21 @@ private fun MiuixAboutPage(
                 alpha = { 1f - scrollProgress },
                 bgModifier = if (textBackdrop != null) Modifier.layerBackdrop(textBackdrop) else Modifier,
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize().then(railStartInsetModifier)) {
                     val listTopPadding = innerPadding.calculateTopPadding()
                     val listBottomPadding = pageBottomPadding + 32.dp
                     val logoSpacerHeight =
                         (logoHeightDp - listTopPadding + 8.dp).coerceAtLeast(0.dp)
-                    val collapseReserveHeight = (
+                    // 单位全部为 Dp。LazyColumn 最多只能滚到「内容总高 - 视口高」，
+                    // 要让（176dp 的）头部折叠动画走完，内容总高必须 ≥ 视口高 + headerCollapseDistance + 1dp：
+                    //   内容总高 = listTopPadding + logoSpacerHeight + aboutContent + listBottomPadding
+                    // 由此反推 aboutContent 的最小高度，直接给 Column 加 heightIn，
+                    // 不再用 onSizeChanged 反向写高度、也不用额外的 headerCollapseReserve item 兜底。
+                    val minAboutContentHeight = (
                         maxHeight + headerCollapseDistance + 1.dp -
                             listTopPadding -
                             listBottomPadding -
-                            logoSpacerHeight -
-                            aboutContentHeightDp
+                            logoSpacerHeight
                         ).coerceAtLeast(0.dp)
 
                     // 可滚动内容（先声明，Z 轴较低）
@@ -690,13 +665,10 @@ private fun MiuixAboutPage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onSizeChanged { size ->
-                                        aboutContentHeightPx = size.height
-                                    },
+                                    .heightIn(min = minAboutContentHeight),
                             ) {
-                                Card(
+                                GlassCard(
                                     modifier = aboutCardModifier,
-                                    colors = aboutCardColors,
                                 ) {
                                     ArrowPreference(
                                         title = "项目地址",
@@ -739,9 +711,8 @@ private fun MiuixAboutPage(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                Card(
+                                GlassCard(
                                     modifier = aboutCardModifier,
-                                    colors = aboutCardColors,
                                 ) {
                                     ArrowPreference(
                                         title = "备份与恢复",
@@ -755,18 +726,16 @@ private fun MiuixAboutPage(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                Card(
+                                GlassCard(
                                     modifier = aboutCardModifier,
-                                    colors = aboutCardColors,
                                 ) {
                                     MiuixAboutLogSection(performHaptic = performHaptic)
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                Card(
+                                GlassCard(
                                     modifier = aboutCardModifier,
-                                    colors = aboutCardColors,
                                 ) {
                                     ArrowPreference(
                                         title = "致谢",
@@ -791,11 +760,6 @@ private fun MiuixAboutPage(
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
-                            }
-                        }
-                        if (collapseReserveHeight > 0.dp) {
-                            item(key = "headerCollapseReserve") {
-                                Spacer(modifier = Modifier.height(collapseReserveHeight))
                             }
                         }
                     }
@@ -918,7 +882,7 @@ private fun MiuixAboutPage(
                                     scaleY = 1f - (versionFadeProgress * 0.05f)
                                 }
                                 .clickable(
-                                    enabled = versionFadeProgress < 0.95f,
+                                    enabled = versionTapEnabled,
                                     indication = null,
                                     interactionSource = remember { MutableInteractionSource() },
                                     onClick = onVersionTap,
@@ -944,10 +908,15 @@ private fun MiuixAboutPage(
                                 colors = MiuixButtonDefaults.buttonColorsPrimary()
                             ) {
                                 if (isChecking) {
-                                    InfiniteProgressIndicator(modifier = Modifier.size(18.dp), color = MiuixTheme.colorScheme.onPrimary)
+                                    InfiniteProgressIndicator(
+                                        size = 18.dp,
+                                        strokeWidth = 2.dp,
+                                        orbitingDotSize = 3.dp,
+                                        color = MiuixTheme.colorScheme.onPrimary,
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                 } else {
-                                    MiuixIcon(MiuixIcons.Regular.Update, null, modifier = Modifier.size(18.dp))
+                                    MiuixIcon(MiuixIcons.Symbol.Update.vector(), null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 MiuixText(if (isChecking) "检查中..." else "检查更新")
@@ -959,20 +928,82 @@ private fun MiuixAboutPage(
 
             }
         }
+    }
+}
 
-        // BottomSheet 模糊背景（实时跟随 Sheet 拖拽进度）
-        val animatedBlurAlpha = com.Badnng.moe.ui.component.BlurState.progress.floatValue
-        com.Badnng.moe.ui.miuix.MiuixModalScrim(
-            backdrop = sheetBackdrop,
-            progress = animatedBlurAlpha,
+/**
+ * 关于页窄屏顶栏（滚动颜色重组隔离容器）。
+ *
+ * 滚动进度只通过 [scrollProgressProvider] 读取：标题颜色渐变引起的重组被限制在这条微型顶栏内，
+ * 外层 [MiuixAboutPage] 不再因滚动每像素重组（含 Scaffold / LazyColumn / AndroidView）。
+ *
+ * 注意：`SmallTopAppBar` 只接受 `title: String` + `titleColor: Color`，没有 composable title 槽位，
+ * 因此**不能**对整栏套 `graphicsLayer`（否则返回按钮会跟标题一起淡出）。
+ */
+@Composable
+private fun AboutSmallTopBar(
+    scrollProgressProvider: () -> Float,
+    backdrop: LayerBackdrop?,
+    scrollBehavior: ScrollBehavior,
+    showBackButton: Boolean,
+    supportingPane: Boolean,
+    onBack: () -> Unit,
+    onExpandNavigationRail: (() -> Unit)?,
+) {
+    // 0.35 → 1.0 之间标题由透明渐显；只在本微型组件内做组合期读取。
+    val titleColor = MiuixTheme.colorScheme.onSurface.copy(
+        alpha = ((scrollProgressProvider() - 0.35f) / 0.65f).coerceIn(0f, 1f),
+    )
+    // 是否收起到顶是离散布尔：只在跨越 0.999 时失效一次，不随像素失效。
+    // 用 rememberUpdatedState 持有最新 provider，避免密度变化重建进度的 State 后仍读旧引用。
+    val latestScrollProgress = rememberUpdatedState(scrollProgressProvider)
+    val collapsed by remember {
+        computedStateOf { latestScrollProgress.value() >= 0.999f }
+    }
+    val topBarContent: @Composable () -> Unit = {
+        top.yukonga.miuix.kmp.basic.SmallTopAppBar(
+            title = "关于",
+            scrollBehavior = scrollBehavior,
+            color = Color.Transparent,
+            titleColor = titleColor,
+            defaultWindowInsetsPadding = false,
+            centerObstructionStart = com.Badnng.moe.ui.miuix.LocalMiuixTopBarCenterObstructionStart.current,
+            navigationIcon = {
+                CompositionLocalProvider(
+                    LocalMiuixTopBarBackdrop provides backdrop,
+                    LocalMiuixTopBarCollapseProgress provides scrollProgressProvider,
+                ) {
+                    when {
+                        onExpandNavigationRail != null -> {
+                            MiuixNavigationRailExpandButton(onClick = onExpandNavigationRail)
+                        }
+                        showBackButton -> {
+                            LocalAppUi.current.topBarBackButton(onBack, supportingPane)
+                        }
+                    }
+                }
+            },
         )
+    }
+
+    if (!collapsed) {
+        // 首屏保持透明顶栏，让动态背景延伸到页面顶部。
+        MiuixTopBarButtonOverlay(content = topBarContent)
+    } else {
+        com.Badnng.moe.ui.miuix.MiuixBlurredBar(
+            backdrop = backdrop,
+            blurEnabled = backdrop != null,
+        ) {
+            MiuixTopBarButtonOverlay(content = topBarContent)
+        }
     }
 }
 
 // ═══════════════════════════════════════════
-//  MD3E 关于页面
+//  MD3E 关于页面（参考 MiuixAboutPage 信息架构与分组节奏，纯正 MD3 Expressive）
 // ═══════════════════════════════════════════
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eAboutPage(
     versionName: String,
@@ -982,8 +1013,8 @@ private fun Md3eAboutPage(
     onCheckUpdate: () -> Unit,
     performHaptic: () -> Unit,
     topPadding: androidx.compose.ui.unit.Dp,
-    scrollState: androidx.compose.foundation.ScrollState,
     onVersionTap: () -> Unit,
+    onNavigateToCredits: () -> Unit,
     onNavigateToSponsor: () -> Unit,
     onNavigateToBackup: () -> Unit,
     privacyAccepted: Boolean,
@@ -991,192 +1022,194 @@ private fun Md3eAboutPage(
     bottomPadding: androidx.compose.ui.unit.Dp = 0.dp,
     onExpandNavigationRail: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val coroutineScope = rememberCoroutineScope()
     val md3LogoColor = MaterialTheme.colorScheme.primary.toArgb()
+    val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val currentYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp)
-                .verticalScroll(scrollState)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-        Spacer(Modifier.height(topPadding))
-
-        // 图标
-        Surface(
-            modifier = Modifier
-                .size(86.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shadowElevation = 4.dp
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = { logoContext -> OobeCarvedLogoView(logoContext) },
-                    update = { logoView ->
-                        logoView.setBaseColor(md3LogoColor)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Text(text = "澎湃记", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-        Text(
-            text = "版本 $versionName ($versionCode)",
-            modifier = Modifier.clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onVersionTap,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Md3eSpacing.ScreenHorizontal,
+                top = topPadding + 16.dp,
+                end = Md3eSpacing.ScreenHorizontal,
+                bottom = navigationBarBottom + bottomPadding + 32.dp,
             ),
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-        )
+            verticalArrangement = Arrangement.spacedBy(Md3eSpacing.SectionGap),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            item(key = "hero") {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = Md3eSpacing.MaxContentWidth)
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Surface(
+                        modifier = Modifier.size(88.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            AndroidView(
+                                factory = { logoContext -> OobeCarvedLogoView(logoContext) },
+                                update = { logoView ->
+                                    logoView.setBaseColor(md3LogoColor)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
 
-        Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "澎湃记",
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "v$versionName ($versionCode)",
+                        modifier = Modifier
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                                onClick = onVersionTap,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-        // 检查更新按钮
-        if (networkUpdateEnabled) {
-            Button(
-                onClick = onCheckUpdate,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                enabled = !isChecking
-            ) {
-                if (isChecking) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+                    if (networkUpdateEnabled) {
+                        Spacer(Modifier.height(20.dp))
+                        Button(
+                            onClick = onCheckUpdate,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .widthIn(max = 360.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            enabled = !isChecking,
+                        ) {
+                            if (isChecking) {
+                                LoadingIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Default.SystemUpdate, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isChecking) "检查中..." else "检查更新")
+                        }
+                    }
                 }
-                Icon(Icons.Default.SystemUpdate, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (isChecking) "检查中..." else "检查更新")
             }
-        }
 
-        Spacer(Modifier.height(24.dp))
-
-        // 项目与许可证
-        PreferenceSection(title = "项目") {
-            SettingsGroup {
-                SettingsGroupItem(
-                    title = "项目地址",
-                    description = "GitHub · badnng/Hyper-pick-up-code",
-                    position = GroupPosition.First,
-                    onClick = {
-                        performHaptic()
-                        uriHandler.openUri("https://github.com/badnng/Hyper-pick-up-code")
+            item(key = "project") {
+                Box(modifier = Modifier.widthIn(max = Md3eSpacing.MaxContentWidth).fillMaxWidth()) {
+                    PreferenceSection(title = "项目") {
+                        SettingsGroup {
+                            SettingsGroupItem(
+                                title = "项目地址",
+                                description = "GitHub · badnng/Hyper-pick-up-code",
+                                position = GroupPosition.First,
+                                onClick = {
+                                    performHaptic()
+                                    uriHandler.openUri("https://github.com/badnng/Hyper-pick-up-code")
+                                },
+                            )
+                            SettingsGroupItem(
+                                title = "开源许可证",
+                                description = "GNU AGPL v3.0",
+                                position = GroupPosition.Middle,
+                                onClick = {
+                                    performHaptic()
+                                    uriHandler.openUri("https://github.com/badnng/Hyper-pick-up-code/blob/master/LICENSE")
+                                },
+                            )
+                            AboutBuildGitHashItem(performHaptic)
+                            SettingsGroupItem(
+                                title = "赞助",
+                                description = "支持项目持续更新",
+                                position = GroupPosition.Last,
+                                onClick = {
+                                    performHaptic()
+                                    onNavigateToSponsor()
+                                },
+                            )
+                        }
                     }
-                )
-                SettingsGroupItem(
-                    title = "开源许可证",
-                    description = "GNU AGPL v3.0",
-                    position = GroupPosition.Middle,
-                    onClick = {
-                        performHaptic()
-                        uriHandler.openUri("https://github.com/badnng/Hyper-pick-up-code/blob/master/LICENSE")
+                }
+            }
+
+            item(key = "data") {
+                Box(modifier = Modifier.widthIn(max = Md3eSpacing.MaxContentWidth).fillMaxWidth()) {
+                    PreferenceSection(title = "数据与日志") {
+                        SettingsGroup {
+                            SettingsGroupItem(
+                                title = "备份与恢复",
+                                description = "选择内容、预检并恢复应用数据",
+                                position = GroupPosition.First,
+                                onClick = {
+                                    performHaptic()
+                                    onNavigateToBackup()
+                                },
+                            )
+                            Md3eLogGroupItem(performHaptic = performHaptic)
+                        }
                     }
-                )
-                AboutBuildGitHashItem(performHaptic)
-                SettingsGroupItem(
-                    title = "赞助",
-                    description = "支持项目持续更新",
-                    position = GroupPosition.Last,
-                    onClick = {
-                        performHaptic()
-                        onNavigateToSponsor()
-                    },
-                )
+                }
             }
-        }
 
-        Spacer(Modifier.height(32.dp))
-
-        PreferenceSection(title = "数据") {
-            SettingsGroup {
-                SettingsGroupItem(
-                    title = "备份与恢复",
-                    description = "选择内容、预检并恢复应用数据",
-                    position = GroupPosition.Single,
-                    onClick = {
-                        performHaptic()
-                        onNavigateToBackup()
-                    },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(32.dp))
-
-        // 日志导出
-        Md3eLogSection(performHaptic = performHaptic)
-
-        Spacer(Modifier.height(32.dp))
-
-        // 致谢
-        val credits = listOf(
-            Triple("Jetpack Compose", "现代化声明式 UI 框架", "https://developer.android.com/jetpack/compose"),
-            Triple("Material Design 3", "Google 现代设计语言规范", "https://m3.material.io"),
-            Triple("ML Kit", "Google 强大的设备端机器学习 SDK", "https://developers.google.com/ml-kit"),
-            Triple("Shizuku", "利用系统 API 实现高级权限调用", "https://shizuku.rikka.app"),
-            Triple("ZXing", "高效的二维码生成与处理库", "https://github.com/zxing/zxing"),
-            Triple("Room", "官方高性能 SQLite 数据库封装", "https://developer.android.com/training/data-storage/room"),
-            Triple("Coil", "现代化的 Android 图片加载库", "https://coil-kt.github.io/coil/"),
-            Triple("Kyant Backdrop", "优雅的毛玻璃与层级模糊效果实现", "https://github.com/Kyant0/AndroidLiquidGlass"),
-            Triple("Paddle Lite", "使用深度识别算法在本地进行OCR识别", "https://www.paddlepaddle.org.cn/paddle/paddlelite"),
-            Triple("PaddleOCR", "提供 PP-OCRv6 Tiny 模型与 Android ONNX Runtime 部署实现", "https://github.com/PaddlePaddle/PaddleOCR"),
-            Triple("Miuix", "多平台UI/效果实现的UI设计库", "https://github.com/compose-miuix-ui/miuix/"),
-            Triple("HyperCeiler", "首次使用引导的视觉效果与动画参考", "https://github.com/ReChronoRain/HyperCeiler"),
-        )
-        PreferenceSection(title = "开源项目") {
-            credits.forEach { (name, description, url) ->
-                SettingsListItem(
-                    title = name,
-                    description = description,
-                    onClick = {
-                        performHaptic()
-                        uriHandler.openUri(url)
+            item(key = "credits_privacy") {
+                Box(modifier = Modifier.widthIn(max = Md3eSpacing.MaxContentWidth).fillMaxWidth()) {
+                    PreferenceSection(title = "致谢与协议") {
+                        SettingsGroup {
+                            SettingsGroupItem(
+                                title = "致谢",
+                                description = "开源项目与贡献者",
+                                position = GroupPosition.First,
+                                onClick = {
+                                    performHaptic()
+                                    onNavigateToCredits()
+                                },
+                            )
+                            SettingsGroupItem(
+                                title = "用户协议与隐私说明",
+                                description = if (privacyAccepted) {
+                                    "已同意，可查看或撤销"
+                                } else {
+                                    "未同意，点击查看"
+                                },
+                                position = GroupPosition.Last,
+                                onClick = {
+                                    performHaptic()
+                                    onShowPrivacyPolicy()
+                                },
+                            )
+                        }
                     }
+                }
+            }
+
+            item(key = "footer") {
+                Text(
+                    text = "Made with ❤️ by Badnng and Vibe Codding\n© $currentYear 澎湃记",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
-        }
-
-        Spacer(Modifier.height(32.dp))
-
-        PreferenceSection(title = "协议与政策") {
-            SettingsGroup {
-                SettingsGroupItem(
-                    title = "用户协议与隐私说明",
-                    description = if (privacyAccepted) {
-                        "已同意，可查看或撤销"
-                    } else {
-                        "未同意，点击查看"
-                    },
-                    position = GroupPosition.Single,
-                    onClick = {
-                        performHaptic()
-                        onShowPrivacyPolicy()
-                    },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(64.dp))
-
-        val currentYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
-        Text(
-            text = "Made with ❤️ by Badnng and Vibe Codding\n© $currentYear 澎湃记",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            textAlign = TextAlign.Center,
-            lineHeight = 20.sp
-        )
-            Spacer(Modifier.height(32.dp + bottomPadding))
         }
 
         onExpandNavigationRail?.let { onExpand ->
@@ -1247,7 +1280,7 @@ private fun MiuixAboutLogSection(performHaptic: () -> Unit) {
 // ═══════════════════════════════════════════
 
 @Composable
-private fun Md3eLogSection(performHaptic: () -> Unit) {
+private fun Md3eLogGroupItem(performHaptic: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var pendingLogData by remember { mutableStateOf<ByteArray?>(null) }
@@ -1271,28 +1304,27 @@ private fun Md3eLogSection(performHaptic: () -> Unit) {
         }
     }
 
-    PreferenceSection(title = "日志") {
-        SettingsListItem(
-            title = "导出当天日志",
-            description = "将今天的四类日志导出为 ZIP 文件",
-            onClick = {
-                performHaptic()
-                coroutineScope.launch {
-                    val files = AppLogger.getTodayLogFiles(context)
-                    if (files.isEmpty()) {
-                        android.widget.Toast.makeText(context, "今天暂无日志记录", android.widget.Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-                    val zipBytes = createLogZip(files)
-                    if (zipBytes != null) {
-                        pendingLogData = zipBytes
-                        val fileName = "com.Badnng.moe-Log-${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())}.zip"
-                        createLogLauncher.launch(fileName)
-                    }
+    SettingsGroupItem(
+        title = "导出当天日志",
+        description = "将今天的四类日志导出为 ZIP 文件",
+        position = GroupPosition.Last,
+        onClick = {
+            performHaptic()
+            coroutineScope.launch {
+                val files = AppLogger.getTodayLogFiles(context)
+                if (files.isEmpty()) {
+                    android.widget.Toast.makeText(context, "今天暂无日志记录", android.widget.Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val zipBytes = createLogZip(files)
+                if (zipBytes != null) {
+                    pendingLogData = zipBytes
+                    val fileName = "com.Badnng.moe-Log-${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())}.zip"
+                    createLogLauncher.launch(fileName)
                 }
             }
-        )
-    }
+        },
+    )
 }
 
 private suspend fun createLogZip(files: List<java.io.File>): ByteArray? {
@@ -1321,73 +1353,164 @@ private suspend fun createLogZip(files: List<java.io.File>): ByteArray? {
 //  致谢页面
 // ═══════════════════════════════════════════
 
+private data class CreditEntry(
+    val name: String,
+    val description: String,
+    val url: String,
+)
+
+private data class CreditCategory(
+    val title: String,
+    val entries: List<CreditEntry>,
+)
+
 @Composable
-fun CreditsSettingsContent(performHaptic: () -> Unit, topPadding: androidx.compose.ui.unit.Dp = 0.dp, scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState()) {
+fun CreditsSettingsContent(
+    performHaptic: () -> Unit,
+    topPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState(),
+) {
     val uriHandler = LocalUriHandler.current
     val isMiuix = rememberMiuixStyle()
 
-    val credits = listOf(
-        Triple("Jetpack Compose", "现代化声明式 UI 框架", "https://developer.android.com/jetpack/compose"),
-        Triple("Material Design 3", "Google 现代设计语言规范", "https://m3.material.io"),
-        Triple("ML Kit", "Google 强大的设备端机器学习 SDK", "https://developers.google.com/ml-kit"),
-        Triple("Shizuku", "利用系统 API 实现高级权限调用", "https://shizuku.rikka.app"),
-        Triple("ZXing", "高效的二维码生成与处理库", "https://github.com/zxing/zxing"),
-        Triple("Room", "官方高性能 SQLite 数据库封装", "https://developer.android.com/training/data-storage/room"),
-        Triple("Coil", "现代化的 Android 图片加载库", "https://coil-kt.github.io/coil/"),
-        Triple("Kyant Backdrop", "优雅的毛玻璃与层级模糊效果实现", "https://github.com/Kyant0/AndroidLiquidGlass"),
-        Triple("Paddle Lite", "使用深度识别算法在本地进行OCR识别", "https://www.paddlepaddle.org.cn/paddle/paddlelite"),
-        Triple("PaddleOCR", "提供 PP-OCRv6 Tiny 模型与 Android ONNX Runtime 部署实现", "https://github.com/PaddlePaddle/PaddleOCR"),
-        Triple("Miuix", "多平台UI/效果实现的UI设计库", "https://github.com/compose-miuix-ui/miuix/"),
-        Triple("HyperCeiler", "首次使用引导的视觉效果与动画参考", "https://github.com/ReChronoRain/HyperCeiler"),
-    )
+    val creditCategories = remember {
+        listOf(
+            CreditCategory(
+                title = "界面与视觉参考",
+                entries = listOf(
+                    CreditEntry("Miuix", "多平台 UI 与玻璃、模糊视觉效果组件库", "https://github.com/compose-miuix-ui/miuix/"),
+                    CreditEntry("Melox", "存储空间 3D 圆柱统计图设计与交互参考", "https://github.com/Inefy-03/Melox"),
+                    CreditEntry("HyperCeiler", "首次使用引导的视觉效果与动画参考", "https://github.com/ReChronoRain/HyperCeiler"),
+                    CreditEntry("Kyant Backdrop", "优雅的毛玻璃与层级模糊效果实现", "https://github.com/Kyant0/AndroidLiquidGlass"),
+                    CreditEntry("Jetpack Compose", "现代化声明式 UI 框架", "https://developer.android.com/jetpack/compose"),
+                    CreditEntry("Material Design 3", "Google 现代设计语言规范", "https://m3.material.io"),
+                ),
+            ),
+            CreditCategory(
+                title = "识别与图像处理",
+                entries = listOf(
+                    CreditEntry("PaddleOCR", "提供 PP-OCRv6 Tiny 模型与 Android ONNX Runtime 部署实现", "https://github.com/PaddlePaddle/PaddleOCR"),
+                    CreditEntry("Paddle Lite", "本地端侧深度学习 OCR 推理框架", "https://www.paddlepaddle.org.cn/paddle/paddlelite"),
+                    CreditEntry("ML Kit", "Google 设备端机器学习 SDK", "https://developers.google.com/ml-kit"),
+                    CreditEntry("ZXing", "高效的二维码生成与解析库", "https://github.com/zxing/zxing"),
+                    CreditEntry("Coil", "现代化的 Android 图片加载库", "https://coil-kt.github.io/coil/"),
+                ),
+            ),
+            CreditCategory(
+                title = "数据与系统能力",
+                entries = listOf(
+                    CreditEntry("Room", "官方高性能 SQLite 数据库封装", "https://developer.android.com/training/data-storage/room"),
+                    CreditEntry("Shizuku", "利用系统 API 实现高级权限调用", "https://shizuku.rikka.app"),
+                ),
+            ),
+        )
+    }
 
     if (isMiuix) {
-        val creditsSection: @Composable () -> Unit = {
-            Card(
-                modifier = Modifier.padding(horizontal = 12.dp).padding(top = 12.dp).padding(bottom = 12.dp).miuixReadableCardShadow(),
-                colors = CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer)
-            ) {
-                credits.forEach { (name, _, url) ->
-                    ArrowPreference(
-                        title = name,
-                        onClick = {
-                            performHaptic()
-                            uriHandler.openUri(url)
+        val sections: List<@Composable () -> Unit> = buildList {
+            creditCategories.forEachIndexed { catIndex, category ->
+                add {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (catIndex == 0) 8.dp else 14.dp),
+                    ) {
+                        MiuixText(
+                            text = category.title,
+                            modifier = Modifier.padding(start = 28.dp, bottom = 6.dp),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .miuixReadableCardShadow(),
+                            colors = CardDefaults.defaultColors(MiuixTheme.colorScheme.surfaceContainer),
+                        ) {
+                            category.entries.forEach { entry ->
+                                ArrowPreference(
+                                    title = entry.name,
+                                    summary = entry.description,
+                                    onClick = {
+                                        performHaptic()
+                                        uriHandler.openUri(entry.url)
+                                    },
+                                )
+                            }
                         }
-                    )
+                    }
                 }
+            }
+            add {
+                MiuixText(
+                    text = "感谢以上开源项目与社区作者的启发与支持",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         MiuixSettingsLazyColumn(
-            sections = listOf(creditsSection),
+            sections = sections,
             contentPadding = PaddingValues(
                 top = topPadding,
-                bottom = 32.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
         )
     } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp)
-                .verticalScroll(scrollState)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Md3eSpacing.ScreenHorizontal,
+                top = topPadding + 12.dp,
+                end = Md3eSpacing.ScreenHorizontal,
+                bottom = navigationBarBottom + 32.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(topPadding))
-            PreferenceSection(title = "开源项目") {
-                credits.forEach { (name, description, url) ->
-                    SettingsListItem(
-                        title = name,
-                        description = description,
-                        onClick = {
-                            performHaptic()
-                            uriHandler.openUri(url)
+            creditCategories.forEach { category ->
+                item(key = "credits_${category.title}") {
+                    Box(modifier = Modifier.widthIn(max = Md3eSpacing.MaxContentWidth).fillMaxWidth()) {
+                        PreferenceSection(title = category.title) {
+                            SettingsGroup {
+                                category.entries.forEachIndexed { index, entry ->
+                                    val position = when {
+                                        category.entries.size == 1 -> GroupPosition.Single
+                                        index == 0 -> GroupPosition.First
+                                        index == category.entries.lastIndex -> GroupPosition.Last
+                                        else -> GroupPosition.Middle
+                                    }
+                                    SettingsGroupItem(
+                                        title = entry.name,
+                                        description = entry.description,
+                                        position = position,
+                                        onClick = {
+                                            performHaptic()
+                                            uriHandler.openUri(entry.url)
+                                        },
+                                    )
+                                }
+                            }
                         }
-                    )
+                    }
                 }
             }
-            Spacer(Modifier.height(32.dp))
+            item(key = "credits_footer") {
+                Text(
+                    text = "感谢以上开源项目与社区作者的启发与支持",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
     }
 }

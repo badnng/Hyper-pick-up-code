@@ -41,7 +41,7 @@ import java.nio.FloatBuffer
  * NPU 路径的三点特殊性:
  * 1. QNN HTP **不支持动态 shape**,必须使用固定 shape 的模型。澎湃记走的是
  *    **ctx-only** 路线:直接加载**已经离线编译好的 EPContext 模型**
- *    (`models/npu/ctx/<arch>/det_ctx.onnx`),端侧不做任何图编译。
+ *    （同一 HTP 架构共用）,端侧不做任何图编译。
  * 2. 因为不做端侧编译,APK 里**不需要** `libQnnHtpPrepare.so`(省 79.81 MB);
  *    代价是 det 模型必须由分发端提供预编译 ctx。
  * 3. 会话建立后通过 [detFixedInputShape] / [recFixedInputShape] 把模型固化的尺寸
@@ -259,7 +259,7 @@ class ORTSessionManager(
                 recModel = recAssetPath,
                 capability = capability,
                 useContextCache = false,
-                note = "NPU 未启用:缺少预编译的 det NPU 模型(models/npu/ctx/$arch/det_ctx.onnx)",
+                note = "NPU 未启用:缺少本机预编译的 NPU 检测模型",
             )
         }
         if (recWantsHtp && rawRec == null) {
@@ -396,7 +396,8 @@ class ORTSessionManager(
         //    外载那份根本不会被用到,表现为"明明下载了却仍然回落 CPU"。
         //  - 传统内置 → 传裸文件名,由 Android 链接器在应用库目录内解析。
         providerOptions["backend_path"] = NpuLibLoader.backendPath(appContext, arch ?: 0)
-        arch?.let { providerOptions["htp_arch"] = it.toString() }
+        // 此版本 ORT 的 htp_arch 选项最高支持 V81。V85 由本机 QNN 运行库识别。
+        arch?.takeUnless { it == NpuSupport.HTP_V85 }?.let { providerOptions["htp_arch"] = it.toString() }
         providerOptions["htp_performance_mode"] = npu.performanceMode
         providerOptions["enable_htp_fp16_precision"] = if (npu.enableFp16Precision) "1" else "0"
         providerOptions["htp_graph_finalization_optimization_mode"] =
@@ -422,7 +423,7 @@ class ORTSessionManager(
             // libQnnHtpPrepare.so)下,一旦走到端侧编译分支必然失败并回落 CPU。
             //
             // 文件名固定为 `<model>_ctx.onnx`(不带指纹,见 NpuSupport.installedCtxPath),
-            // ctx 与 HTP 架构强绑定(v75 的不能用在 v73 上),所以路径里必须带 arch。
+            // ctx 按本机 HTP 架构加载。
             val installedCtx = NpuSupport.installedCtxPath(appContext, arch ?: 0, tag, shapeKey)
             if (installedCtx != null) {
                 Log.i(

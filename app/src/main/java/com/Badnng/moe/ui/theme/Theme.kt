@@ -4,10 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -19,8 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.navigationevent.NavigationEventDispatcher
@@ -28,20 +33,57 @@ import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.OnBackInvokedDefaultInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.Badnng.moe.helper.BrandIconResolver
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.LocalIsMiuixUi
+import com.Badnng.moe.ui.component.LocalBrandIconRevision
 import com.Badnng.moe.ui.md3eAppUi
 import com.Badnng.moe.ui.miuixAppUi
 import com.Badnng.moe.ui.oobe.uiStyleSwitchTransform
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ThemeController
+import com.Badnng.moe.ui.miuix.ProvideNormalizedDisplayCutoutInsets
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 
 private const val MIUIX_UI_STYLE = "miuix"
 private const val MD3E_UI_STYLE = "md3e"
 internal const val MD3E_MONET_ENABLED_KEY = "monet_enabled"
 internal const val MIUIX_MONET_ENABLED_KEY = "miuix_monet_enabled"
+
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+enum class Md3eWindowWidthClass {
+    Compact,
+    Medium,
+    Expanded,
+}
+
+@Composable
+fun rememberMd3eWindowWidthClass(): Md3eWindowWidthClass {
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    return when {
+        widthDp >= 840 -> Md3eWindowWidthClass.Expanded
+        widthDp >= 600 -> Md3eWindowWidthClass.Medium
+        else -> Md3eWindowWidthClass.Compact
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> rememberExpressiveSpatialSpec(fast: Boolean = false): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val scheme = MaterialTheme.motionScheme
+    return if (fast) scheme.fastSpatialSpec() else scheme.defaultSpatialSpec()
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> rememberExpressiveEffectsSpec(fast: Boolean = false): FiniteAnimationSpec<T> {
+    if (LocalReducedMotion.current) return snap()
+    val scheme = MaterialTheme.motionScheme
+    return if (fast) scheme.fastEffectsSpec() else scheme.defaultEffectsSpec()
+}
 
 private data class UiStyleScene(
     val style: String,
@@ -60,6 +102,18 @@ fun 澎湃记Theme(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val brandIconRevision by BrandIconResolver.iconRevision.collectAsStateWithLifecycle()
+    val reducedMotion = remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system")) }
     var md3eMonetEnabled by remember {
@@ -113,46 +167,58 @@ fun 澎湃记Theme(
     }
 
     // ─── Miuix Key Color 预设（提前定义，供 Material3 和 Miuix 共用）───
-    val miuixKeyColorPresets = listOf(
-        null,  // 默认（使用 seedColorInt）
-        Color(0xFF1976D2),  // 蓝色
-        Color(0xFF7B1FA2),  // 紫色
-        Color(0xFFD32F2F),  // 红色
-        Color(0xFFFF6F00),  // 橙色
-        Color(0xFF388E3C),  // 绿色
-        Color(0xFF00838F),  // 青色
-    )
-    val miuixKeyColor = if (miuixMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        null  // Monet 模式下不使用自定义 key color
-    } else if (keyColorIndex > 0 && keyColorIndex < miuixKeyColorPresets.size) {
-        miuixKeyColorPresets[keyColorIndex]
-    } else {
-        Color(seedColorInt)
-    }
+    val selectedMiuixKeyColor = MiuixKeyColorPresets.getOrNull(keyColorIndex)
+    val miuixKeyColor = if (miuixMonetEnabled) selectedMiuixKeyColor else null
 
-    val md3eDynamicColorScheme = if (
-        md3eMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    ) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        null
+    // ─── 双套 ColorScheme：MD3E 与 Miuix 共享同一次 Monet 取色 ───
+    // 冷启动路径上 dynamic*ColorScheme() 与 seedToColorScheme() 都不便宜，而这两套主题原先会
+    // 各自调用一次 Monet（两套都开时算两遍）。这里按真正影响结果的输入 remember：
+    // 共享的 dynamic scheme 只算一次，两套 ColorScheme 各自从它派生，不再随任意重组重算。
+    val monetSchemeInUse = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        (md3eMonetEnabled || (miuixMonetEnabled && selectedMiuixKeyColor == null))
+    val sharedDynamicColorScheme = remember(context, darkTheme, monetSchemeInUse) {
+        if (monetSchemeInUse) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            null
+        }
     }
-    val miuixDynamicColorScheme = if (
-        miuixMonetEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val md3eColorScheme = remember(
+        sharedDynamicColorScheme,
+        md3eMonetEnabled,
+        seedColorInt,
+        darkTheme,
+        amoledPureBlack,
     ) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        null
+        val dynamicColorScheme = if (md3eMonetEnabled) sharedDynamicColorScheme else null
+        (dynamicColorScheme ?: ColorGenerator.seedToColorScheme(
+            seedColor = seedColorInt,
+            isDark = darkTheme,
+        )).withAmoledPureBlack(darkTheme && amoledPureBlack)
     }
-    val md3eColorScheme = (md3eDynamicColorScheme ?: ColorGenerator.seedToColorScheme(
-        seedColor = seedColorInt,
-        isDark = darkTheme,
-    )).withAmoledPureBlack(darkTheme && amoledPureBlack)
-    val miuixMaterialSeed = miuixKeyColor?.toArgb() ?: seedColorInt
-    val miuixMaterialColorScheme = (miuixDynamicColorScheme ?: ColorGenerator.seedToColorScheme(
-        seedColor = miuixMaterialSeed,
-        isDark = darkTheme,
-    )).withAmoledPureBlack(darkTheme && amoledPureBlack)
+    val miuixMaterialSeed = if (miuixMonetEnabled && selectedMiuixKeyColor != null) {
+        selectedMiuixKeyColor.toArgb()
+    } else {
+        MiuixThemePreviewColors.DefaultMiuixSeed.toArgb()
+    }
+    val miuixMaterialColorScheme = remember(
+        sharedDynamicColorScheme,
+        miuixMonetEnabled,
+        selectedMiuixKeyColor,
+        miuixMaterialSeed,
+        darkTheme,
+        amoledPureBlack,
+    ) {
+        val dynamicColorScheme = if (miuixMonetEnabled && selectedMiuixKeyColor == null) {
+            sharedDynamicColorScheme
+        } else {
+            null
+        }
+        (dynamicColorScheme ?: ColorGenerator.seedToColorScheme(
+            seedColor = miuixMaterialSeed,
+            isDark = darkTheme,
+        )).withAmoledPureBlack(darkTheme && amoledPureBlack)
+    }
 
     // ─── Miuix ThemeController ───
     val miuixColorSchemeMode = when {
@@ -195,39 +261,43 @@ fun 澎湃记Theme(
         md3eColorScheme.background
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (transparentBackground) {
-                    Modifier
-                } else {
-                    Modifier.background(transitionBackground)
-                },
-            ),
+    CompositionLocalProvider(
+        LocalReducedMotion provides reducedMotion,
+        LocalBrandIconRevision provides brandIconRevision,
     ) {
-        styleTransition.AnimatedContent(
+        Box(
             modifier = Modifier
-                .fillMaxSize(),
-            transitionSpec = {
-                uiStyleSwitchTransform() using SizeTransform(clip = false)
-            },
-        ) { scene ->
-            key(scene.generation) {
-                AppUiStyleTheme(
-                    isMiuix = scene.isMiuix,
-                    materialColorScheme = if (scene.isMiuix) {
-                        miuixMaterialColorScheme
+                .fillMaxSize()
+                .then(
+                    if (transparentBackground) {
+                        Modifier
                     } else {
-                        md3eColorScheme
+                        Modifier.background(transitionBackground)
                     },
-                    miuixController = miuixController,
-                    predictiveBackEnabled = predictiveBackEnabled,
-                    content = content,
-                )
+                ),
+        ) {
+            styleTransition.AnimatedContent(
+                modifier = Modifier
+                    .fillMaxSize(),
+                transitionSpec = {
+                    uiStyleSwitchTransform() using SizeTransform(clip = false)
+                },
+            ) { scene ->
+                key(scene.generation) {
+                    AppUiStyleTheme(
+                        isMiuix = scene.isMiuix,
+                        materialColorScheme = if (scene.isMiuix) {
+                            miuixMaterialColorScheme
+                        } else {
+                            md3eColorScheme
+                        },
+                        miuixController = miuixController,
+                        predictiveBackEnabled = predictiveBackEnabled,
+                        content = content,
+                    )
+                }
             }
         }
-
     }
 }
 
@@ -236,7 +306,7 @@ private fun ColorScheme.withAmoledPureBlack(enabled: Boolean): ColorScheme =
         copy(
             background = Color.Black,
             surface = Color.Black,
-            surfaceVariant = Color.Black,
+            surfaceContainerLowest = Color.Black,
         )
     } else {
         this
@@ -257,27 +327,28 @@ private fun AppUiStyleTheme(
         LocalIsMiuixUi provides isMiuix,
     ) {
         if (isMiuix) {
-            MiuixTheme(controller = miuixController) {
-                MaterialExpressiveTheme(
-                    colorScheme = materialColorScheme,
-                    typography = Typography,
-                ) {
-                    val indicationColor = MiuixTheme.colorScheme.onBackground
-                    val miuixIndication = remember(indicationColor) {
-                        MiuixIndication(color = indicationColor)
-                    }
-                    CompositionLocalProvider(LocalIndication provides miuixIndication) {
-                        AppBackGestureHost(
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            content = content,
-                        )
+            ProvideNormalizedDisplayCutoutInsets {
+                MiuixTheme(controller = miuixController) {
+                    MaterialExpressiveTheme(
+                        colorScheme = materialColorScheme,
+                        typography = Typography,
+                    ) {
+                        val indicationColor = MiuixTheme.colorScheme.onBackground
+                        val miuixIndication = remember(indicationColor) {
+                            MiuixIndication(color = indicationColor)
+                        }
+                        CompositionLocalProvider(LocalIndication provides miuixIndication) {
+                            AppBackGestureHost(
+                                predictiveBackEnabled = predictiveBackEnabled,
+                                content = content,
+                            )
+                        }
                     }
                 }
             }
         } else {
             MaterialExpressiveTheme(
                 colorScheme = materialColorScheme,
-                typography = Typography,
             ) {
                 AppBackGestureHost(
                     predictiveBackEnabled = predictiveBackEnabled,
@@ -320,7 +391,7 @@ private class NonPredictiveOnBackInvokedInput(
 }
 
 /**
- * 为所有 Miuix 内容提供 0.9.4-rc01 所需的导航事件 owner 和 Android 返回输入。
+ * 为所有 Miuix 内容提供 0.9.5-rc01 所需的导航事件 owner 和 Android 返回输入。
  * 独立 Activity（例如 OOBE）也必须使用该宿主，否则 Miuix Popup/Dialog 在打开时
  * 无法找到 NavigationEventDispatcher。
  */
@@ -343,7 +414,7 @@ internal fun MiuixNavigationEventHost(
         }
     }
 
-    // miuix-nav 0.9.4 and Miuix popup components use NavigationEventDispatcher
+    // miuix-nav 0.9.5 and Miuix popup components use NavigationEventDispatcher
     // for both hardware back and predictive back. The root owner must also own
     // an Android input, otherwise NavDisplay entries and popup handlers have no
     // event source and MiuixPopupHost throws when a dropdown is opened.

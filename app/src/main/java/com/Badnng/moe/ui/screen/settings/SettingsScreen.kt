@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,16 +22,24 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -44,13 +51,23 @@ import com.Badnng.moe.ui.component.GroupPosition
 import com.Badnng.moe.ui.component.Md3eNavigationRailExpandButton
 import com.Badnng.moe.ui.component.SettingsGroup
 import com.Badnng.moe.ui.component.SettingsGroupItem
+import com.Badnng.moe.ui.miuix.rememberMiuixBlurAllowed
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.ui.theme.Md3eShapes
+import com.Badnng.moe.ui.theme.Md3eSpacing
+import com.Badnng.moe.ui.theme.Md3eWindowWidthClass
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
+import com.Badnng.moe.ui.theme.rememberMd3eWindowWidthClass
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import com.Badnng.moe.ui.miuix.vector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
@@ -74,7 +91,6 @@ fun SettingsScreen(
 ) {
     var pageStack by remember(rootPage) { mutableStateOf(listOf<SettingsPage>()) }
     val currentPage = pageStack.lastOrNull() ?: rootPage
-    var previousPage by remember(rootPage) { mutableStateOf(rootPage) }
     var isGoingBack by remember { mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -87,7 +103,8 @@ fun SettingsScreen(
         mutableStateOf(prefs.getBoolean("predictive_back_enabled", true))
     }
     val isMiuix = rememberMiuixStyle()
-    val motionScheme = MaterialTheme.motionScheme
+    val spatialOffsetSpec = rememberExpressiveSpatialSpec<IntOffset>()
+    val effectsFloatSpec = rememberExpressiveEffectsSpec<Float>()
 
     val performHaptic = {
         if (prefs.getBoolean("haptic_enabled", true)) {
@@ -113,9 +130,8 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(currentPage) {
+    SideEffect(currentPage) {
         onSubPageStatusChange(pageStack.isNotEmpty())
-        if (pageStack.isNotEmpty()) previousPage = currentPage
     }
 
     DisposableEffect(prefs) {
@@ -152,12 +168,13 @@ fun SettingsScreen(
         navigateBack()
     }
 
-    val currentScale = if (isPredictiveBackInProgress) 1f - (backProgress * 0.08f) else 1f
-    val currentTranslationX = if (isPredictiveBackInProgress) {
-        val multiplier = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-        backProgress * 100f * multiplier
-    } else 0f
-    val currentCornerRadius = if (isPredictiveBackInProgress) (backProgress * 32).dp else 0.dp
+    val backProgressProvider: () -> Float = { backProgress }
+    val backSwipeEdgeProvider: () -> Int = { backSwipeEdge }
+    val predictiveBorderColor = if (isMiuix) {
+        MiuixTheme.colorScheme.outline
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (rootPage == SettingsPage.About) {
@@ -184,31 +201,54 @@ fun SettingsScreen(
         AnimatedVisibility(
             visible = pageStack.isNotEmpty(),
             enter = slideInHorizontally(
-                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                animationSpec = spatialOffsetSpec,
             ) { it } + fadeIn(
-                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                animationSpec = effectsFloatSpec,
             ),
             exit = slideOutHorizontally(
-                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                animationSpec = spatialOffsetSpec,
             ) { it } + fadeOut(
-                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                animationSpec = effectsFloatSpec,
             ),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = currentScale
-                        scaleY = currentScale
-                        translationX = currentTranslationX
-                        shape = RoundedCornerShape(currentCornerRadius)
+                        val progress = backProgressProvider()
+                        val scale = if (isPredictiveBackInProgress) 1f - progress * 0.08f else 1f
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = if (isPredictiveBackInProgress) {
+                            val multiplier = if (backSwipeEdgeProvider() == BackEventCompat.EDGE_LEFT) 1f else -1f
+                            progress * 100f * multiplier
+                        } else {
+                            0f
+                        }
+                        shape = RoundedCornerShape(
+                            (if (isPredictiveBackInProgress) progress * 32f else 0f).dp,
+                        )
                         clip = true
                     }
-                    .border(
-                        width = if (isPredictiveBackInProgress) 1.dp else 0.dp,
-                        color = if (isMiuix) MiuixTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant.copy(alpha = backProgress),
-                        shape = RoundedCornerShape(currentCornerRadius)
-                    )
+                    .drawWithContent {
+                        drawContent()
+                        if (isPredictiveBackInProgress) {
+                            val progress = backProgressProvider()
+                            val strokeWidth = 1.dp.toPx()
+                            val radius = (progress * 32).dp.toPx()
+                            drawRoundRect(
+                                color = predictiveBorderColor.copy(
+                                    alpha = if (isMiuix) 1f else progress,
+                                ),
+                                topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                                size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                                cornerRadius = CornerRadius(
+                                    (radius - strokeWidth / 2f).coerceAtLeast(0f),
+                                ),
+                                style = Stroke(strokeWidth),
+                            )
+                        }
+                    }
                     .background(if (isMiuix) MiuixTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
             ) {
                 // 嵌套页面切换用 AnimatedContent
@@ -217,23 +257,23 @@ fun SettingsScreen(
                     transitionSpec = {
                         if (isGoingBack) {
                             slideInHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { -it } + fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             ) togetherWith slideOutHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { it } + fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             )
                         } else {
                             slideInHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { it } + fadeIn(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             ) togetherWith slideOutHorizontally(
-                                animationSpec = motionScheme.defaultSpatialSpec<IntOffset>(),
+                                animationSpec = spatialOffsetSpec,
                             ) { -it } + fadeOut(
-                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                                animationSpec = effectsFloatSpec,
                             )
                         }
                     },
@@ -270,7 +310,7 @@ fun SettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MainSettingsList(
     onNavigate: (SettingsPage) -> Unit,
@@ -280,7 +320,12 @@ fun MainSettingsList(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
-    val isLargeScreen = LocalConfiguration.current.screenWidthDp >= 700
+    val md3eWidthClass = rememberMd3eWindowWidthClass()
+    val isLargeScreen = if (isMiuix) {
+        LocalConfiguration.current.screenWidthDp >= 700
+    } else {
+        md3eWidthClass != Md3eWindowWidthClass.Compact
+    }
     val performHaptic = {
         if (prefs.getBoolean("haptic_enabled", true)) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -291,8 +336,8 @@ fun MainSettingsList(
         // Miuix 模式：参考 Miuix 示例应用的布局
         LazyColumn(
             modifier = Modifier.fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
-            contentPadding = PaddingValues(bottom = 100.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding())
+                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)),
+            contentPadding = PaddingValues(bottom = 100.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
         ) {
             item {
                 SmallTitle(text = "设置")
@@ -337,78 +382,93 @@ fun MainSettingsList(
             )
         }
 
-        Column(
+        val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(64.dp)
-                    .padding(
-                        start = if (onExpandNavigationRail != null) 8.dp else 24.dp,
-                        end = 24.dp,
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    onExpandNavigationRail?.let { onExpand ->
-                        Md3eNavigationRailExpandButton(onClick = onExpand)
-                        Spacer(modifier = Modifier.width(4.dp))
+                .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                val topBarBackgroundColor = MaterialTheme.colorScheme.background
+                val topBarScrolledColor = MaterialTheme.colorScheme.surfaceContainer
+                Surface(
+                    color = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            val fraction = topBarScrollBehavior.state.overlappedFraction
+                                .coerceIn(0f, 1f)
+                            drawRect(
+                                androidx.compose.ui.graphics.lerp(
+                                    topBarBackgroundColor,
+                                    topBarScrolledColor,
+                                    fraction,
+                                ),
+                            )
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MediumFlexibleTopAppBar(
+                            modifier = Modifier
+                                .widthIn(max = Md3eSpacing.MaxContentWidth)
+                                .fillMaxWidth(),
+                            title = {
+                                Text(
+                                    text = "设置",
+                                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                                )
+                            },
+                            navigationIcon = {
+                                onExpandNavigationRail?.let { onExpand ->
+                                    Md3eNavigationRailExpandButton(onClick = onExpand)
+                                }
+                            },
+                            scrollBehavior = topBarScrollBehavior,
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent,
+                            ),
+                        )
                     }
-                    Text(
-                        text = "设置",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
-            }
-
+            },
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 20.dp,
-                    top = 8.dp,
-                    end = 20.dp,
-                    bottom = if (isLargeScreen) 32.dp else 120.dp,
+                    start = Md3eSpacing.ScreenHorizontal,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = Md3eSpacing.ScreenHorizontal,
+                    bottom = navigationBarBottom + if (isLargeScreen) 32.dp else 112.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(Md3eSpacing.SectionGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 items(sections, key = { it.title }) { section ->
                     Column(
                         modifier = Modifier
-                            .widthIn(max = 760.dp)
+                            .widthIn(max = Md3eSpacing.MaxContentWidth)
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = section.title,
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(Md3eSpacing.GroupItemGap),
                         ) {
                             section.items.forEachIndexed { index, entry ->
-                                val itemShape = when {
-                                    section.items.size == 1 -> RoundedCornerShape(15.dp)
-                                    index == 0 -> RoundedCornerShape(
-                                        topStart = 15.dp,
-                                        topEnd = 15.dp,
-                                    )
-                                    index == section.items.lastIndex -> RoundedCornerShape(
-                                        bottomStart = 15.dp,
-                                        bottomEnd = 15.dp,
-                                    )
-                                    else -> RoundedCornerShape(0.dp)
-                                }
+                                val itemShape = Md3eShapes.segmentedIndexShape(index, section.items.size)
                                 Md3eSettingsHomeItem(
                                     entry = entry,
                                     shape = itemShape,
@@ -468,13 +528,13 @@ private fun Md3eSettingsHomeItem(
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
             ) {
                 Box(
                     modifier = Modifier.size(46.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(entry.icon, contentDescription = null, modifier = Modifier.size(23.dp))
+                    Icon(entry.icon, contentDescription = null, modifier = Modifier.size(24.dp))
                 }
             }
         },
@@ -482,11 +542,11 @@ private fun Md3eSettingsHomeItem(
             Icon(
                 Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
         colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         modifier = Modifier
             .clip(shape)
@@ -506,7 +566,7 @@ private fun requestAddTile(context: Context) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SubPage(
     title: String,
@@ -521,74 +581,129 @@ fun SubPage(
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val appUi = LocalAppUi.current
     var showSystemApps by remember(page) { mutableStateOf(false) }
+    var notificationAppsSearchExpanded by rememberSaveable(page) { mutableStateOf(false) }
+    val notificationAppsState = if (page == SettingsPage.NotificationApps) {
+        rememberNotificationAppsState(showSystemApps = showSystemApps, performHaptic = performHaptic)
+    } else {
+        null
+    }
 
     if (isMiuix) {
         // Miuix 模式：使用 Miuix Scaffold + TopAppBar（自动处理大标题滚动动画）
         val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
-        top.yukonga.miuix.kmp.basic.Scaffold(
-            topBar = {
-                top.yukonga.miuix.kmp.basic.TopAppBar(
-                    title = title,
-                    scrollBehavior = miuixScrollBehavior,
-                    color = MiuixTheme.colorScheme.surface,
-                    navigationIcon = {
-                        MiuixIconButton(onClick = onBack) {
-                            MiuixIcon(MiuixIcons.Regular.Back, "返回")
-                        }
-                    },
-                    actions = {
-                        if (page == SettingsPage.NotificationApps) {
-                            appUi.notificationAppsTopBarAction(
-                                showSystemApps,
-                                { showSystemApps = it },
-                                performHaptic
-                            )
-                        }
-                    }
-                )
-            }
-        ) { innerPadding ->
-            val scrollState = rememberScrollState()
-            Box(
+        val blurEnabled = rememberMiuixBlurAllowed()
+        val searchBarAlpha = rememberGlassSearchBarAlpha(expanded = notificationAppsSearchExpanded)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.surface),
+        ) {
+            top.yukonga.miuix.kmp.basic.Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MiuixTheme.colorScheme.surface)
-                    .padding(innerPadding)
-            ) {
-                when (page) {
-                    SettingsPage.Screenshot -> ScreenshotSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Recognition -> RecognitionSettingsContent(
-                        performHaptic,
-                        0.dp,
-                        scrollState,
-                        onNavigateToPromptEditor = { onNavigate(SettingsPage.CustomPrompt) },
+                    .then(
+                        if (page == SettingsPage.NotificationApps) {
+                            Modifier
+                                .graphicsLayer { alpha = searchBarAlpha.value }
+                                .then(
+                                    if (notificationAppsSearchExpanded) {
+                                        Modifier.clearAndSetSemantics { }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                        } else {
+                            Modifier
+                        },
+                    ),
+                topBar = {
+                    top.yukonga.miuix.kmp.basic.TopAppBar(
+                        title = title,
+                        modifier = if (page == SettingsPage.NotificationApps) {
+                            Modifier.glassSearchBarTransition(
+                                expanded = notificationAppsSearchExpanded,
+                                blurEnabled = blurEnabled,
+                                barAlpha = { 1f },
+                            )
+                        } else {
+                            Modifier
+                        },
+                        scrollBehavior = miuixScrollBehavior,
+                        color = MiuixTheme.colorScheme.surface,
+                        navigationIcon = {
+                            MiuixIconButton(onClick = onBack) {
+                                MiuixIcon(MiuixIcons.Symbol.Back.vector(), "返回")
+                            }
+                        },
+                        actions = {
+                            if (page == SettingsPage.NotificationApps) {
+                                appUi.notificationAppsTopBarAction(
+                                    showSystemApps,
+                                    { showSystemApps = it },
+                                    { notificationAppsSearchExpanded = true },
+                                    performHaptic
+                                )
+                            }
+                        }
                     )
-                    SettingsPage.CustomPrompt -> PromptEditorContent(performHaptic, 0.dp)
-                    SettingsPage.Permission -> PermissionSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Preference -> PreferenceSettingsContent(performHaptic, onNavigate, 0.dp, scrollState)
-                    SettingsPage.KeepAlive -> KeepAliveSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Storage -> StorageSettingsContent(performHaptic, prefs, 0.dp, scrollState)
-                    SettingsPage.Backup -> BackupSettingsContent(performHaptic, 0.dp)
-                    SettingsPage.About -> AboutSettingsContent(
-                        performHaptic = performHaptic,
-                        topPadding = 0.dp,
-                        scrollState = scrollState,
-                        onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
-                        onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
-                        onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
-                        onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },
-                    )
-                    SettingsPage.Sponsor -> SponsorSettingsContent(0.dp, scrollState)
-                    SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
-                        performHaptic = performHaptic,
-                        topPadding = 0.dp,
-                        showSystemApps = showSystemApps
-                    )
-                    SettingsPage.Credits -> CreditsSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.WearableSync -> WearableSyncSettingsContent(performHaptic, 0.dp, scrollState)
-                    SettingsPage.Main -> {}
                 }
+            ) { innerPadding ->
+                val scrollState = rememberScrollState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(innerPadding)
+                ) {
+                    when (page) {
+                        SettingsPage.Screenshot -> ScreenshotSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Recognition -> RecognitionSettingsContent(
+                            performHaptic,
+                            0.dp,
+                            scrollState,
+                            onNavigateToPromptEditor = { onNavigate(SettingsPage.CustomPrompt) },
+                        )
+                        SettingsPage.CustomPrompt -> PromptEditorContent(performHaptic, 0.dp)
+                        SettingsPage.Permission -> PermissionSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Preference -> PreferenceSettingsContent(performHaptic, onNavigate, 0.dp, scrollState)
+                        SettingsPage.KeepAlive -> KeepAliveSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Storage -> StorageSettingsContent(performHaptic, prefs, 0.dp, scrollState)
+                        SettingsPage.Backup -> BackupSettingsContent(performHaptic, 0.dp)
+                        SettingsPage.About -> AboutSettingsContent(
+                            performHaptic = performHaptic,
+                            topPadding = 0.dp,
+                            scrollState = scrollState,
+                            onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
+                            onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
+                            onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
+                            onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },
+                        )
+                        SettingsPage.Sponsor -> SponsorSettingsContent(0.dp, scrollState)
+                        SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
+                            performHaptic = performHaptic,
+                            topPadding = 0.dp,
+                            showSystemApps = showSystemApps,
+                            searchExpanded = notificationAppsSearchExpanded,
+                            onSearchExpandedChange = { notificationAppsSearchExpanded = it },
+                            state = notificationAppsState,
+                        )
+                        SettingsPage.Credits -> CreditsSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.WearableSync -> WearableSyncSettingsContent(performHaptic, 0.dp, scrollState)
+                        SettingsPage.Main -> {}
+                    }
+                }
+            }
+            if (page == SettingsPage.NotificationApps && notificationAppsState != null) {
+                MiuixNotificationAppsSearchOverlay(
+                    expanded = notificationAppsSearchExpanded,
+                    onDismissRequest = {
+                        performHaptic()
+                        notificationAppsSearchExpanded = false
+                    },
+                    state = notificationAppsState,
+                    blurEnabled = blurEnabled,
+                )
             }
         }
     } else {
@@ -602,8 +717,8 @@ fun SubPage(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                MediumTopAppBar(
-                    title = { Text(text = title, fontWeight = FontWeight.Bold) },
+                MediumFlexibleTopAppBar(
+                    title = { Text(text = title) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -621,6 +736,7 @@ fun SubPage(
                             appUi.notificationAppsTopBarAction(
                                 showSystemApps,
                                 { showSystemApps = it },
+                                { notificationAppsSearchExpanded = !notificationAppsSearchExpanded },
                                 performHaptic,
                             )
                         }
@@ -653,6 +769,7 @@ fun SubPage(
                     performHaptic = performHaptic,
                     topPadding = topContentPadding,
                     scrollState = scrollState,
+                    onNavigateToCredits = { onNavigate(SettingsPage.Credits) },
                     onNavigateToSponsor = { onNavigate(SettingsPage.Sponsor) },
                     onNavigateToBackup = { onNavigate(SettingsPage.Backup) },
                     onNavigateToDeveloperOptions = { onNavigate(SettingsPage.Developer) },
@@ -661,7 +778,10 @@ fun SubPage(
                 SettingsPage.NotificationApps -> NotificationAppsSettingsContent(
                     performHaptic = performHaptic,
                     topPadding = topContentPadding,
-                    showSystemApps = showSystemApps
+                    showSystemApps = showSystemApps,
+                    searchExpanded = notificationAppsSearchExpanded,
+                    onSearchExpandedChange = { notificationAppsSearchExpanded = it },
+                    state = notificationAppsState,
                 )
                 SettingsPage.Credits -> CreditsSettingsContent(performHaptic, topContentPadding, scrollState)
                 SettingsPage.Developer -> DeveloperSettingsContent(performHaptic, topContentPadding, scrollState)

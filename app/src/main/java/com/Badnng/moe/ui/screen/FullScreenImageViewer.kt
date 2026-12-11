@@ -16,8 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +31,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -42,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import coil.compose.AsyncImage
 import com.Badnng.moe.helper.ScreenshotStorage
 import com.Badnng.moe.ui.LocalAppUi
+import com.Badnng.moe.ui.component.rememberScreenshotSize
 import kotlin.math.max
 import kotlin.math.min
 
@@ -59,7 +58,7 @@ fun FullScreenImageDialog(
         ),
     ) {
         val dialogView = LocalView.current
-        DisposableEffect(dialogView) {
+        SideEffect(dialogView) {
             val window = (dialogView.parent as? DialogWindowProvider)?.window
             window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, false)
@@ -73,17 +72,11 @@ fun FullScreenImageDialog(
                     isAppearanceLightNavigationBars = false
                 }
             }
-            onDispose { }
         }
 
         BackHandler(onBack = onDismiss)
 
-        val context = LocalContext.current
-        val imageSize = remember(context, imagePath) {
-            ScreenshotStorage.decodeBounds(context, imagePath)
-                ?.let { (width, height) -> IntSize(width, height) }
-                ?: IntSize(1, 1)
-        }
+        val imageSize = rememberScreenshotSize(imagePath) ?: IntSize(1, 1)
         var viewportSize by remember { mutableStateOf(IntSize.Zero) }
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
@@ -115,7 +108,7 @@ fun FullScreenImageDialog(
             }
         }
 
-        LaunchedEffect(viewportSize, imageSize) {
+        SideEffect(viewportSize, imageSize) {
             offset = clampedOffset(offset, scale)
         }
 

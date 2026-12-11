@@ -174,7 +174,7 @@ class ModelsDevMetadataTest {
     }
 
     @Test
-    fun reasoningCapabilityAloneNeverAddsDisableParameters() {
+    fun openCodeGoAlwaysGetsAProtocolSpecificReasoningControl() {
         val metadata = ModelsDevMetadata.parse("""
             {"opencode-go":{"npm":"@ai-sdk/openai","models":{
               "reasoning":{"reasoning":true,"interleaved":{"field":"reasoning_content"}},
@@ -185,11 +185,19 @@ class ModelsDevMetadataTest {
              "xiaomi":{"npm":"@ai-sdk/openai-compatible","models":{"toggle":{"reasoning_options":[{"type":"toggle"}]}}},
              "minimax-cn":{"npm":"@ai-sdk/anthropic","models":{"toggle":{"reasoning_options":[{"type":"toggle"}]}}}}
         """.trimIndent())
-        assertEquals(ReasoningControl.NONE, metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "reasoning")?.reasoningControl)
-        assertEquals(ReasoningControl.NONE, metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "low-only")?.reasoningControl)
-        assertEquals(ReasoningControl.OPENAI_EFFORT_NONE, metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "none")?.reasoningControl)
+        // Responses 协议统一走 effort；OpenCode Go 不再因为缺少 none 而完全不关思考。
+        val reasoning = metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "reasoning")!!
+        assertEquals(ReasoningControl.OPENAI_EFFORT_NONE, reasoning.reasoningControl)
+        val lowOnly = metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "low-only")!!
+        assertEquals(ReasoningControl.OPENAI_EFFORT_NONE, lowOnly.reasoningControl)
+        assertEquals("low", lowOnly.reasoningEffort)
+        val none = metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "none")!!
+        assertEquals(ReasoningControl.OPENAI_EFFORT_NONE, none.reasoningControl)
+        assertEquals("none", none.reasoningEffort)
         assertEquals(ReasoningControl.ANTHROPIC_DISABLED, metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "toggle")?.reasoningControl)
-        assertEquals(ReasoningControl.NONE, metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "chat-toggle")?.reasoningControl)
+        val chatToggle = metadata.find(OnlineRecognitionProvider.OPENCODE_GO, "chat-toggle")!!
+        assertEquals(ReasoningControl.OPENCODE_COMBINED, chatToggle.reasoningControl)
+        assertTrue(chatToggle.reasoningEffort == null)
         assertEquals(ReasoningControl.THINKING_DISABLED, metadata.find(OnlineRecognitionProvider.MIMO, "toggle")?.reasoningControl)
         // MiniMax 在本应用使用 Responses，不能把其 Anthropic 元数据的 toggle 套入该协议。
         assertEquals(ReasoningControl.NONE, metadata.find(OnlineRecognitionProvider.MINIMAX, "toggle")?.reasoningControl)

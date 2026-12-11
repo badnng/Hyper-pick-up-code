@@ -1,5 +1,6 @@
 @file:OptIn(
     androidx.compose.foundation.ExperimentalFoundationApi::class,
+    kotlinx.coroutines.FlowPreview::class,
 )
 
 package com.Badnng.moe.ui.screen.settings
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -52,8 +52,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.Badnng.moe.recognition.OnlineRecognitionPreferences
 import com.Badnng.moe.ui.LocalAppUi
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
@@ -63,13 +67,15 @@ fun PromptEditorContent(
 ) {
     val context = LocalContext.current
     val appUi = LocalAppUi.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val defaultPrompt = remember(context) { OnlineRecognitionPreferences.defaultPrompt(context) }
     val initialPrompt = remember(context, defaultPrompt) {
         OnlineRecognitionPreferences.effectivePrompt(context, defaultPrompt)
     }
     val editorState = rememberTextFieldState(initialText = initialPrompt)
     val promptText = editorState.text.toString()
-    val lineCount = remember(promptText) { logicalLineStarts(promptText).size }
+    val lineStarts = remember(promptText) { logicalLineStarts(promptText) }
+    val lineCount = lineStarts.size
 
     LaunchedEffect(editorState, context, defaultPrompt) {
         if (editorState.text.isBlank() &&
@@ -77,16 +83,26 @@ fun PromptEditorContent(
         ) {
             editorState.setTextAndPlaceCursorAtEnd(defaultPrompt)
         }
-    }
-    LaunchedEffect(editorState, context, defaultPrompt) {
         snapshotFlow { editorState.text.toString() }
             .distinctUntilChanged()
+            .debounce(PROMPT_SAVE_DEBOUNCE_MS)
             .collect { prompt ->
                 OnlineRecognitionPreferences.saveCustomPrompt(context, prompt, defaultPrompt)
             }
     }
-    DisposableEffect(editorState, context, defaultPrompt) {
+    DisposableEffect(lifecycleOwner, editorState, context, defaultPrompt) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                OnlineRecognitionPreferences.saveCustomPrompt(
+                    context,
+                    editorState.text.toString(),
+                    defaultPrompt,
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             OnlineRecognitionPreferences.saveCustomPrompt(
                 context,
                 editorState.text.toString(),
@@ -106,7 +122,6 @@ fun PromptEditorContent(
             .fillMaxSize()
             .padding(top = topPadding, start = 12.dp, end = 12.dp)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-            .imePadding()
             .padding(bottom = 12.dp),
     ) {
         appUi.promptEditor(
@@ -116,6 +131,7 @@ fun PromptEditorContent(
         ) { visuals ->
             LineNumberedPromptEditor(
                 text = promptText,
+                lineStarts = lineStarts,
                 textStyle = visuals.textStyle,
                 lineNumberColor = visuals.lineNumberColor,
                 dividerColor = visuals.dividerColor,
@@ -130,6 +146,7 @@ fun PromptEditorContent(
 @Composable
 private fun LineNumberedPromptEditor(
     text: String,
+    lineStarts: List<Int>,
     textStyle: TextStyle,
     lineNumberColor: Color,
     dividerColor: Color,
@@ -139,13 +156,25 @@ private fun LineNumberedPromptEditor(
 ) {
     val scrollState = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
-    val lineStarts = remember(text) { logicalLineStarts(text) }
     val lineNumberStyle = remember(lineNumberColor) {
         TextStyle(
             color = lineNumberColor,
             fontFamily = FontFamily.Monospace,
             fontSize = 12.sp,
         )
+    }
+    // 行号只在行数增加时补测；Draw 阶段直接复用已测得的结果。
+    val lineNumberLayouts = remember(textMeasurer, lineNumberStyle) {
+        ArrayList<TextLayoutResult>(lineStarts.size)
+    }.also { layouts ->
+        while (layouts.size < lineStarts.size) {
+            layouts.add(
+                textMeasurer.measure(
+                    text = (layouts.size + 1).toString(),
+                    style = lineNumberStyle,
+                )
+            )
+        }
     }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
@@ -179,16 +208,14 @@ private fun LineNumberedPromptEditor(
                         strokeWidth = 1.dp.toPx(),
                     )
                     val layout = textLayoutResult ?: return@Canvas
-                    lineStarts.forEachIndexed { index, offset ->
-                        val safeOffset = offset.coerceIn(0, text.length)
+                    val scrollOffset = scrollState.value
+                    for (index in lineStarts.indices) {
+                        val safeOffset = lineStarts[index].coerceIn(0, text.length)
                         val visualLine = layout.getLineForOffset(safeOffset)
-                        val lineTop = layout.getLineTop(visualLine) - scrollState.value
-                        val lineBottom = layout.getLineBottom(visualLine) - scrollState.value
-                        if (lineBottom < 0f || lineTop > size.height) return@forEachIndexed
-                        val measured = textMeasurer.measure(
-                            text = (index + 1).toString(),
-                            style = lineNumberStyle,
-                        )
+                        val lineTop = layout.getLineTop(visualLine) - scrollOffset
+                        val lineBottom = layout.getLineBottom(visualLine) - scrollOffset
+                        if (lineBottom < 0f || lineTop > size.height) continue
+                        val measured = lineNumberLayouts[index]
                         drawText(
                             textLayoutResult = measured,
                             topLeft = Offset(
@@ -225,3 +252,4 @@ internal fun logicalLineStarts(text: String): List<Int> = buildList {
 
 private val LINE_NUMBER_GUTTER_WIDTH = 48.dp
 private val EDITOR_VERTICAL_PADDING = 12.dp
+private const val PROMPT_SAVE_DEBOUNCE_MS = 150L

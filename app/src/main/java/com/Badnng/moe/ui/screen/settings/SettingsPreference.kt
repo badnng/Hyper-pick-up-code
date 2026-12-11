@@ -1,6 +1,7 @@
 package com.Badnng.moe.ui.screen.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.VibratorManager
 import com.Badnng.moe.ui.theme.Md3Presets
 import androidx.compose.foundation.layout.FlowRow
@@ -15,14 +16,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,13 +32,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -44,6 +51,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,9 +65,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
@@ -67,9 +79,15 @@ import com.Badnng.moe.helper.SuperIslandHelper
 import com.Badnng.moe.privacy.PrivacyConsent
 import com.Badnng.moe.ui.theme.MD3E_MONET_ENABLED_KEY
 import com.Badnng.moe.ui.theme.MIUIX_MONET_ENABLED_KEY
+import com.Badnng.moe.ui.theme.MiuixKeyColorLabels
+import com.Badnng.moe.ui.theme.Md3eWindowWidthClass
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
+import com.Badnng.moe.ui.theme.rememberMd3eWindowWidthClass
 import com.Badnng.moe.ui.miuix.MIUIX_FLOATING_NAV_BAR_STYLE_KEY
 import com.Badnng.moe.ui.miuix.MiuixFloatingNavigationBarStyle
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
+import com.Badnng.moe.ui.miuix.rememberIsFoldableDevice
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.component.CaptureModeItem
 import com.Badnng.moe.ui.component.GroupPosition
@@ -83,17 +101,28 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Promotions
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.icon.symbol.Promotions
+import com.Badnng.moe.ui.miuix.vector
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixThemeModeSelector
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPage) -> Unit = {}, topPadding: androidx.compose.ui.unit.Dp = 0.dp, scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState()) {
     val context = LocalContext.current; val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val configuration = LocalConfiguration.current
-    val isLargeScreen = configuration.screenWidthDp >= 700
+    val md3eWidthClass = rememberMd3eWindowWidthClass()
+    val isLargeScreen = if (rememberMiuixStyle()) {
+        configuration.screenWidthDp >= 700
+    } else {
+        md3eWidthClass != Md3eWindowWidthClass.Compact
+    }
     val hasVibrator = remember(context) {
         context.getSystemService(VibratorManager::class.java)
             ?.defaultVibrator
@@ -124,7 +153,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     var smsRecognitionEnabled by remember { mutableStateOf(prefs.getBoolean("sms_recognition_enabled", false)) }
     var notificationListenerEnabled by remember { mutableStateOf(prefs.getBoolean("notification_listener_recognition_enabled", false)) }
     var notificationListenerPermissionReady by remember { mutableStateOf(com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)) }
-    val uiStyle = remember(prefs) { prefs.getString("ui_style", "miuix") ?: "miuix" }
+    var uiStyle by remember { mutableStateOf(prefs.getString("ui_style", "miuix") ?: "miuix") }
     var useFloatingNavBar by remember { mutableStateOf(prefs.getBoolean("use_floating_nav_bar", false)) }
     var floatingNavBarStyle by remember {
         mutableStateOf(
@@ -134,6 +163,24 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         )
     }
     var keyColorIndex by remember { mutableIntStateOf(prefs.getInt("key_color_index", 0)) }
+
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPrefs, key ->
+            when (key) {
+                "theme_mode" -> themeMode = sharedPrefs.getString("theme_mode", "system") ?: "system"
+                MD3E_MONET_ENABLED_KEY -> md3eMonetEnabled = sharedPrefs.getBoolean(MD3E_MONET_ENABLED_KEY, true)
+                MIUIX_MONET_ENABLED_KEY -> miuixMonetEnabled = sharedPrefs.getBoolean(MIUIX_MONET_ENABLED_KEY, false)
+                "amoled_pure_black" -> amoledPureBlack = sharedPrefs.getBoolean("amoled_pure_black", false)
+                "theme_color" -> selectedColorInt = sharedPrefs.getInt("theme_color", selectedColorInt)
+                "key_color_index" -> keyColorIndex = sharedPrefs.getInt("key_color_index", 0)
+                "ui_style" -> uiStyle = sharedPrefs.getString("ui_style", "miuix") ?: "miuix"
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -179,11 +226,14 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         }
     }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.LaunchedEffect(lifecycleOwner) {
         PrivacyConsent.discardLegacyNetworkUpdatePreference(prefs)
-        while (true) {
-            notificationListenerPermissionReady = com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)
-            kotlinx.coroutines.delay(2000)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                notificationListenerPermissionReady = com.Badnng.moe.service.NotificationListenerRecognitionService.isNotificationListenerEnabled(context)
+                kotlinx.coroutines.delay(2000)
+            }
         }
     }
 
@@ -203,20 +253,21 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
         }
     }
 
-    // Miuix 颜色模式索引计算
-    val colorModeLabels = listOf("跟随系统", "浅色", "深色", "莫奈取色(自动)", "莫奈取色(浅色)", "莫奈取色(深色)")
-    val currentColorModeIndex = when {
-        !miuixMonetEnabled && themeMode == "system" -> 0
-        !miuixMonetEnabled && themeMode == "light" -> 1
-        !miuixMonetEnabled && themeMode == "dark" -> 2
-        miuixMonetEnabled && themeMode == "system" -> 3
-        miuixMonetEnabled && themeMode == "light" -> 4
-        miuixMonetEnabled && themeMode == "dark" -> 5
-        else -> 0
+    val isSystemDark = isSystemInDarkTheme()
+    val followSystem = themeMode == "system"
+    val isDarkModeActive = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemDark
     }
 
     var autoGroupEnabled by remember {
         mutableStateOf(prefs.getBoolean("auto_group_enabled", true))
+    }
+
+    val isFoldableDevice = rememberIsFoldableDevice()
+    var useFloatingNavBarOnInnerScreen by remember {
+        mutableStateOf(prefs.getBoolean("use_floating_nav_bar_on_inner_screen", false))
     }
 
     val bottomBarSection: @Composable () -> Unit = {
@@ -226,7 +277,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                 SwitchPreference(
                     title = "悬浮底栏",
                     summary = if (isLargeScreen) {
-                        "切换后将在下次加载界面时生效；关闭时使用侧边导航"
+                        "关闭时使用侧边导航"
                     } else {
                         "使用悬浮样式底栏"
                     },
@@ -238,22 +289,41 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                     }
                 )
                 AnimatedVisibility(
+                    visible = isFoldableDevice && useFloatingNavBar,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    SwitchPreference(
+                        title = "在内屏使用悬浮底栏",
+                        summary = "关闭时内屏使用侧边栏，合上外屏使用悬浮底栏；开启后内外屏均使用悬浮底栏",
+                        checked = useFloatingNavBarOnInnerScreen,
+                        onCheckedChange = {
+                            performHaptic()
+                            useFloatingNavBarOnInnerScreen = it
+                            prefs.edit().putBoolean("use_floating_nav_bar_on_inner_screen", it).apply()
+                        }
+                    )
+                }
+                AnimatedVisibility(
                     visible = useFloatingNavBar,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    OverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = "悬浮底栏样式",
-                        items = listOf("默认", "iOS-like"),
-                        selectedIndex = if (
-                            floatingNavBarStyle == MiuixFloatingNavigationBarStyle.IosLike
-                        ) 1 else 0,
+                        items = listOf("默认", "iOS-like", "高光玻璃"),
+                        selectedIndex = when (floatingNavBarStyle) {
+                            MiuixFloatingNavigationBarStyle.Default -> 0
+                            MiuixFloatingNavigationBarStyle.IosLike -> 1
+                            MiuixFloatingNavigationBarStyle.Glass -> 2
+                        },
+                        backdrop = LocalPageBackdrop.current,
                         onSelectedIndexChange = { index ->
                             performHaptic()
-                            floatingNavBarStyle = if (index == 1) {
-                                MiuixFloatingNavigationBarStyle.IosLike
-                            } else {
-                                MiuixFloatingNavigationBarStyle.Default
+                            floatingNavBarStyle = when (index) {
+                                1 -> MiuixFloatingNavigationBarStyle.IosLike
+                                2 -> MiuixFloatingNavigationBarStyle.Glass
+                                else -> MiuixFloatingNavigationBarStyle.Default
                             }
                             prefs.edit()
                                 .putString(
@@ -274,7 +344,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             ) {
                 Column {
                     MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
                             title = "底栏位置",
                             items = listOf("靠左", "居中", "靠右"),
                             selectedIndex = when (navAlignment) {
@@ -282,6 +352,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                                 "right" -> 2
                                 else -> 1
                             },
+                            backdrop = LocalPageBackdrop.current,
                             onSelectedIndexChange = { index ->
                                 performHaptic()
                                 val alignment = listOf("left", "center", "right")[index]
@@ -350,54 +421,67 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
 
     val appearanceSection: @Composable () -> Unit = {
         if (isMiuix) {
-            // Miuix 模式：外观设置（颜色模式 + 界面风格）
             SmallTitle(text = "外观设置")
+            MiuixThemeModeSelector(
+                isDarkSelected = isDarkModeActive,
+                onSelectDark = { selectDark ->
+                    performHaptic()
+                    val nextMode = if (selectDark) "dark" else "light"
+                    themeMode = nextMode
+                    prefs.edit().putString("theme_mode", nextMode).apply()
+                },
+            )
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                OverlayDropdownPreference(
-                    title = "颜色模式",
-                    summary = colorModeLabels[currentColorModeIndex],
-                    items = colorModeLabels,
-                    selectedIndex = currentColorModeIndex,
-                    onSelectedIndexChange = { index ->
+                SwitchPreference(
+                    title = "跟随系统",
+                    checked = followSystem,
+                    onCheckedChange = { checked ->
                         performHaptic()
-                        val (newThemeMode, newMonetEnabled) = when (index) {
-                            0 -> "system" to false
-                            1 -> "light" to false
-                            2 -> "dark" to false
-                            3 -> "system" to true
-                            4 -> "light" to true
-                            5 -> "dark" to true
-                            else -> "system" to false
-                        }
-                        themeMode = newThemeMode
-                        miuixMonetEnabled = newMonetEnabled
-                        prefs.edit()
-                            .putString("theme_mode", newThemeMode)
-                            .putBoolean(MIUIX_MONET_ENABLED_KEY, newMonetEnabled)
-                            .apply()
-                    }
+                        val nextMode = if (checked) "system" else if (isSystemDark) "dark" else "light"
+                        themeMode = nextMode
+                        prefs.edit().putString("theme_mode", nextMode).apply()
+                    },
                 )
-                AnimatedVisibility(visible = currentColorModeIndex in 3..5) {
-                    OverlayDropdownPreference(
-                        title = "自定义主题色",
-                        items = listOf("默认", "蓝色", "紫色", "红色", "橙色", "绿色", "青色"),
-                        selectedIndex = keyColorIndex,
+                SwitchPreference(
+                    title = "莫奈动态取色",
+                    checked = miuixMonetEnabled,
+                    onCheckedChange = { checked ->
+                        performHaptic()
+                        miuixMonetEnabled = checked
+                        prefs.edit().putBoolean(MIUIX_MONET_ENABLED_KEY, checked).apply()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = miuixMonetEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    GlassDropdownPreference(
+                        title = "主题色",
+                        items = MiuixKeyColorLabels,
+                        selectedIndex = keyColorIndex.coerceIn(0, MiuixKeyColorLabels.lastIndex),
+                        backdrop = LocalPageBackdrop.current,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             keyColorIndex = index
                             prefs.edit().putInt("key_color_index", index).apply()
-                        }
+                        },
                     )
                 }
-                OverlayDropdownPreference(
+            }
+            SmallTitle(text = "界面风格")
+            MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                GlassDropdownPreference(
                     title = "界面风格",
                     items = listOf("Material 3 Expressive", "Miuix UI"),
                     selectedIndex = if (uiStyle == "miuix") 1 else 0,
+                    backdrop = LocalPageBackdrop.current,
                     onSelectedIndexChange = { index ->
                         performHaptic()
                         val newStyle = if (index == 1) "miuix" else "md3e"
+                        uiStyle = newStyle
                         prefs.edit().putString("ui_style", newStyle).apply()
-                    }
+                    },
                 )
             }
         } else {
@@ -417,7 +501,80 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                     )
                 }
             }
-            AnimatedVisibility(visible = !md3eMonetEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { PreferenceSection(title = "自定义主题色") { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { Text("滑动调节色相", style = MaterialTheme.typography.bodySmall); Slider(value = customHue, onValueChange = { customHue = it }, valueRange = 0f..360f, modifier = Modifier.fillMaxWidth()); val previewColor = remember(customHue) { Color.hsv(customHue, 0.7f, 0.9f) }; Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Box(modifier = Modifier.size(56.dp).clip(CircleShape).background(previewColor).border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)); Button(onClick = { performHaptic(); selectedColorInt = previewColor.toArgb(); prefs.edit().putInt("theme_color", selectedColorInt).apply() }, shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f).height(56.dp)) { Text("应用颜色") } } ; Text("MD3 建议色", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)); val md3Presets = Md3Presets; val gap = 2.5f; val cr = 4f; FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) { md3Presets.forEach { preset -> Box(modifier = Modifier.size(36.dp).clip(CircleShape).drawWithContent { val w = size.width; val h = size.height; val midX = w / 2; val midY = h / 2; drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(midX + gap, gap, w - gap, h - gap, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(0f))) }, preset.primary); drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(gap, gap, midX - gap * 0.5f, midY - gap * 0.5f, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr))) }, preset.secondary); drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(gap, midY + gap * 0.5f, midX - gap * 0.5f, h - gap, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f))) }, preset.tertiary) }.border(width = if (selectedColorInt == preset.seed.toArgb()) 3.dp else 0.dp, color = if (selectedColorInt == preset.seed.toArgb()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape = CircleShape).clickable { performHaptic(); selectedColorInt = preset.seed.toArgb(); prefs.edit().putInt("theme_color", selectedColorInt).apply() }) } } } } }
+            val spatialSpec = rememberExpressiveSpatialSpec<androidx.compose.ui.unit.IntSize>()
+            val effectsSpec = rememberExpressiveEffectsSpec<Float>()
+            AnimatedVisibility(
+                visible = !md3eMonetEnabled,
+                enter = expandVertically(spatialSpec) + fadeIn(effectsSpec),
+                exit = shrinkVertically(spatialSpec) + fadeOut(effectsSpec),
+            ) {
+                PreferenceSection(title = "自定义主题色") {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text("滑动调节色相", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Slider(value = customHue, onValueChange = { customHue = it }, valueRange = 0f..360f, modifier = Modifier.fillMaxWidth())
+                        val previewColor = remember(customHue) { Color.hsv(customHue, 0.7f, 0.9f) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Box(modifier = Modifier.size(56.dp).clip(CircleShape).background(previewColor).border(2.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                            Button(
+                                onClick = {
+                                    performHaptic()
+                                    selectedColorInt = previewColor.toArgb()
+                                    prefs.edit().putInt("theme_color", selectedColorInt).apply()
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                            ) { Text("应用颜色") }
+                        }
+                        Text("MD3 建议色", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        val md3Presets = Md3Presets
+                        val gap = 2.5f
+                        val cr = 4f
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                            md3Presets.forEachIndexed { index, preset ->
+                                val isPresetSelected = selectedColorInt == preset.seed.toArgb()
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .selectable(
+                                            selected = isPresetSelected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                performHaptic()
+                                                selectedColorInt = preset.seed.toArgb()
+                                                prefs.edit().putInt("theme_color", selectedColorInt).apply()
+                                            }
+                                        )
+                                        .semantics {
+                                            contentDescription = "主题色预设 ${index + 1}"
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .drawWithContent {
+                                                val w = size.width
+                                                val h = size.height
+                                                val midX = w / 2
+                                                val midY = h / 2
+                                                drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(midX + gap, gap, w - gap, h - gap, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(0f))) }, preset.primary)
+                                                drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(gap, gap, midX - gap * 0.5f, midY - gap * 0.5f, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr))) }, preset.secondary)
+                                                drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(gap, midY + gap * 0.5f, midX - gap * 0.5f, h - gap, androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(cr), androidx.compose.ui.geometry.CornerRadius(0f), androidx.compose.ui.geometry.CornerRadius(0f))) }, preset.tertiary)
+                                            }
+                                            .border(
+                                                width = if (isPresetSelected) 3.dp else 1.dp,
+                                                color = if (isPresetSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             PreferenceSection(title = "显示模式") {
                 SettingsGroup {
                     val themeOptions = listOf("light" to "浅色", "dark" to "深色", "system" to "跟随系统")
@@ -635,10 +792,12 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         )
                     }
 
+                    val notifSpatialSpec = rememberExpressiveSpatialSpec<androidx.compose.ui.unit.IntSize>()
+                    val notifEffectsSpec = rememberExpressiveEffectsSpec<Float>()
                     AnimatedVisibility(
                         visible = notificationListenerEnabled && notificationListenerPermissionReady,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(notifSpatialSpec) + fadeIn(notifEffectsSpec),
+                        exit = shrinkVertically(notifSpatialSpec) + fadeOut(notifEffectsSpec)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingsGroup {
@@ -691,33 +850,20 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             val isIslandSupported = com.Badnng.moe.helper.SuperIslandHelper.isDeviceSupported(context)
             SmallTitle(text = "通知类型")
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                OverlayDropdownPreference(
+                val notificationTypes = listOf("native", "island")
+                MiuixGlassRichDropdownPreference(
                     title = "通知类型",
-                    entries = listOf(
-                        top.yukonga.miuix.kmp.basic.DropdownEntry(
-                            items = listOf(
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "安卓原生通知",
-                                    selected = notificationType == "native",
-                                    onClick = {
-                                        performHaptic()
-                                        notificationType = "native"
-                                        prefs.edit().putString("notification_type", "native").apply()
-                                    }
-                                ),
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "小米超级岛",
-                                    selected = notificationType == "island",
-                                    enabled = isIslandSupported,
-                                    onClick = {
-                                        performHaptic()
-                                        notificationType = "island"
-                                        prefs.edit().putString("notification_type", "island").apply()
-                                    }
-                                )
-                            )
-                        )
-                    )
+                    options = listOf(
+                        MiuixGlassDropdownOption(text = "安卓原生通知"),
+                        MiuixGlassDropdownOption(text = "小米超级岛", enabled = isIslandSupported),
+                    ),
+                    selectedIndex = notificationTypes.indexOf(notificationType).coerceAtLeast(0),
+                    onSelectedIndexChange = { index ->
+                        performHaptic()
+                        val selected = notificationTypes[index]
+                        notificationType = selected
+                        prefs.edit().putString("notification_type", selected).apply()
+                    },
                 )
             }
             AnimatedVisibility(
@@ -735,7 +881,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         MiuixIcon(
-                            imageVector = MiuixIcons.Regular.Promotions,
+                            imageVector = MiuixIcons.Symbol.Promotions.vector(),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
@@ -798,41 +944,34 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             }
 
             // 超级岛测试区域（MD3E 模式）
+            val islandSpatialSpec = rememberExpressiveSpatialSpec<androidx.compose.ui.unit.IntSize>()
+            val islandEffectsSpec = rememberExpressiveEffectsSpec<Float>()
             AnimatedVisibility(
                 visible = notificationType == "island",
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(islandSpatialSpec) + fadeIn(islandEffectsSpec),
+                exit = shrinkVertically(islandSpatialSpec) + fadeOut(islandEffectsSpec)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
+                    FilledTonalButton(
                         onClick = {
                             performHaptic()
                             SuperIslandHelper.sendTestNotification(context)
                         },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth()
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Text(
-                            text = "测试超级岛通知",
-                            modifier = Modifier.padding(16.dp),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text(text = "测试超级岛通知")
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
                     ) {
                         Text(
                             text = "⚠ 小米超级岛功能仅接入，无白名单。如被非法滥用，与此应用无关，开发者不承担任何责任，也不会提供绕过方法。",
                             modifier = Modifier.padding(12.dp),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.error,
-                            lineHeight = 16.sp
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
                         )
                     }
                 }
@@ -855,10 +994,11 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
                             title = "更新通道",
                             items = listOf("正式版", "测试版"),
                             selectedIndex = if (updateChannel == "dev") 1 else 0,
+                            backdrop = LocalPageBackdrop.current,
                             onSelectedIndexChange = { idx ->
                                 performHaptic()
                                 val v = if (idx == 1) "dev" else "stable"
@@ -881,17 +1021,19 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                         )
                     }
 
+                    val updateSpatialSpec = rememberExpressiveSpatialSpec<androidx.compose.ui.unit.IntSize>()
+                    val updateEffectsSpec = rememberExpressiveEffectsSpec<Float>()
                     AnimatedVisibility(
                         visible = networkUpdateEnabled,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(updateSpatialSpec) + fadeIn(updateEffectsSpec),
+                        exit = shrinkVertically(updateSpatialSpec) + fadeOut(updateEffectsSpec)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "更新通道",
-                                fontSize = 14.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                             CaptureModeItem(
                                 title = "接收正式版更新",
@@ -921,9 +1063,9 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
     }
 
     val sections = listOf(
+        appearanceSection,
         bottomBarSection,
         interactionSection,
-        appearanceSection,
         featureSection,
         onboardingSection,
         notificationTypeSection,
@@ -935,7 +1077,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
             contentPadding = PaddingValues(
                 top = topPadding,
                 bottom = 48.dp +
-                    WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding(),
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
         )
     } else {
@@ -945,7 +1087,7 @@ fun PreferenceSettingsContent(performHaptic: () -> Unit, onNavigate: (SettingsPa
                 .padding(horizontal = 16.dp)
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
                 ),
             verticalArrangement = Arrangement.spacedBy(32.dp),
         ) {

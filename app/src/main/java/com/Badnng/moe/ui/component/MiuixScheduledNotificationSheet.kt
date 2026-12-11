@@ -2,8 +2,6 @@ package com.Badnng.moe.ui.component
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,38 +14,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
 
 @Composable
 fun MiuixScheduledNotificationSheet(
@@ -65,86 +55,39 @@ fun MiuixScheduledNotificationSheet(
     }
 
     var showSheet by remember { mutableStateOf(show) }
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val sheetHeightPx = remember { with(density) { configuration.screenHeightDp.dp.toPx() } }
-    val blurProgress = remember { Animatable(0f) }
-    var dragProgress by remember { mutableFloatStateOf(-1f) }
-
-    LaunchedEffect(Unit) {
-        snapshotFlow { blurProgress.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-
     LaunchedEffect(show) {
-        if (show) {
-            showSheet = true
-            BlurState.show()
-            dragProgress = -1f
-            blurProgress.snapTo(0f)
-            blurProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
-            )
-        } else {
-            showSheet = false
-        }
-    }
-
-    LaunchedEffect(dragProgress) {
-        if (dragProgress in 0f..1f) {
-            blurProgress.snapTo(dragProgress)
-        }
-    }
-
-    LaunchedEffect(showSheet) {
-        if (!showSheet) {
-            blurProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
-            )
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { BlurState.hide() }
+        showSheet = show
     }
 
     var showCustomTimePicker by remember { mutableStateOf(false) }
     var selectedHour by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) }
     var selectedMinute by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE)) }
+    val scrollState = rememberScrollState()
 
-    WindowBottomSheet(
+    GlassBottomSheet(
         show = showSheet,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = "选择推送时间",
-        enableWindowDim = false,
         allowDismiss = true,
         enableNestedScroll = true,
         onDismissRequest = { showSheet = false },
         onDismissFinished = {
-            BlurState.hide()
             onDismiss()
         },
-    ) {
-        NonPredictiveBackInterceptor()
-        if (showSheet) {
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coordinates ->
-                        val sheetTop = coordinates.positionInWindow().y
-                        dragProgress = 1f - (sheetTop / sheetHeightPx).coerceIn(0f, 1f)
-                    },
-            )
-        }
+        scrollOffset = { scrollState.value.toFloat() },
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(contentPadding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .verticalScroll(rememberScrollState()),
+                .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             AnimatedContent(
@@ -175,27 +118,30 @@ fun MiuixScheduledNotificationSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 row.forEach { (label, minutes) ->
-                                    TextButton(
-                                        text = label,
+                                    GlassDialogButton(
                                         onClick = {
                                             performHaptic()
                                             val triggerAt = System.currentTimeMillis() + minutes * 60 * 1000
                                             onSchedule(triggerAt)
                                             dismiss?.invoke()
                                         },
+                                        role = GlassDialogButtonRole.Normal,
                                         modifier = Modifier.weight(1f),
-                                    )
+                                    ) {
+                                        Text(label, style = MiuixTheme.textStyles.button)
+                                    }
                                 }
                                 if (row.size < 2) Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                         HorizontalDivider(color = MiuixTheme.colorScheme.outline)
-                        TextButton(
-                            text = "自定义时间",
+                        GlassDialogButton(
                             onClick = { performHaptic(); showCustomTimePicker = true },
+                            role = GlassDialogButtonRole.Primary,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                        )
+                        ) {
+                            Text("自定义时间", style = MiuixTheme.textStyles.button)
+                        }
                     }
                 } else {
                     Column(
@@ -204,15 +150,16 @@ fun MiuixScheduledNotificationSheet(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .miuixTimePickerTopProgressiveBlur(),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            NumberPicker(
+                            MiuixProgressiveNumberPicker(
                                 value = selectedHour,
                                 onValueChange = { selectedHour = it },
                                 range = 0..23,
-                                label = { it.toString().padStart(2, '0') },
                                 wrapAround = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -222,11 +169,10 @@ fun MiuixScheduledNotificationSheet(
                                 fontSize = 20.sp,
                                 color = MiuixTheme.colorScheme.onSurface
                             )
-                            NumberPicker(
+                            MiuixProgressiveNumberPicker(
                                 value = selectedMinute,
                                 onValueChange = { selectedMinute = it },
                                 range = 0..59,
-                                label = { it.toString().padStart(2, '0') },
                                 wrapAround = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -235,13 +181,14 @@ fun MiuixScheduledNotificationSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            TextButton(
-                                text = "返回",
+                            GlassDialogButton(
                                 onClick = { performHaptic(); showCustomTimePicker = false },
+                                role = GlassDialogButtonRole.Normal,
                                 modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                text = "确认",
+                            ) {
+                                Text("返回", style = MiuixTheme.textStyles.button)
+                            }
+                            GlassDialogButton(
                                 onClick = {
                                     performHaptic()
                                     val now = java.util.Calendar.getInstance()
@@ -257,9 +204,11 @@ fun MiuixScheduledNotificationSheet(
                                     onSchedule(target.timeInMillis)
                                     dismiss?.invoke()
                                 },
+                                role = GlassDialogButtonRole.Primary,
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.textButtonColorsPrimary(),
-                            )
+                            ) {
+                                Text("确认", style = MiuixTheme.textStyles.button)
+                            }
                         }
                     }
                 }

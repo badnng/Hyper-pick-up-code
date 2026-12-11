@@ -62,6 +62,19 @@ class OrderGroupRepository(private val orderGroupDao: OrderGroupDao) {
         orderGroupDao.markAllOrdersInGroupCompleted(groupId, completedTime)
     }
 
+    // 组详情「全部完成」：两次写入共用同一时间戳，由调用方保证不可取消。
+    suspend fun markGroupAndAllOrdersCompleted(
+        groupId: Long,
+        completedTime: Long = System.currentTimeMillis(),
+    ) {
+        writeGroupCompletion(
+            groupId = groupId,
+            completedAt = completedTime,
+            markGroupCompleted = orderGroupDao::markGroupAsCompleted,
+            markAllOrdersCompleted = orderGroupDao::markAllOrdersInGroupCompleted,
+        )
+    }
+
     // 删除所有已完成的订单组
     suspend fun deleteCompletedGroups() {
         orderGroupDao.deleteCompletedGroups()

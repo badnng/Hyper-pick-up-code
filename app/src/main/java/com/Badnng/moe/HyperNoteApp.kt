@@ -30,8 +30,8 @@ class HyperNoteApp : Application(), Application.ActivityLifecycleCallbacks {
         // NPU 加速:尽早设置 ADSP_LIBRARY_PATH(FastRPC 首次连接 DSP 时读取并缓存)
         // 这必须在任何 QNN/DSP 动作之前完成,否则 NPU 可能回落到系统 Skel 导致版本不匹配
         val npuInfo = NpuDeviceQuery.query()
-        if (npuInfo.htpArch != null) {
-            NpuSupport.ensureAdspLibraryPath(applicationContext, npuInfo.htpArch)
+        NpuSupport.resolveHtpArch(npuInfo)?.let { arch ->
+            NpuSupport.ensureAdspLibraryPath(applicationContext, arch)
         }
 
         // 进程因开机广播、保活服务或系统回收后恢复时，若用户已开启手表同步，

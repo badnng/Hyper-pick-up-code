@@ -19,15 +19,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.Badnng.moe.helper.EdgeToEdgeHelper
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import com.Badnng.moe.ui.theme.澎湃记Theme
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -139,21 +143,38 @@ private fun IdentityChooserScreen(
     val isMiuix = rememberMiuixStyle()
     var animationPlayed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { animationPlayed = true }
-    val scale by animateFloatAsState(
+    val scaleSpec = if (isMiuix) {
+        tween<Float>(durationMillis = 260, easing = EaseOutBack)
+    } else {
+        rememberExpressiveSpatialSpec<Float>()
+    }
+    val alphaSpec = if (isMiuix) {
+        tween<Float>(durationMillis = 220, easing = EaseOut)
+    } else {
+        rememberExpressiveEffectsSpec<Float>()
+    }
+    // 不在这里解包：动画值只在 graphicsLayer 的 lambda 里读取，避免逐帧重组。
+    val scale = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0.88f,
-        animationSpec = tween(durationMillis = 260, easing = EaseOutBack),
+        animationSpec = scaleSpec,
         label = "chooser_scale"
     )
-    val alpha by animateFloatAsState(
+    val alpha = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = EaseOut),
+        animationSpec = alphaSpec,
         label = "chooser_alpha"
     )
+
+    val scrimColor = if (isMiuix) {
+        Color.Black.copy(alpha = 0.5f)
+    } else {
+        MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.5f))
+            .background(scrimColor)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -163,11 +184,11 @@ private fun IdentityChooserScreen(
         val cardModifier = Modifier
             .fillMaxWidth(0.82f)
             .widthIn(max = 360.dp)
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                alpha = alpha
-            )
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                this.alpha = alpha.value
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -185,9 +206,9 @@ private fun IdentityChooserScreen(
         } else {
             Card(
                 modifier = cardModifier,
-                shape = RoundedCornerShape(15.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
             ) {
                 IdentityChooserContent(
                     isMiuix = false,
@@ -200,6 +221,7 @@ private fun IdentityChooserScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun IdentityChooserContent(
     isMiuix: Boolean,
@@ -235,38 +257,38 @@ private fun IdentityChooserContent(
         }
     } else {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("选择要打开的身份码", style = MaterialTheme.typography.titleMedium)
+            Text("选择要打开的身份码", style = MaterialTheme.typography.headlineSmall)
             Spacer(modifier = Modifier.height(4.dp))
-            Button(
+            FilledTonalButton(
                 onClick = onTaobao,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(15.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFFF8A00),
-                    contentColor = Color.White
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             ) {
                 Text("淘宝身份码")
             }
-            Button(
+            FilledTonalButton(
                 onClick = onPdd,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(15.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFE53935),
-                    contentColor = Color.White
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                 )
             ) {
                 Text("拼多多身份码")
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Button(
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(
                 onClick = onClose,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(15.dp)
+                modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes()
             ) {
                 Text("关闭")
             }

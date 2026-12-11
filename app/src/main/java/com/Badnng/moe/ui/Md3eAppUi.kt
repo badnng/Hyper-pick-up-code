@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -31,6 +32,7 @@ import com.Badnng.moe.ui.component.Md3eSettingsListItem
 import com.Badnng.moe.ui.component.Md3eBlockedWordsEditor
 import com.Badnng.moe.ui.component.Md3ePromptEditor
 import com.Badnng.moe.ui.component.Md3eOrderDetailContent
+import com.Badnng.moe.ui.component.Md3eOcrTracePage
 import com.Badnng.moe.ui.component.Md3eUpdateDownloadButton
 import com.Badnng.moe.ui.screen.settings.Md3eMessageBlock
 import com.Badnng.moe.ui.screen.settings.Md3ePrimaryActionButton
@@ -67,8 +69,8 @@ val md3eAppUi = AppUi(
     preferenceSwitchItem = { title, description, checked, onCheckedChange ->
         Md3ePreferenceSwitchItem(title, description, checked, onCheckedChange)
     },
-    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, performHaptic ->
-        Md3eNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, performHaptic)
+    notificationAppsTopBarAction = { showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic ->
+        Md3eNotificationAppsTopBarAction(showSystemApps, onShowSystemAppsChange, onSearchClick, performHaptic)
     },
     topBarBackButton = { onClick, supportingPane ->
         IconButton(onClick = rememberTopBarBackClick(onClick)) {
@@ -86,6 +88,9 @@ val md3eAppUi = AppUi(
     },
     orderDetailContent = { state, actions, modifier ->
         Md3eOrderDetailContent(state, actions, modifier)
+    },
+    ocrTracePage = { state, onDismiss ->
+        Md3eOcrTracePage(state, onDismiss)
     },
     fullScreenImageCloseButton = { onClick ->
         androidx.compose.material3.Surface(
@@ -113,7 +118,7 @@ val md3eAppUi = AppUi(
             label = { Text(label) },
             singleLine = singleLine,
             modifier = modifier,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.large,
         )
     },
     brandFeatureWordsEditor = { words, input, enabled, onInputChange, onAdd, onRemove ->
@@ -130,9 +135,21 @@ val md3eAppUi = AppUi(
 private fun Md3eNotificationAppsTopBarAction(
     showSystemApps: Boolean,
     onShowSystemAppsChange: (Boolean) -> Unit,
+    onSearchClick: () -> Unit,
     performHaptic: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = {
+            performHaptic()
+            onSearchClick()
+        }
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = "搜索应用"
+        )
+    }
     Box {
         IconButton(
             onClick = {

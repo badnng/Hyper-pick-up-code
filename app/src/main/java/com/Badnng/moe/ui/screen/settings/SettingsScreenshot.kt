@@ -21,12 +21,15 @@ import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.repeatOnLifecycle
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -37,6 +40,8 @@ fun ScreenshotSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
     var mediaProjectionNoPromptEnabled by remember { mutableStateOf(prefs.getBoolean("media_projection_no_prompt_enabled", false)) }
     var shizukuReady by remember { mutableStateOf(false) }
     var rootReady by remember { mutableStateOf(false) }
+    var noPromptUpdating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val mediaProjectionNoPromptConflictActive = captureMode == "media_projection" && mediaProjectionNoPromptEnabled
 
     DisposableEffect(prefs) {
@@ -60,34 +65,37 @@ fun ScreenshotSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
         }
     }
 
-    LaunchedEffect(Unit) {
-        // Root 不需要高频检测；只检查一次 su 是否存在，避免在未使用时频繁触发 Magisk 提示。
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        // Root 不需要高频检测；每次挂载只检查一次 su 是否存在，避免在未使用时频繁触发 Magisk 提示。
         rootReady = withContext(Dispatchers.IO) { RootHelper.isSuAvailable() }
-        while (true) {
-            shizukuReady = withContext(Dispatchers.IO) { isShizukuReady() }
-            if (!shizukuReady && captureMode == "shizuku") {
-                captureMode = "media_projection"
-                prefs.edit().putString("capture_mode", "media_projection").apply()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                shizukuReady = withContext(Dispatchers.IO) { isShizukuReady() }
+                if (!shizukuReady && captureMode == "shizuku") {
+                    captureMode = "media_projection"
+                    prefs.edit().putString("capture_mode", "media_projection").apply()
+                }
+                if (!rootReady && captureMode == "root") {
+                    captureMode = "media_projection"
+                    prefs.edit().putString("capture_mode", "media_projection").apply()
+                }
+                if ((captureMode == "media_projection" || mediaProjectionNoPromptConflictActive) && volumeKeyShortcutEnabled) {
+                    Thread {
+                        if (rootReady) {
+                            AccessibilityShortcutHelper.disableServiceWithRoot(context)
+                        } else if (shizukuReady) {
+                            AccessibilityShortcutHelper.disableServiceWithShizuku(context)
+                        }
+                    }.start()
+                    volumeKeyShortcutEnabled = false
+                    prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
+                } else if (!shizukuReady && !rootReady && volumeKeyShortcutEnabled) {
+                    volumeKeyShortcutEnabled = false
+                    prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
+                }
+                delay(1500)
             }
-            if (!rootReady && captureMode == "root") {
-                captureMode = "media_projection"
-                prefs.edit().putString("capture_mode", "media_projection").apply()
-            }
-            if ((captureMode == "media_projection" || mediaProjectionNoPromptConflictActive) && volumeKeyShortcutEnabled) {
-                Thread {
-                    if (rootReady) {
-                        AccessibilityShortcutHelper.disableServiceWithRoot(context)
-                    } else if (shizukuReady) {
-                        AccessibilityShortcutHelper.disableServiceWithShizuku(context)
-                    }
-                }.start()
-                volumeKeyShortcutEnabled = false
-                prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
-            } else if (!shizukuReady && !rootReady && volumeKeyShortcutEnabled) {
-                volumeKeyShortcutEnabled = false
-                prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
-            }
-            delay(1500)
         }
     }
     val isMiuix = rememberMiuixStyle()
@@ -119,26 +127,32 @@ fun ScreenshotSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
     }
 
     val toggleNoPrompt: () -> Unit = {
-        if (noPromptEnabled) {
+        if (noPromptEnabled && !noPromptUpdating) {
             performHaptic()
-            val targetEnabled = !mediaProjectionNoPromptEnabled
-            val success = AccessibilityShortcutHelper.setProjectMediaAppOpsWithShizuku(
-                context,
-                targetEnabled,
-            )
-            if (success) {
-                mediaProjectionNoPromptEnabled = targetEnabled
-                prefs.edit().putBoolean("media_projection_no_prompt_enabled", targetEnabled).apply()
-                if (targetEnabled && volumeKeyShortcutEnabled) {
-                    Thread {
-                        if (rootReady) {
-                            AccessibilityShortcutHelper.disableServiceWithRoot(context)
-                        } else if (shizukuReady) {
-                            AccessibilityShortcutHelper.disableServiceWithShizuku(context)
-                        }
-                    }.start()
-                    volumeKeyShortcutEnabled = false
-                    prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
+            noPromptUpdating = true
+            scope.launch {
+                val targetEnabled = !mediaProjectionNoPromptEnabled
+                val success = withContext(Dispatchers.IO) {
+                    AccessibilityShortcutHelper.setProjectMediaAppOpsWithShizuku(
+                        context,
+                        targetEnabled,
+                    )
+                }
+                noPromptUpdating = false
+                if (success) {
+                    mediaProjectionNoPromptEnabled = targetEnabled
+                    prefs.edit().putBoolean("media_projection_no_prompt_enabled", targetEnabled).apply()
+                    if (targetEnabled && volumeKeyShortcutEnabled) {
+                        Thread {
+                            if (rootReady) {
+                                AccessibilityShortcutHelper.disableServiceWithRoot(context)
+                            } else if (shizukuReady) {
+                                AccessibilityShortcutHelper.disableServiceWithShizuku(context)
+                            }
+                        }.start()
+                        volumeKeyShortcutEnabled = false
+                        prefs.edit().putBoolean("volume_key_shortcut_enabled", false).apply()
+                    }
                 }
             }
         }
@@ -175,31 +189,18 @@ fun ScreenshotSettingsContent(performHaptic: () -> Unit, topPadding: androidx.co
         if (isMiuix) {
             SmallTitle(text = "截图技术方案")
             MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                OverlayDropdownPreference(
+                val captureModes = listOf("media_projection", "shizuku", "root")
+                MiuixGlassRichDropdownPreference(
                     title = "截图技术方案",
-                    entries = listOf(
-                        top.yukonga.miuix.kmp.basic.DropdownEntry(
-                            items = listOf(
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "共享屏幕",
-                                    selected = captureMode == "media_projection",
-                                    onClick = { selectCaptureMode("media_projection") },
-                                ),
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "纯 Shizuku 模式",
-                                    selected = captureMode == "shizuku",
-                                    enabled = shizukuReady,
-                                    onClick = { selectCaptureMode("shizuku") },
-                                ),
-                                top.yukonga.miuix.kmp.basic.DropdownItem(
-                                    text = "Root 免授权",
-                                    selected = captureMode == "root",
-                                    enabled = rootReady,
-                                    onClick = { selectCaptureMode("root") },
-                                )
-                            )
-                        )
-                    )
+                    options = listOf(
+                        MiuixGlassDropdownOption(text = "共享屏幕"),
+                        MiuixGlassDropdownOption(text = "纯 Shizuku 模式", enabled = shizukuReady),
+                        MiuixGlassDropdownOption(text = "Root 免授权", enabled = rootReady),
+                    ),
+                    selectedIndex = captureModes.indexOf(captureMode).coerceAtLeast(0),
+                    onSelectedIndexChange = { index ->
+                        selectCaptureMode(captureModes[index])
+                    },
                 )
             }
         } else {

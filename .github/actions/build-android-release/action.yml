@@ -64,16 +64,16 @@ runs:
       with:
         path: |
           ${{ env.ANDROID_SDK_DIR }}/cmdline-tools/22.0
-          ${{ env.ANDROID_SDK_DIR }}/platforms/android-37.0
+          ${{ env.ANDROID_SDK_DIR }}/platforms/android-37.2
           ${{ env.ANDROID_SDK_DIR }}/build-tools/36.1.0
         # v2 使用 runner 自有目录；不要恢复包含 /usr/local 绝对路径的 v1 缓存。
-        key: android-sdk-${{ runner.os }}-${{ runner.arch }}-37.0-bt-36.1.0-ct-22.0-v2
+        key: android-sdk-${{ runner.os }}-${{ runner.arch }}-37.2-bt-36.1.0-ct-22.0-v2
 
     - name: Set up Android SDK and install packages
       uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       with:
         cmdline-tools-version: '15859902' # 对应缓存目录 cmdline-tools/22.0
-        packages: 'platform-tools platforms;android-37.0 build-tools;36.1.0'
+        packages: 'platform-tools platforms;android-37.2 build-tools;36.1.0'
         log-accepted-android-sdk-licenses: false
 
     - name: Decode signing key

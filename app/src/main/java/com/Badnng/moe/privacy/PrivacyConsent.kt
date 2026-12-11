@@ -17,6 +17,10 @@ object PrivacyConsent {
     private const val LEGACY_NETWORK_UPDATE_ENABLED_KEY = "network_update_enabled"
     private const val POLICY_ASSET_NAME = "PRIVACY.md"
 
+    /** 进程级缓存：宿主挂载后可在 IO 线程静默预热，弹窗打开时第 0 帧即有完整正文。 */
+    @Volatile
+    private var cachedPolicyDocument: PrivacyPolicyDocument? = null
+
     fun isAccepted(preferences: SharedPreferences): Boolean =
         preferences.getBoolean(ACCEPTED_KEY, false)
 
@@ -64,22 +68,32 @@ object PrivacyConsent {
         }
     }
 
-    fun loadPolicy(context: Context): PrivacyPolicyDocument = runCatching {
-        context.assets.open(POLICY_ASSET_NAME)
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-    }.fold(
-        onSuccess = { text ->
-            PrivacyPolicyDocument(
-                content = text.trim(),
-                isAvailable = text.isNotBlank(),
-            )
-        },
-        onFailure = {
-            PrivacyPolicyDocument(
-                content = "协议内容加载失败，暂时无法记录同意状态。请稍后重试。",
-                isAvailable = false,
-            )
-        },
-    )
+    fun cachedPolicy(): PrivacyPolicyDocument? = cachedPolicyDocument
+
+    fun loadPolicy(context: Context): PrivacyPolicyDocument {
+        cachedPolicyDocument?.let { return it }
+        val document = runCatching {
+            context.assets.open(POLICY_ASSET_NAME)
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+        }.fold(
+            onSuccess = { text ->
+                PrivacyPolicyDocument(
+                    content = text.trim(),
+                    isAvailable = text.isNotBlank(),
+                )
+            },
+            onFailure = {
+                PrivacyPolicyDocument(
+                    content = "协议内容加载失败，暂时无法记录同意状态。请稍后重试。",
+                    isAvailable = false,
+                )
+            },
+        )
+        // 失败结果不缓存，下次挂载会重试。
+        if (document.isAvailable) {
+            cachedPolicyDocument = document
+        }
+        return document
+    }
 }

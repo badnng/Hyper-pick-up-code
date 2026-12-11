@@ -10,6 +10,9 @@ import com.Badnng.moe.rules.SimpleRuleSource
 import com.Badnng.moe.rules.LuckinQrRule
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +55,7 @@ class TextRecognitionHelper(private val context: Context) {
         val engineResult: PickupTwoPassEngine.EngineResult? = null,
     )
 
-    suspend fun recognizeAll(bitmap: Bitmap, sourceApp: String? = null, sourcePkg: String? = null, existingOcr: OcrResult? = null): Pair<RecognitionResult, OcrResult> {
+    suspend fun recognizeAll(bitmap: Bitmap, sourceApp: String? = null, sourcePkg: String? = null, existingOcr: OcrResult? = null, skipBarcodeScan: Boolean = false, knownQrCode: String? = null): Pair<RecognitionResult, OcrResult> {
         Log.d("RecognitionMonitor", "=== recognizeAll 开始 ===")
 
         // 使用已有的 OCR 结果或重新识别
@@ -65,6 +68,8 @@ class TextRecognitionHelper(private val context: Context) {
             Log.d("RecognitionMonitor", "复用已有 OCR 结果")
         } else {
             val rawOcr = paddleOcr.recognizeAsync(bitmap)
+            // 原生推理不可中断时，返回后立刻检查取消，不再继续规则与二次识别。
+            currentCoroutineContext().ensureActive()
             Log.d("RecognitionMonitor", "OCR result: ${if (rawOcr != null) "not null, blocks=${rawOcr.textBlocks.size}" else "NULL"}")
             val rawFullText = rawOcr?.fullText ?: ""
             val textBlocks = rawOcr?.textBlocks ?: emptyList()
@@ -81,13 +86,19 @@ class TextRecognitionHelper(private val context: Context) {
             )
 
             // 保留 ML Kit 条码扫描
-            barcodeResult = barcodeScanner?.let { scanner ->
-                val image = InputImage.fromBitmap(bitmap, 0)
-                try {
-                    withContext(Dispatchers.Main) {
-                        scanner.process(image).await()
-                    }
-                } catch (e: Exception) { null }
+            barcodeResult = if (skipBarcodeScan) {
+                null
+            } else {
+                barcodeScanner?.let { scanner ->
+                    val image = InputImage.fromBitmap(bitmap, 0)
+                    try {
+                        withContext(Dispatchers.Main) {
+                            scanner.process(image).await()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) { null }
+                }
             }
         }
 
@@ -104,7 +115,7 @@ class TextRecognitionHelper(private val context: Context) {
         // 同时提高阈值到3，避免"我的包裹"这类文字误触发
         val isLikelyHomePage = homePageElementCount >= engine.rules.homepageDetection.threshold
 
-        var qrCode = barcodeResult?.firstOrNull()?.rawValue
+        var qrCode = if (skipBarcodeScan) knownQrCode else barcodeResult?.firstOrNull()?.rawValue
         if (qrCode != null && (qrCode.contains("http://", ignoreCase = true) || qrCode.contains("https://", ignoreCase = true))) {
             qrCode = null
         }

@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -43,6 +42,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -72,7 +72,8 @@ import com.Badnng.moe.ui.miuix.MiuixCardShadowOffsetY
 import com.Badnng.moe.ui.miuix.MiuixCardShadowRadius
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlurEffect
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -194,7 +195,12 @@ private val CardMorphHorizontalClearance = 6.dp
  * [orderMorphKey] / [groupMorphKey]；`LocalCardMorphSource` 为 null（三段式大屏）时直接透传内容。
  */
 @Composable
-internal fun CardMorphCard(morphKey: String, payload: Any? = null, content: @Composable () -> Unit) {
+internal fun CardMorphCard(
+    morphKey: String,
+    payload: Any? = null,
+    cornerRadius: Dp = CardMorphCornerRadius,
+    content: @Composable () -> Unit,
+) {
     val source = LocalCardMorphSource.current
     if (source == null) {
         content()
@@ -224,7 +230,7 @@ internal fun CardMorphCard(morphKey: String, payload: Any? = null, content: @Com
                         right = position.x + size.width,
                         bottom = position.y + size.height,
                     ),
-                    cornerRadius = CardMorphCornerRadius,
+                    cornerRadius = cornerRadius,
                     visibleRect = coordinates.boundsInRoot(),
                 )
                 if (boundsState.value != next) boundsState.value = next
@@ -502,6 +508,31 @@ class CardMorphController internal constructor(
         val front = sessions.maxByOrNull { it.progress } ?: return bottomReveal.value
         if (front.collapsing) return 0f
         return bottomReveal.value * (1f - (front.progress / HOME_BOTTOM_FADE_END).coerceIn(0f, 1f))
+    }
+
+    /**
+     * [session] **之上**（叠加层里后绘制、压住它）的会话中最靠前的进度。
+     *
+     * 这条查询在每条会话的 `drawWithContent` / `graphicsLayer` 里逐帧读取；原来的
+     * `sessions.dropWhile { ... }.drop(1).maxOfOrNull { ... }` 每次都会生成两个中间列表和迭代器，
+     * 动画期间就是稳定的 GC 抖动源。改成手写索引循环，除读取本身外零分配。
+     */
+    internal fun coverProgressAbove(session: CardMorphSession): Float {
+        val count = sessions.size
+        var index = -1
+        for (i in 0 until count) {
+            if (sessions[i] === session) {
+                index = i
+                break
+            }
+        }
+        if (index < 0) return 0f
+        var maxProgress = 0f
+        for (i in index + 1 until count) {
+            val progress = sessions[i].progress
+            if (progress > maxProgress) maxProgress = progress
+        }
+        return maxProgress
     }
 
     /**
@@ -846,6 +877,58 @@ private class MorphFrame(
 )
 
 /**
+ * 容器圆角矩形的 Path 缓存（每条会话一份）。
+ *
+ * 转场容器的 `drawWithContent` 在动画期间每帧都跑；同一进度上也可能因为压暗、阴影等状态重绘。
+ * 几何没变时直接复用上一帧的 Path，连 `addRoundRect` 都不再执行；需要重建时用 `rewind()` 清空
+ * 但保留内部缓冲，避免每帧重新分配 native 路径。
+ *
+ * 注意：这**只是** drawWithContent 内部的容器路径。帧几何（`morphFrame`）仍在上面的
+ * `drawWithContent` 与下面两处 `graphicsLayer` 里各算一次——绘制与图层变换没有同帧顺序契约，
+ * 参数也不相同（clearance / cornerSquareProgress / size 来源），严禁合并缓存。
+ */
+private class MorphContainerPath {
+    val path = Path()
+    private var hasGeometry = false
+    private var x = 0f
+    private var y = 0f
+    private var width = 0f
+    private var height = 0f
+    private var radius = 0f
+
+    fun update(frame: MorphFrame): Path {
+        if (
+            hasGeometry &&
+            x == frame.curX &&
+            y == frame.curY &&
+            width == frame.curW &&
+            height == frame.curH &&
+            radius == frame.radius
+        ) {
+            return path
+        }
+        x = frame.curX
+        y = frame.curY
+        width = frame.curW
+        height = frame.curH
+        radius = frame.radius
+        hasGeometry = true
+        path.rewind()
+        path.addRoundRect(
+            RoundRect(
+                left = x,
+                top = y,
+                right = x + width,
+                bottom = y + height,
+                radiusX = radius,
+                radiusY = radius,
+            ),
+        )
+        return path
+    }
+}
+
+/**
  * [sink] 为下层会话的下沉系数（栈顶会话恒传 1f = 不下沉）。
  * 矩形与圆角一起按 [sink] 做绕屏幕中心的相似变换，因此容器路径、裁剪路径、
  * 内容层的可见边界三者始终重合（`clip(w·s, r·s) ≡ scale(s) ∘ clip(w, r)`），
@@ -975,10 +1058,7 @@ fun MiuixCardMorphOverlay(
                         if (session === topSession) {
                             0f
                         } else {
-                            controller.sessions
-                                .dropWhile { it !== session }
-                                .drop(1)
-                                .maxOfOrNull { it.progress } ?: 0f
+                            controller.coverProgressAbove(session)
                         }
                     },
                 ) {
@@ -1010,22 +1090,49 @@ fun MiuixCardMorphOverlay(
                     .pointerInput(overlaySize, targetRadiusPx) {
                         detectTapGestures(onPress = { position ->
                             val owner = latestCollapsingSession.value
-                            if (owner != null && (owner.bounds.visibleRect.contains(position) || sessionContains(
-                                    owner, position, overlaySize, targetRadiusPx,
-                                    with(density) { CardMorphHorizontalClearance.toPx() },
-                                    with(density) { owner.bounds.cornerRadius.toPx() },
-                                ))
+                            // 背景模糊层按与 BottomSheet 一致的 blurScale（1.0 -> 0.94）绕屏幕中心微缩，
+                            // 先把触点反算回未缩放坐标再查卡片登记表，避免边缘卡片偏移漏命中。
+                            val backdropProgress = (controller.sessions.maxOfOrNull { it.progress } ?: 0f)
+                                .coerceIn(0f, 1f)
+                            val blurCurve = Math.pow(backdropProgress.toDouble(), 0.70).toFloat()
+                            val sinkScale = (1f - 0.06f * blurCurve).coerceAtLeast(0.05f)
+                            val unscaledPosition = if (
+                                overlaySize.width > 0 && overlaySize.height > 0 && sinkScale < 0.999f
                             ) {
-                                // 视觉上仍在旧容器内，就从它这一帧的进度掉头；不能让容器
-                                // 背后登记的另一张卡片把这次点击抢走。
-                                if (latestHapticEnabled.value) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                controller.reverseCollapse(owner)
+                                val cx = overlaySize.width / 2f
+                                val cy = overlaySize.height / 2f
+                                Offset(
+                                    x = cx + (position.x - cx) / sinkScale,
+                                    y = cy + (position.y - cy) / sinkScale,
+                                )
                             } else {
-                                // 只有已经露出旧容器外的卡片才启动独立会话。旧会话继续退场，
-                                // 新会话同时进场；不等待旧动画结束，也不重置它的进度。
-                                controller.cardAt(position)?.let {
+                                position
+                            }
+                            val tappedKey = controller.cardAt(unscaledPosition) ?: controller.cardAt(position)
+                            when {
+                                tappedKey != null && owner != null && tappedKey == owner.key -> {
+                                    // 点回正在收回的原卡片：从当前进度掉头继续铺回详情。
                                     if (latestHapticEnabled.value) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    controller.beginExpand(it)
+                                    controller.reverseCollapse(owner)
+                                }
+                                tappedKey != null -> {
+                                    // 点到列表里的另一张卡片：即使旧容器尚未缩回原位、仍覆盖该区域，
+                                    // 也直接为新卡片启动并行展开会话；旧会话继续退场，互不打断。
+                                    if (latestHapticEnabled.value) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    controller.beginExpand(tappedKey)
+                                }
+                                owner != null && (
+                                    owner.bounds.visibleRect.contains(unscaledPosition) ||
+                                        owner.bounds.visibleRect.contains(position) ||
+                                        sessionContains(
+                                            owner, position, overlaySize, targetRadiusPx,
+                                            with(density) { CardMorphHorizontalClearance.toPx() },
+                                            with(density) { owner.bounds.cornerRadius.toPx() },
+                                        )
+                                    ) -> {
+                                    // 点在正在收回的容器空白处（未命中其他卡片）：撤回收回。
+                                    if (latestHapticEnabled.value) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    controller.reverseCollapse(owner)
                                 }
                             }
                         })
@@ -1080,6 +1187,7 @@ private fun CardMorphLayer(
     val shadowRadiusPx = with(density) { MiuixCardShadowRadius.toPx() }
     val shadowOffsetYPx = with(density) { MiuixCardShadowOffsetY.toPx() }
     val morphShadowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val containerPath = remember { MorphContainerPath() }
     val cornerSquareProgress = animateFloatAsState(
         targetValue = if (session.pushRequested && !session.collapsing) 1f else 0f,
         animationSpec = tween(CARD_MORPH_CORNER_SQUARE_MILLIS),
@@ -1092,39 +1200,22 @@ private fun CardMorphLayer(
     // backdrop 里录的是**根层**（主页）的内容，采样它等于把主页快照画到下层的详情内容上——
     // 下层那页不是被糊了，而是被整个换成了主页，看起来就完全没模糊（真机逐帧已确认）。
     // 也不能给本层再挂一个 layerBackdrop 去采样自己：本层内容与模糊层同处一棵子树，会构成递归渲染。
-    val coverBrightness = if (isDarkTheme) -0.3f else -0.5f
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .drawWithContent {
                 val t = session.progress.coerceIn(0f, 1f)
-                // 被上层会话盖住多少 → 整页下沉多少，量与 CardMorphBackdrop 的
-                // `scale = 1 - 0.15t` 严格一致（同一个 0.15，不新增常量）。
-                // 在绘制阶段读，避免每帧把整棵详情子树重组一遍。
                 val cover = coverProgressProvider().coerceIn(0f, 1f)
-                // 旧会话与新会话并行时，各自的形变路径必须独立。新会话可以
-                // 模糊、压暗旧会话，但不能把正在退场的旧容器再缩放一次。
-                val sink = if (session.collapsing) 1f else 1f - 0.15f * cover
+                // 与 BottomSheet 一致：下层详情容器本身保持 1:1 满铺（不缩容器外框、无黑边），
+                // 景深微缩只施加在下层内容的模糊渲染层。
                 val frame = morphFrame(
-                    from, size.width, size.height, sourceRadiusPx, targetRadiusPx, t, sink,
+                    from, size.width, size.height, sourceRadiusPx, targetRadiusPx, t, sink = 1f,
                     horizontalClearancePx, cornerSquareProgress.value,
                 )
                 if (frame.curW <= 0.01f || frame.curH <= 0.01f) return@drawWithContent
 
-                val container = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            rect = Rect(
-                                frame.curX,
-                                frame.curY,
-                                frame.curX + frame.curW,
-                                frame.curY + frame.curH,
-                            ),
-                            cornerRadius = CornerRadius(frame.radius, frame.radius),
-                        ),
-                    )
-                }
+                // 几何未变时复用上一帧的 Path；变化时 rewind() 保留内部缓冲，不重建 native 路径。
+                val container = containerPath.update(frame)
                 // 原卡片在活跃会话期间收起自身阴影；这里沿同一个 frame 的位置、尺寸和圆角
                 // 绘制阴影，避免卡片已铺开、阴影仍停在列表原位。满屏后阴影自然落在视口外。
                 if (!isDarkTheme) {
@@ -1153,6 +1244,15 @@ private fun CardMorphLayer(
                 clipPath(container) {
                     // 内容在下层，带 12dp 上浮，早期完全透明（此时看到的是源卡片）。
                     this@drawWithContent.drawContent()
+                    // 并行二层详情展开时，对整块下层详情叠加与 MiuixModalScrim 一致的压暗曲线。
+                    if (!session.collapsing && cover > 0.003f) {
+                        val edgeFade = (cover / 0.07f).coerceIn(0f, 1f)
+                        val scrimCurve = Math.pow(cover.toDouble(), 0.30).toFloat() * edgeFade
+                        val dimAlpha = (if (isDarkTheme) 0.46f else 0.32f) * scrimCurve
+                        if (dimAlpha > 0.001f) {
+                            drawRect(Color.Black.copy(alpha = dimAlpha))
+                        }
+                    }
                 }
             },
     ) {
@@ -1162,40 +1262,27 @@ private fun CardMorphLayer(
                 .fillMaxSize()
                 .graphicsLayer {
                     val t = session.progress.coerceIn(0f, 1f)
-                    // 被上层盖住时本层要与容器同步绕屏幕中心下沉（量与 CardMorphBackdrop 一致），
-                    // 同一段进度也驱动下面的模糊。在图层块（绘制阶段）里读进度，
-                    // 避免每帧把这一整棵子树重组一遍。
+                    // 被上层盖住时按与 MiuixModalScrim 一致的曲线做 1.0 -> 0.94 居中景深微缩 + 模糊。
                     val cover = coverProgressProvider().coerceIn(0f, 1f)
-                    val sink = if (session.collapsing) 1f else 1f - 0.15f * cover
-                    val frame = morphFrame(from, size.width, size.height, sourceRadiusPx, targetRadiusPx, t, sink, horizontalClearancePx)
-                    // contentScale 只含 t（morphFrame 已把 sink 从它里面摘出去），
-                    // 这里再乘上同一个 sink 才是最终缩放——只乘一次。
-                    val contentScale = frame.contentScale * frame.sinkScale
+                    val coverBlurCurve = Math.pow(cover.toDouble(), 0.70).toFloat()
+                    val coverScale = if (session.collapsing) 1f else 1f - 0.06f * coverBlurCurve
+                    // 这里必须独立计算 frame：graphicsLayer 与上面的 drawWithContent 没有同帧顺序契约，
+                    // 参数也不同（此处不含 cornerSquareProgress、size 取内容层）。禁止与另外两处合并。
+                    val frame = morphFrame(from, size.width, size.height, sourceRadiusPx, targetRadiusPx, t, sink = 1f, horizontalClearancePx)
+                    val contentScale = frame.contentScale * coverScale
                     scaleX = contentScale
                     scaleY = contentScale
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = frame.curX + (frame.curW - size.width * contentScale) / 2f
-                    // 垂直锚点 = 容器顶边 frame.curY（详情页第 0 行像素落在容器顶边）。
-                    // transformOrigin 是**左上角**（见上面那行），绕左上角缩放不会让顶边位移，
-                    // 所以这里**不需要**任何 (1 - contentScale) 项——上一轮按「绕中心缩放」多减了
-                    // size.height·(1-contentScale)/2，把内容整体抬高（真机实测首帧 +32px）。
-                    // 剩下的 12dp 是原有的上浮，随 contentAlpha 淡出；t=1 时 curY=0、alpha=1，
-                    // 本式归 0，与真实详情页顶格重合（问题①的静止态）。
-                    // 与问题②/第一轮的关系：cover=0 时 curY == size.height·(1-contentScale)/2，
-                    // 本式因此**代数恒等**于问题②那一版 `translationY`——真正删掉的只有 srcOffsetY。
-                    translationY = frame.curY + ContentDrift.toPx() * (1f - frame.contentAlpha)
+                    // 垂直锚点 = 容器顶边 frame.curY；仅在被上层盖住做 0.94 景深微缩时向容器中心微调。
+                    translationY = frame.curY + (1f - coverScale) * frame.curH / 2f + ContentDrift.toPx() * (1f - frame.contentAlpha)
                     alpha = frame.contentAlpha
-                    if (cover > 0.001f) {
-                        val radius = 56f * cover
-                        renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                    if (!session.collapsing && cover > 0.003f) {
+                        val radius = 60f * coverBlurCurve
+                        if (radius > 0.5f) {
+                            renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                        }
                     }
-                }
-                // 压暗单独一层，与背景层的 brightness 补偿同一个量级。
-                .drawWithContent {
-                    drawContent()
-                    val cover = coverProgressProvider().coerceIn(0f, 1f)
-                    val dim = (-coverBrightness * cover).coerceIn(0f, 1f)
-                    if (dim > 0.001f) drawRect(Color.Black.copy(alpha = dim))
                 },
         ) {
             // 静止详情页的空白区域也要挡住主页，否则点空白处可能落到背后卡片。
@@ -1217,6 +1304,8 @@ private fun CardMorphLayer(
                         val t = session.progress.coerceIn(0f, 1f)
                         val fullWidth = if (overlaySize.width > 0) overlaySize.width.toFloat() else size.width
                         val fullHeight = if (overlaySize.height > 0) overlaySize.height.toFloat() else size.height
+                        // 源卡片层同样独立计算 frame：它用 overlaySize（而非本层 size）做整屏基准，
+                        // 与内容层 / drawWithContent 的参数不同，三处不共享缓存。
                         val frame = morphFrame(from, fullWidth, fullHeight, sourceRadiusPx, targetRadiusPx, t, clearancePx = horizontalClearancePx)
                         val w0 = from.width
                         val srcScale = if (w0 > 0f) frame.curW / w0 else 1f
@@ -1292,10 +1381,11 @@ private fun Modifier.blockMorphCardTouches(): Modifier = pointerInput(Unit) {
 }
 
 /**
- * 铺开过程中的背景：整块下沉（Pronto 的 background sinking，scale = 1 - 0.15t）后取样，
- * 再叠加与 `MiuixModalScrim` 完全相同的模糊参数与黑色压暗，因此观感与 BottomSheet 一致。
+ * 铺开过程中的背景：与 `MiuixModalScrim`（BottomSheet 遮罩）完全统一——
+ * 底层真实页面保持 1:1 满铺，只在模糊采样层内向中心做 1.0 → 0.94 景深微缩，
+ * 外沿以页面底色无缝衔接后再进模糊管线，彻底无黑边且观感与 BottomSheet 一致。
  *
- * 拆成独立函数是为了让「按进度重组」只发生在这一层：模糊半径必须在组合期确定，
+ * 拆成独立函数是为了让「按进度重组」只发生在这一层：模糊参数在组合期计算，
  * 若写在 [MiuixCardMorphOverlay] 主体里，详情内容会跟着每帧重组。
  */
 @Composable
@@ -1305,78 +1395,59 @@ private fun CardMorphBackdrop(
     progressProvider: () -> Float,
 ) {
     val progress = progressProvider().coerceIn(0f, 1f)
+    if (progress <= 0.003f) return
+    val edgeFade = (progress / 0.07f).coerceIn(0f, 1f)
+    val blurCurve = Math.pow(progress.toDouble(), 0.70).toFloat()
+    val scrimCurve = Math.pow(progress.toDouble(), 0.30).toFloat() * edgeFade
     val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
 
     if (backdrop != null) {
-        val baseBrightness = if (isDarkTheme) -0.3f else -0.5f
-        // ① 整屏底色垫在最外层，**不参与下沉**。
-        // 下沉后模糊层只剩 85%，四周必然露出一圈；这一圈在原版里是窗口底色（列表页缩小后露出
-        // 应用背景），所以这里也必须垫一层页面底色，并且压到跟模糊层同一个调子——模糊层内部的
-        // `brightness = baseBrightness × p` 起的就是这个作用，这里用等量黑代替。
-        // 早期版本把底色写在下沉层**内部**，那一圈于是完全透明：背后真正的、未模糊也未压暗的
-        // 主页从四周透出来，而且越到后面露得越宽——看起来就是「模糊背景上压了一块矩形遮罩」。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(surfaceColor)
-                .background(Color.Black.copy(alpha = (-baseBrightness * progress).coerceIn(0f, 1f))),
+        val baseBrightness = if (isDarkTheme) -0.08f else -0.10f
+        val tintAlpha = if (isDarkTheme) 0.46f else 0.32f
+        val blurScale = 1f - 0.06f * blurCurve
+        val morphBlurColors = BlurDefaults.blurColors(
+            brightness = baseBrightness * blurCurve,
+            contrast = 1f + 0.10f * blurCurve,
+            saturation = 1f + 0.05f * blurCurve,
         )
-        // ② 定格的主页：下沉 + 模糊 + 提亮压暗，始终不透明。
-        // t=0 时它就是一张未模糊、未压暗的主页快照，卡片就叠在它上面
-        // （这正是 Pronto 的做法——toImageBitmap 定格后整块下沉）。
-        //
-        // 四个角必须是圆角：下沉后整块只剩 85%，四角从屏幕边上收进来，直角会像一块硬切的黑矩形。
-        // 半径恒等于**屏幕圆角**（不随进度从 0 长起来——那样动画早期四角仍近似直角）：
-        // t=0 时该层与整屏完全重合，半径正好等于系统给窗口裁的圆角，看不出差别；
-        // 之后它一边缩小、四角一边整体内收，视觉上就是"窗口本身缩小了"。
-        // graphicsLayer 的 scale 会把形状一起缩小，所以这里按 sink 反向补偿，保持视觉半径不变。
-        val density = LocalDensity.current
-        val screenRadiusPx = rememberScreenCornerRadiusPx()
-        val sinkScale = 1f - 0.15f * progress
-        val resolvedRadiusPx = if (screenRadiusPx > 0f) {
-            screenRadiusPx
-        } else {
-            with(density) { FallbackScreenCornerRadius.toPx() }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RectangleShape },
+                        onDrawBackdrop = { drawBackdrop ->
+                            drawRect(surfaceColor)
+                            scale(scaleX = blurScale, scaleY = blurScale) {
+                                drawBackdrop()
+                            }
+                        },
+                        effects = {
+                            val r = 60f * blurCurve
+                            textureBlurEffect(
+                                blurRadiusX = r,
+                                blurRadiusY = r,
+                                colors = morphBlurColors,
+                            )
+                        },
+                    )
+                    .graphicsLayer(alpha = edgeFade),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = tintAlpha * scrimCurve)),
+            )
         }
-        val sunkRadius = with(density) { (resolvedRadiusPx / sinkScale).toDp() }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    // 整块下沉：Pronto 的 background sinking，scale = 1 - 0.15t（下限 0.85）。
-                    scaleX = sinkScale
-                    scaleY = sinkScale
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                }
-                // 裁掉整层采样结果（含模糊溢出的像素），并把底色放在同一裁剪内。
-                // 单给 background / textureBlur 各传 shape 只约束各自绘制，二者的外缘
-                // 仍可能露出直角；缩放期间必须共用这个持续存在的圆角裁剪层。
-                .squircleClip(sunkRadius)
-                .background(surfaceColor)
-                .textureBlur(
-                    backdrop = backdrop,
-                    shape = RectangleShape,
-                    blurRadius = 56f * progress,
-                    colors = BlurDefaults.blurColors(
-                        brightness = baseBrightness * progress,
-                        contrast = 1f + 0.2f * progress,
-                        saturation = 1f + 0.08f * progress,
-                    ),
-                ),
-        )
-        // 黑色压暗单独一层：与 MiuixModalScrim 一致，随进度加深。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f * progress)),
-        )
     } else {
-        val fallbackAlpha = if (isDarkTheme) 0.28f else 0.36f
+        val fallbackAlpha = if (isDarkTheme) 0.42f else 0.36f
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(surfaceColor)
-                .background(Color(0xFF5A5A5A).copy(alpha = fallbackAlpha * progress)),
+                .background(
+                    Color(0xFF5A5A5A).copy(alpha = fallbackAlpha * scrimCurve),
+                ),
         )
     }
 }

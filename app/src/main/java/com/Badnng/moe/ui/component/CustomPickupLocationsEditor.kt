@@ -6,6 +6,7 @@
 package com.Badnng.moe.ui.component
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,13 +54,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.Badnng.moe.recognition.RecognitionPickupLocationPolicy
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -95,23 +99,24 @@ class CustomPickupLocationsEditorState internal constructor(context: Context) {
         locations = save(locations.filterNot { it == location })
     }
 
+    internal fun reload() {
+        locations = load()
+    }
+
     private fun load(): List<String> =
-        prefs.getString("custom_pickup_locations", "")
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.distinct()
-            ?: emptyList()
+        RecognitionPickupLocationPolicy.keywords(
+            prefs.getString(RecognitionPickupLocationPolicy.SETTINGS_KEY, "").orEmpty(),
+        )
 
     private fun save(newList: List<String>): List<String> {
         prefs.edit()
-            .putString("custom_pickup_locations", newList.joinToString(","))
+            .putString(RecognitionPickupLocationPolicy.SETTINGS_KEY, newList.joinToString(","))
             .apply()
         return newList
     }
 
     companion object {
-        const val MAX_LOCATIONS = 50
+        const val MAX_LOCATIONS = RecognitionPickupLocationPolicy.MAX_LOCATIONS
     }
 }
 
@@ -124,8 +129,18 @@ enum class AddCustomLocationResult {
 
 @Composable
 fun rememberCustomPickupLocationsEditorState(): CustomPickupLocationsEditorState {
-    val context = LocalContext.current
-    return remember(context) { CustomPickupLocationsEditorState(context) }
+    val context = LocalContext.current.applicationContext
+    val state = remember(context) { CustomPickupLocationsEditorState(context) }
+    DisposableEffect(state) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == RecognitionPickupLocationPolicy.SETTINGS_KEY) state.reload()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        state.reload()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return state
 }
 
 @Composable
@@ -164,7 +179,7 @@ fun Md3eCustomPickupLocationsEditor(
                             modifier = Modifier.size(16.dp),
                         )
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.medium,
                 )
             },
         )
@@ -194,7 +209,7 @@ fun Md3eCustomPickupLocationsEditor(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { addLocation() }),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Text(
                 text = "添加取件地点关键词，识别文本中包含这些关键词时直接将其作为取件地点。点击标签可删除。",
@@ -247,7 +262,7 @@ fun MiuixCustomPickupLocationsEditor(
                     },
                 trailingIcon = {
                     MiuixIconButton(onClick = addLocation) {
-                        MiuixIcon(MiuixIcons.Regular.Add, contentDescription = "添加取件地点")
+                        MiuixIcon(MiuixIcons.Symbol.Add.vector(), contentDescription = "添加取件地点")
                     }
                 },
                 singleLine = true,
@@ -316,7 +331,7 @@ private fun MiuixCustomLocationChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            imageVector = MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )

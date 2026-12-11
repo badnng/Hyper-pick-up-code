@@ -1,6 +1,9 @@
 package com.Badnng.moe.ui.component
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -12,7 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +28,8 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -41,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -48,6 +54,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,12 +71,18 @@ import com.Badnng.moe.rules.*
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.GroupPosition
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -77,11 +90,13 @@ import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Photos
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Photos
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.utils.MiuixIndication
@@ -145,6 +160,7 @@ fun SimpleRuleCenterPage.title(pack: SimpleRulePack): String = when (this) {
     is SimpleRuleCenterPage.BrandFeatureBrand -> brandName
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SimpleRuleCenterContent(
     state: SimpleRuleCenterState,
@@ -247,7 +263,7 @@ fun SimpleRuleCenterContent(
         state.updateTitle(state.page.title(pack))
         loading = false
     }
-    LaunchedEffect(state.page, pack) { state.updateTitle(state.page.title(pack)) }
+    SideEffect(state.page, pack) { state.updateTitle(state.page.title(pack)) }
 
     BackHandler(enabled = onBackPage == null && state.canGoBack) { backPage() }
 
@@ -261,7 +277,7 @@ fun SimpleRuleCenterContent(
             result.onSuccess {
                 wordPack = it
                 state.reset()
-                Toast.makeText(context, "已导入词汇规则", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "规则已导入", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
             }
@@ -272,8 +288,8 @@ fun SimpleRuleCenterContent(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val latestPack = wordRepo.load()
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(wordRepo.exportJson(latestPack)) }
+                    val json = wordRepo.exportJson()
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
                         ?: error("无法写入文件")
                 }
             }.onSuccess { Toast.makeText(context, "规则已导出", Toast.LENGTH_SHORT).show() }
@@ -283,7 +299,34 @@ fun SimpleRuleCenterContent(
 
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (isMiuix) top.yukonga.miuix.kmp.basic.Text("正在读取规则…") else Text("正在读取规则…")
+            if (isMiuix) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                        size = 32.dp,
+                        strokeWidth = 2.5.dp,
+                        orbitingDotSize = 4.dp,
+                    )
+                    top.yukonga.miuix.kmp.basic.Text(
+                        text = "正在读取规则…",
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContainedLoadingIndicator()
+                    Text(
+                        "正在读取规则…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         return
     }
@@ -311,27 +354,33 @@ fun SimpleRuleCenterContent(
             }
         }
         if (isMiuix) {
-            top.yukonga.miuix.kmp.overlay.OverlayDialog(
+            top.yukonga.miuix.kmp.glass.GlassDialog(
                 title = "追加内置识别规则",
                 summary = "把内置的快递、餐食、饮品取件码模板追加到当前规则，短信、通知、划词都能用；你已建的品牌和模板会原样保留，不会被覆盖。",
-                show = true,
+                show = showBuiltInRestoreConfirm,
+                backdrop = com.Badnng.moe.ui.miuix.LocalPageBackdrop.current,
                 onDismissRequest = { showBuiltInRestoreConfirm = false },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MiuixTextButton(
-                        text = "取消",
-                        onClick = { showBuiltInRestoreConfirm = false },
+                    top.yukonga.miuix.kmp.glass.GlassDialogButton(
+                        onClick = {
+                            performHaptic()
+                            showBuiltInRestoreConfirm = false
+                        },
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Normal,
                         modifier = Modifier.weight(1f),
-                    )
-                    MiuixButton(
-                        onClick = confirmRestore,
-                        modifier = Modifier.weight(1f),
-                        colors = MiuixButtonDefaults.buttonColors(),
                     ) {
-                        MiuixText("恢复", color = MaterialTheme.colorScheme.error)
+                        MiuixText("取消", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
+                    }
+                    top.yukonga.miuix.kmp.glass.GlassDialogButton(
+                        onClick = confirmRestore,
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Destructive,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MiuixText("恢复", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.button)
                     }
                 }
             }
@@ -388,8 +437,7 @@ fun SimpleRuleCenterContent(
                         { performHaptic(); openPage(SimpleRuleCenterPage.CustomIcons) },
                         null,
                     )
-                    val customLocationsText = prefs.getString("custom_pickup_locations", "") ?: ""
-                    val customLocationsCount = customLocationsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.size
+                    val customLocationsCount = rememberCustomPickupLocationsEditorState().locations.size
                     appUi.settingsGroupItem(
                         "自定义取件地点",
                         if (customLocationsCount == 0) "未设置" else "$customLocationsCount 个关键词",
@@ -412,14 +460,14 @@ fun SimpleRuleCenterContent(
                 appUi.settingsGroup(if (isMiuix) Modifier else Modifier.padding(horizontal = 12.dp)) {
                     appUi.settingsGroupItem(
                         "导入规则",
-                        "导入词汇规则包（含品牌特征词）",
+                        "兼容旧版词汇规则包，支持导入自定义取件地点和屏蔽词",
                         GroupPosition.First,
                         { performHaptic(); importLauncher.launch(arrayOf("application/json", "text/plain")) },
                         if (isMiuix) null else ({ Icon(Icons.Default.FileUpload, contentDescription = null) }),
                     )
                     appUi.settingsGroupItem(
                         "导出规则",
-                        "导出定位词、品牌表与品牌特征词",
+                        "包含定位词、品牌表、品牌特征词、自定义取件地点和屏蔽词",
                         GroupPosition.Middle,
                         { performHaptic(); exportLauncher.launch("澎湃记词汇规则-v${PickupWordRulePack.SCHEMA_VERSION}.json") },
                         if (isMiuix) null else ({ Icon(Icons.Default.FileDownload, contentDescription = null) }),
@@ -447,6 +495,7 @@ fun SimpleRuleCenterContent(
         is SimpleRuleCenterPage.BrandFeatureBrand -> BrandFeatureBrandPage(
             brandName = page.brandName,
             contentPadding = contentPadding,
+            isMiuix = isMiuix,
             performHaptic = performHaptic,
             onBack = { backPage() },
             modifier = modifier,
@@ -550,7 +599,7 @@ fun SimpleRuleCenterContent(
 
         SimpleRuleCenterPage.BlockedWords -> {
             val blockedState = rememberBlockedWordsEditorState()
-            LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding) {
+            LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding) {
                 item {
                     RuleSectionTitle("过滤短信与通知", isMiuix)
                     Box(Modifier.padding(horizontal = 12.dp)) {
@@ -633,7 +682,7 @@ private fun CreateBrandPage(
     var packageNames by rememberSaveable { mutableStateOf("") }
     var qrPatterns by rememberSaveable { mutableStateOf("") }
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -684,7 +733,7 @@ private fun BrandPage(
     val brand = pack.brands.firstOrNull { it.id == brandId } ?: return
     fun update(value: SimpleBrandRule) = onChange(pack.updateBrand(value))
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("品牌", isMiuix)
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -766,7 +815,7 @@ private fun CreateTemplatePage(
     val valid = name.isNotBlank() && codePlaceholderCount == 1 && locationPlaceholderCount <= 1 && templateSyntaxValid
 
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -840,7 +889,7 @@ private fun TemplatePage(
         templates = brand.templates.map { if (it.id == templateId) value else it }
     )))
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("模板内容", isMiuix)
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -896,7 +945,7 @@ private fun CustomLocationsPage(
     val state = rememberCustomPickupLocationsEditorState()
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -921,26 +970,45 @@ private fun CustomIconsPage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var mappings by remember { mutableStateOf(BrandIconResolver.getCustomMappings(context)) }
+    val scope = rememberCoroutineScope()
+    val iconSizePx = with(LocalDensity.current) {
+        58.dp.roundToPx().coerceAtMost(RULE_CENTER_ICON_MAX_PX)
+    }
+    var mappings by remember { mutableStateOf<List<BrandIconResolver.IconMapping>>(emptyList()) }
+    var mappingsLoaded by remember { mutableStateOf(false) }
     var pickingIndex by remember { mutableIntStateOf(-1) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val index = pickingIndex
-        if (uri != null && index in mappings.indices) {
-            BrandIconResolver.saveCustomIcon(context, uri)?.let { path ->
-                val old = mappings[index]
-                mappings = mappings.toMutableList().also { it[index] = old.copy(iconPath = path) }
-                BrandIconResolver.saveCustomMappings(context, mappings)
-            }
-        }
-        pickingIndex = -1
+    val mappingKeys = remember(mappings) { customIconMappingKeys(mappings) }
+
+    LaunchedEffect(Unit) {
+        mappings = withContext(Dispatchers.IO) { RuleCenterIconStore.loadMappings(context) }
+        mappingsLoaded = true
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val index = pickingIndex
+        pickingIndex = -1
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                BrandIconResolver.saveCustomIcon(context, uri)
+            } ?: return@launch
+            val old = mappings.getOrNull(index) ?: return@launch
+            RuleCenterIconStore.evict(old.iconPath)
+            val updated = mappings.toMutableList().also { it[index] = old.copy(iconPath = path) }
+            mappings = updated
+            RuleCenterIconStore.saveMappings(context, updated)
+        }
+    }
+
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = contentPadding, verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp)) {
         item {
             RuleSectionTitle("图标规则", isMiuix)
         }
-        items(mappings.indices.toList(), key = { index -> "$index-${mappings[index].iconPath}" }) { index ->
-            val mapping = mappings[index]
+        itemsIndexed(
+            items = mappings,
+            key = { index, _ -> mappingKeys[index] },
+            contentType = { _, _ -> CUSTOM_ICON_CONTENT_TYPE },
+        ) { index, mapping ->
             RuleSurface(isMiuix, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -957,18 +1025,18 @@ private fun CustomIconsPage(
                         } else {
                             Modifier
                                 .size(58.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .clip(MaterialTheme.shapes.large)
                                 .background(ruleMutedColor(false))
                                 .clickable { performHaptic(); pickingIndex = index; picker.launch("image/*") }
                         },
                         contentAlignment = Alignment.Center,
                     ) {
-                        val bitmap = remember(mapping.iconPath) { mapping.iconPath.takeIf(String::isNotBlank)?.let { BitmapFactory.decodeFile(it) } }
+                        val bitmap = rememberRuleCenterIcon(mapping.iconPath, iconSizePx)
                         if (bitmap != null) {
-                            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+                            Image(bitmap, null, Modifier.fillMaxSize())
                         } else if (isMiuix) {
                             top.yukonga.miuix.kmp.basic.Icon(
-                                top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Photos,
+                                MiuixIcons.Symbol.Photos.vector(),
                                 contentDescription = "选择图标",
                             )
                         } else {
@@ -978,17 +1046,19 @@ private fun CustomIconsPage(
                     Spacer(Modifier.width(12.dp))
                     RuleTextField("品牌关键词", mapping.keywords, isMiuix, Modifier.weight(1f), singleLine = true) { value ->
                         mappings = mappings.toMutableList().also { it[index] = mapping.copy(keywords = value) }
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                        RuleCenterIconStore.saveMappings(context, mappings)
                     }
                     val deleteMapping = {
-                        performHaptic(); BrandIconResolver.deleteCustomIcon(mapping.iconPath)
-                        mappings = mappings.filterIndexed { i, _ -> i != index }
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                        performHaptic()
+                        RuleCenterIconStore.deleteIcon(mapping.iconPath)
+                        val updated = mappings.filterIndexed { i, _ -> i != index }
+                        mappings = updated
+                        RuleCenterIconStore.saveMappings(context, updated)
                     }
                     if (isMiuix) {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = deleteMapping) {
                             top.yukonga.miuix.kmp.basic.Icon(
-                                top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Delete,
+                                MiuixIcons.Symbol.Delete.vector(),
                                 contentDescription = "删除图标规则",
                             )
                         }
@@ -1003,9 +1073,11 @@ private fun CustomIconsPage(
         item {
             Column {
                 Box(if (isMiuix) Modifier else Modifier.padding(horizontal = 12.dp)) {
-                    LocalAppUi.current.primaryActionButton("添加图标规则", true) {
-                        performHaptic(); mappings = mappings + BrandIconResolver.IconMapping("", "")
-                        BrandIconResolver.saveCustomMappings(context, mappings)
+                    LocalAppUi.current.primaryActionButton("添加图标规则", mappingsLoaded) {
+                        performHaptic()
+                        val updated = mappings + BrandIconResolver.IconMapping("", "")
+                        mappings = updated
+                        RuleCenterIconStore.saveMappings(context, updated)
                     }
                 }
                 RuleHelp(
@@ -1046,7 +1118,7 @@ private fun RuleTextField(
             modifier = modifier.fillMaxWidth(),
             singleLine = singleLine,
             minLines = minLines,
-            shape = RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.medium,
         )
     }
 }
@@ -1056,7 +1128,12 @@ private fun RuleSectionTitle(text: String, isMiuix: Boolean) {
     if (isMiuix) {
         top.yukonga.miuix.kmp.basic.SmallTitle(text = text)
     } else {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ruleSecondaryTextColor(false), modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall,
+            color = ruleSecondaryTextColor(false),
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -1064,14 +1141,14 @@ private fun RuleSectionTitle(text: String, isMiuix: Boolean) {
 private fun EmptyRuleHint(text: String, isMiuix: Boolean) {
     RuleSurface(isMiuix, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
         if (isMiuix) top.yukonga.miuix.kmp.basic.Text(text, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1, color = ruleSecondaryTextColor(true), modifier = Modifier.fillMaxWidth().padding(20.dp))
-        else Text(text, color = ruleSecondaryTextColor(false), modifier = Modifier.fillMaxWidth().padding(20.dp))
+        else Text(text, style = MaterialTheme.typography.bodyMedium, color = ruleSecondaryTextColor(false), modifier = Modifier.fillMaxWidth().padding(20.dp))
     }
 }
 
 @Composable
 private fun RuleHelp(text: String, isMiuix: Boolean, modifier: Modifier = Modifier) {
     if (isMiuix) top.yukonga.miuix.kmp.basic.Text(text, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = ruleSecondaryTextColor(true), modifier = modifier)
-    else Text(text, fontSize = 13.sp, lineHeight = 19.sp, color = ruleSecondaryTextColor(false), modifier = modifier)
+    else Text(text, style = MaterialTheme.typography.bodySmall, color = ruleSecondaryTextColor(false), modifier = modifier)
 }
 
 @Composable
@@ -1097,8 +1174,8 @@ private fun RuleSurface(isMiuix: Boolean, modifier: Modifier = Modifier, content
     } else {
         androidx.compose.material3.Surface(
             modifier = modifier,
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             content = content,
         )
     }
@@ -1128,6 +1205,7 @@ private fun SimpleRulePack.updateBrand(brand: SimpleBrandRule): SimpleRulePack =
  * 底部输入框 + 尾部添加按钮（回车 / 完成键同样添加），label 带数量统计。
  * 识别时先判定页面类型（餐食/快递），再用对应类型词汇定位裁剪二次识别。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WordCategoryPage(
     type: WordType,
@@ -1205,13 +1283,40 @@ private fun WordCategoryPage(
 
     if (loading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("正在读取词汇…")
+            if (isMiuix) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.Badnng.moe.ui.miuix.MiuixLoadingIndicator(
+                        size = 32.dp,
+                        strokeWidth = 2.5.dp,
+                        orbitingDotSize = 4.dp,
+                    )
+                    top.yukonga.miuix.kmp.basic.Text(
+                        text = "正在读取词汇…",
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContainedLoadingIndicator()
+                    Text(
+                        "正在读取词汇…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         return
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().imePadding(),
         contentPadding = contentPadding,
         verticalArrangement = if (isMiuix) Arrangement.Top else Arrangement.spacedBy(12.dp),
     ) {
@@ -1253,7 +1358,7 @@ private fun WordCategoryPage(
                                 trailingIcon = {
                                     MiuixIconButton(onClick = { addWord() }) {
                                         MiuixIcon(
-                                            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Add,
+                                            imageVector = MiuixIcons.Symbol.Add.vector(),
                                             contentDescription = "添加${type.displayName}",
                                         )
                                     }
@@ -1288,7 +1393,7 @@ private fun WordCategoryPage(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = { addWord() }),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = MaterialTheme.shapes.medium,
                             )
                         }
                         Text(
@@ -1333,7 +1438,7 @@ private fun Md3eWordChip(
                 modifier = Modifier.size(16.dp),
             )
         },
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.medium,
     )
 }
 
@@ -1373,12 +1478,117 @@ private fun MiuixWordChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )
     }
 }
+
+/** 规则中心自定义图标独立缓存：按文件路径 + 目标尺寸缓存降采样后的 ImageBitmap。 */
+private object RuleCenterIconStore {
+    private val cache = LruCache<String, ImageBitmap>(32)
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveMutex = Mutex()
+    private var pendingSave: Job? = null
+
+    fun loadMappings(context: Context): List<BrandIconResolver.IconMapping> =
+        BrandIconResolver.getCustomMappings(context)
+
+    fun saveMappings(context: Context, mappings: List<BrandIconResolver.IconMapping>) {
+        pendingSave?.cancel()
+        val appContext = context.applicationContext
+        val snapshot = mappings.toList()
+        pendingSave = saveScope.launch {
+            saveMutex.withLock {
+                BrandIconResolver.saveCustomMappings(appContext, snapshot)
+            }
+        }
+    }
+
+    fun deleteIcon(path: String) {
+        evict(path)
+        if (path.isBlank()) return
+        saveScope.launch { BrandIconResolver.deleteCustomIcon(path) }
+    }
+
+    fun peek(path: String, sizePx: Int): ImageBitmap? = cache.get(key(path, sizePx))
+
+    fun evict(path: String) {
+        if (path.isBlank()) return
+        val prefix = "$path@"
+        cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach(cache::remove)
+    }
+
+    fun loadIcon(path: String, sizePx: Int): ImageBitmap? {
+        val cacheKey = key(path, sizePx)
+        cache.get(cacheKey)?.let { return it }
+        val image = runCatching { decodeIcon(path, sizePx) }.getOrNull() ?: return null
+        cache.put(cacheKey, image)
+        return image
+    }
+
+    private fun key(path: String, sizePx: Int) = "$path@$sizePx"
+
+    private fun decodeIcon(path: String, sizePx: Int): ImageBitmap? {
+        if (!File(path).isFile) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (bounds.outWidth / (sampleSize * 2) >= sizePx &&
+            bounds.outHeight / (sampleSize * 2) >= sizePx
+        ) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(path, options) ?: return null
+        val maxSide = maxOf(decoded.width, decoded.height)
+        val scaled = if (maxSide > sizePx) {
+            val scale = sizePx.toFloat() / maxSide
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).roundToInt().coerceAtLeast(1),
+                (decoded.height * scale).roundToInt().coerceAtLeast(1),
+                true,
+            ).also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+        return scaled.asImageBitmap()
+    }
+}
+
+internal fun customIconMappingKeys(
+    mappings: List<BrandIconResolver.IconMapping>,
+): List<String> {
+    val used = HashSet<String>(mappings.size)
+    return mappings.mapIndexed { index, mapping ->
+        val preferred = mapping.iconPath.takeIf { it.isNotBlank() }
+            ?.let { "path:$it" }
+            ?: "draft:$index"
+        if (used.add(preferred)) preferred else "duplicate:$index"
+    }
+}
+
+@Composable
+private fun rememberRuleCenterIcon(path: String, sizePx: Int): ImageBitmap? {
+    var icon by remember(path, sizePx) {
+        mutableStateOf(if (path.isBlank()) null else RuleCenterIconStore.peek(path, sizePx))
+    }
+    LaunchedEffect(path, sizePx) {
+        if (path.isNotBlank() && icon == null) {
+            icon = withContext(Dispatchers.IO) { RuleCenterIconStore.loadIcon(path, sizePx) }
+        }
+    }
+    return icon
+}
+
+private const val RULE_CENTER_ICON_MAX_PX = 224
+private const val CUSTOM_ICON_CONTENT_TYPE = "custom_icon_rule"
 
 /** 每个分类最多可添加的词汇条数（与「自定义取件地点」上限一致）。 */
 private const val MAX_WORDS_PER_TYPE = 50

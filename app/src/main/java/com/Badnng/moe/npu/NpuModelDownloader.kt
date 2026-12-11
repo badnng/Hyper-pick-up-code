@@ -9,9 +9,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.Result as KResult
@@ -28,7 +31,7 @@ import kotlin.Result as KResult
  * - `npu_libs/arm64-v8a/libQnnSystem.so`(通用,~4.0 MB)
  * - `npu_libs/arm64-v8a/libQnnHtpV{arch}Stub.so`(架构专属,~0.8 MB)
  * - `npu_libs/arm64-v8a/libQnnHtpV{arch}Skel.so`(架构专属,~12 MB)
- * - `models/npu/ctx/{arch}/det_ctx.onnx`(架构专属,~4 MB)
+ * - `models/npu/ctx/{arch}/det_ctx.onnx`(按 HTP 架构分发)
  *
  * 总计约 25 MB(压缩后约 7 MB)。
  *
@@ -65,6 +68,27 @@ class NpuModelDownloader(
             get() = if (totalBytes > 0) (bytesRead.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
     }
 
+    /** 远端 manifest.json 中单个文件的校验信息。 */
+    data class ManifestFileEntry(
+        val md5: String,
+        val size: Long = -1L,
+    )
+
+    /** 远端运行库 manifest.json 解析结果。 */
+    data class RuntimeManifest(
+        val version: String,
+        val files: Map<String, ManifestFileEntry>,
+    )
+
+    /** 本地运行库与远端 manifest.json 的 MD5 比对结果。 */
+    data class UpdateCheckResult(
+        val hasUpdate: Boolean,
+        val remoteVersion: String?,
+        val manifest: RuntimeManifest?,
+        val outdatedFiles: List<String>,
+        val error: String? = null,
+    )
+
     /** 下载结果。 */
     sealed class Result {
         /** 全部文件下载成功。 */
@@ -96,21 +120,85 @@ class NpuModelDownloader(
     }
 
     /**
+     * 拉取远端 `qnn-runtime/manifest.json`，并与本地运行库/模型文件的 MD5 逐一比对。
+     *
+     * 任意一个文件本地不存在或 MD5 与远端不一致即视为有可用更新；
+     * 即使网络失败也不影响本地已有运行库继续使用。
+     */
+    suspend fun checkRuntimeUpdate(
+        arch: Int,
+        baseUrl: String = DEFAULT_BASE_URL,
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        if (NpuSupport.resolveHtpArch() != arch) {
+            return@withContext UpdateCheckResult(
+                hasUpdate = false,
+                remoteVersion = null,
+                manifest = null,
+                outdatedFiles = emptyList(),
+                error = "本机平台不支持所请求的 NPU 资源",
+            )
+        }
+        val manifest = runCatching { fetchManifest(baseUrl) }.getOrElse { error ->
+            Log.w(TAG, "检查 NPU 运行库更新失败: ${error.message}")
+            return@withContext UpdateCheckResult(
+                hasUpdate = false,
+                remoteVersion = null,
+                manifest = null,
+                outdatedFiles = emptyList(),
+                error = error.message ?: error.javaClass.simpleName,
+            )
+        }
+        val entries = buildDownloadList(arch)
+        val outdated = mutableListOf<String>()
+        for (entry in entries) {
+            val manifestKey = manifestKeyOf(entry.remotePath)
+            val remoteInfo = manifest.files[manifestKey] ?: continue
+            val localFile = File(appContext.filesDir, entry.relativePath)
+            val localMd5 = md5OfFile(localFile)
+            if (localMd5 == null || !localMd5.equals(remoteInfo.md5, ignoreCase = true)) {
+                outdated += entry.fileName
+            }
+        }
+        Log.i(
+            TAG,
+            "NPU 运行库更新检测完成: arch=$arch remoteVersion=${manifest.version} outdated=$outdated",
+        )
+        UpdateCheckResult(
+            hasUpdate = outdated.isNotEmpty(),
+            remoteVersion = manifest.version.takeIf { it.isNotBlank() },
+            manifest = manifest,
+            outdatedFiles = outdated,
+        )
+    }
+
+    /**
      * 并行下载 NPU 运行时库和 det 模型。
      *
      * @param arch 本机 HTP 架构号
      * @param baseUrl 下载基础 URL,例如 "https://badnng.dpdns.org/https://raw.githubusercontent.com/..."
+     * @param manifest 可选的远端清单；提供时按 MD5 决定跳过与落盘校验
+     * @param forceUpdate 为 true 且未提供清单时强制覆盖已存在文件
      * @return 下载结果
      */
-    suspend fun download(arch: Int, baseUrl: String): Result = withContext(Dispatchers.IO) {
+    suspend fun download(
+        arch: Int,
+        baseUrl: String = DEFAULT_BASE_URL,
+        manifest: RuntimeManifest? = null,
+        forceUpdate: Boolean = false,
+    ): Result = withContext(Dispatchers.IO) {
         cancelled = false
 
-        val files = buildDownloadList(arch)
-        if (files.isEmpty()) {
-            return@withContext Result.Failed(listOf("没有需要下载的文件"))
+        if (NpuSupport.resolveHtpArch() != arch) {
+            return@withContext Result.Failed(listOf("本机骁龙平台不支持所请求的 NPU 资源"))
         }
+        val effectiveManifest = manifest ?: if (forceUpdate) {
+            runCatching { fetchManifest(baseUrl) }.getOrNull()
+        } else {
+            null
+        }
+        val files = buildDownloadList(arch, effectiveManifest)
 
-        Log.i(TAG, "开始并行下载 ${files.size} 个 NPU 文件, arch=$arch")
+        Log.i(TAG, "开始并行下载 ${files.size} 个 NPU 文件, arch=$arch, forceUpdate=$forceUpdate")
 
         // 初始化进度状态(ConcurrentHashMap 保证多协程并发读写安全)
         val progressMap = ConcurrentHashMap(
@@ -122,7 +210,7 @@ class NpuModelDownloader(
         val results = files.map { entry ->
             async {
                 if (cancelled) return@async null
-                downloadOne(entry, baseUrl, progressMap)
+                downloadOne(entry, baseUrl, forceUpdate, progressMap)
             }
         }.awaitAll()
 
@@ -156,62 +244,108 @@ class NpuModelDownloader(
     // ------------------------------------------------------------------ 内部实现
 
     /** 构建下载清单。 */
-    private fun buildDownloadList(arch: Int): List<DownloadEntry> {
-        val abi = NpuLibLoader.abiDir()
-        val libDir = "npu_libs/$abi"
-        // 架构专属文件的真实大小;表中没有的架构回退为 -1(未知,不做长度校验)
-        // 大小表唯一来源在 NpuLibLoader(loader 才是"这个目录该有哪些文件"的权威),
-        // 这里只消费,避免两处数值漂移。
-        val archSizes = NpuLibLoader.archFileSizes(arch)
-        return listOf(
+    private fun buildDownloadList(
+        arch: Int,
+        manifest: RuntimeManifest? = null,
+    ): List<DownloadEntry> {
+        val libDir = "${NpuLibLoader.EXT_ROOT}/${NpuLibLoader.abiDir()}"
+        val libs = NpuLibLoader.hostLibs(arch) + NpuLibLoader.skelName(arch)
+        val runtime = libs.map { name ->
+            val remotePath = NpuLibLoader.runtimeRemotePath(name, arch)
+            val manifestEntry = manifest?.files?.get(manifestKeyOf(remotePath))
             DownloadEntry(
-                fileName = "libQnnHtp.so",
-                relativePath = "$libDir/libQnnHtp.so",
-                remotePath = "qnn-runtime/General/libQnnHtp.so",
-                size = NpuLibLoader.HTP_LIB_SIZE,
-            ),
-            DownloadEntry(
-                fileName = "libQnnSystem.so",
-                relativePath = "$libDir/libQnnSystem.so",
-                remotePath = "qnn-runtime/General/libQnnSystem.so",
-                size = NpuLibLoader.SYSTEM_LIB_SIZE,
-            ),
-            DownloadEntry(
-                fileName = "libQnnHtpV${arch}Stub.so",
-                relativePath = "$libDir/libQnnHtpV${arch}Stub.so",
-                remotePath = "qnn-runtime/V$arch/libQnnHtpV${arch}Stub.so",
-                size = archSizes?.stub ?: -1L,
-            ),
-            DownloadEntry(
-                fileName = "libQnnHtpV${arch}Skel.so",
-                relativePath = "$libDir/libQnnHtpV${arch}Skel.so",
-                remotePath = "qnn-runtime/V$arch/libQnnHtpV${arch}Skel.so",
-                size = archSizes?.skel ?: -1L,
-            ),
-            DownloadEntry(
-                fileName = "det_ctx.onnx",
-                relativePath = "models/npu/ctx/$arch/det_ctx.onnx",
-                remotePath = "qnn-runtime/V$arch/det_ctx.onnx",
-                size = archSizes?.detCtx ?: -1L,
-            ),
+                fileName = name,
+                relativePath = "$libDir/$name",
+                remotePath = remotePath,
+                size = manifestEntry?.size?.takeIf { it > 0 }
+                    ?: NpuLibLoader.expectedSizeOf(name, arch)
+                    ?: -1L,
+                expectedMd5 = manifestEntry?.md5,
+            )
+        }
+        val detRemotePath = NpuSupport.detCtxRemotePath(arch)
+        val detManifestEntry = manifest?.files?.get(manifestKeyOf(detRemotePath))
+        return runtime + DownloadEntry(
+            fileName = NpuSupport.DET_CTX_NAME,
+            relativePath = NpuSupport.detCtxRelativePath(arch),
+            remotePath = detRemotePath,
+            size = detManifestEntry?.size?.takeIf { it > 0 }
+                ?: NpuLibLoader.archFileSizes(arch)?.detCtx
+                ?: -1L,
+            expectedMd5 = detManifestEntry?.md5,
         )
+    }
+
+    private fun fetchManifest(baseUrl: String): RuntimeManifest {
+        val url = "${baseUrl.trimEnd('/')}/$MANIFEST_REMOTE_PATH"
+        val request = Request.Builder().url(url).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code}")
+            }
+            val bodyText = response.body?.string() ?: throw IOException("manifest 响应体为空")
+            val root = JSONObject(bodyText)
+            val version = root.optString("version", "").trim()
+            val filesObj = root.optJSONObject("files") ?: JSONObject()
+            val files = linkedMapOf<String, ManifestFileEntry>()
+            val keys = filesObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val item = filesObj.optJSONObject(key) ?: continue
+                val md5 = item.optString("md5", "").trim()
+                if (md5.isNotEmpty()) {
+                    files[key] = ManifestFileEntry(
+                        md5 = md5,
+                        size = item.optLong("size", -1L),
+                    )
+                }
+            }
+            return RuntimeManifest(version = version, files = files)
+        }
+    }
+
+    private fun manifestKeyOf(remotePath: String): String =
+        remotePath.removePrefix("qnn-runtime/")
+
+    private fun md5OfFile(file: File): String? {
+        if (!file.isFile || file.length() <= 0L) return null
+        return runCatching {
+            val digest = MessageDigest.getInstance("MD5")
+            val buffer = ByteArray(64 * 1024)
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
     }
 
     /** 下载单个文件。 */
     private suspend fun downloadOne(
         entry: DownloadEntry,
         baseUrl: String,
+        forceUpdate: Boolean,
         progressMap: ConcurrentHashMap<String, FileProgress>,
     ): KResult<File> = withContext(Dispatchers.IO) {
         try {
             val target = File(appContext.filesDir, entry.relativePath)
             target.parentFile?.mkdirs()
 
-            // 如果文件已存在且大小匹配,跳过
+            // 如果文件已存在:
+            // - 提供远端 MD5 时仅在本地 MD5 完全匹配时跳过
+            // - 未提供 MD5 且非强制更新时沿用大小匹配跳过
             if (target.isFile && target.length() > 0) {
-                val expected = entry.size
-                if (expected <= 0 || target.length() == expected) {
-                    Log.i(TAG, "已存在,跳过: ${entry.fileName}")
+                val upToDate = when {
+                    entry.expectedMd5 != null ->
+                        md5OfFile(target)?.equals(entry.expectedMd5, ignoreCase = true) == true
+                    forceUpdate -> false
+                    else -> entry.size <= 0 || target.length() == entry.size
+                }
+                if (upToDate) {
+                    Log.i(TAG, "已是最新,跳过: ${entry.fileName}")
                     progressMap[entry.fileName] = FileProgress(entry.fileName, target.length(), target.length(), FileProgress.Status.SKIPPED)
                     emitProgress(progressMap)
                     return@withContext KResult.success(target)
@@ -282,6 +416,20 @@ class NpuModelDownloader(
                 }
             }
 
+            // 校验 MD5(若清单提供了 MD5)
+            val expectedMd5 = entry.expectedMd5
+            if (expectedMd5 != null) {
+                val actualMd5 = md5OfFile(tmp)
+                if (actualMd5 == null || !actualMd5.equals(expectedMd5, ignoreCase = true)) {
+                    tmp.delete()
+                    Log.e(
+                        TAG,
+                        "文件 MD5 不符: ${entry.fileName} 期望 $expectedMd5, 实际 $actualMd5",
+                    )
+                    throw IOException("文件校验不通过 (${entry.fileName})")
+                }
+            }
+
             // 原子重命名(renameTo 失败时兜底 copyTo)
             if (tmp.exists()) {
                 if (target.exists()) target.delete()
@@ -342,9 +490,13 @@ class NpuModelDownloader(
         val relativePath: String,
         val remotePath: String,
         val size: Long,
+        val expectedMd5: String? = null,
     )
 
-    private companion object {
-        const val TAG = "NpuModelDownloader"
+    companion object {
+        private const val TAG = "NpuModelDownloader"
+        const val DEFAULT_BASE_URL =
+            "https://badnng.dpdns.org/https://raw.githubusercontent.com/badnng/Hyper-pick-up-code/refs/heads/master"
+        const val MANIFEST_REMOTE_PATH = "qnn-runtime/manifest.json"
     }
 }

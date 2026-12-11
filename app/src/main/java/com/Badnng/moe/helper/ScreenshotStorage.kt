@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.BaseColumns
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.LruCache
 import androidx.core.content.FileProvider
 import androidx.room.withTransaction
 import com.Badnng.moe.data.db.OrderDatabase
@@ -31,6 +32,12 @@ object ScreenshotStorage {
     private const val PENDING_SUFFIX = ".pending"
     private val publicPicturesRelativePath = "${Environment.DIRECTORY_PICTURES}/$DIRECTORY_NAME/"
     private val legacyDownloadsRelativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DIRECTORY_NAME/"
+
+    /**
+     * 截图只按唯一路径写入且写入后不覆盖，因此 location 本身就是稳定的路径签名。
+     * 这里只缓存宽高，不缓存 Bitmap，避免与品牌图标缓存相互影响。
+     */
+    private val boundsCache = LruCache<String, Pair<Int, Int>>(64)
 
     data class Stats(
         val size: Long = 0L,
@@ -54,11 +61,15 @@ object ScreenshotStorage {
         context: Context,
         bitmap: Bitmap,
         namePrefix: String = "识别截图",
-    ): String = createEntry(
-        context = context,
-        displayName = uniqueDisplayName(namePrefix, "png"),
-    ) { output ->
-        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "截图编码失败" }
+    ): String {
+        val path = createEntry(
+            context = context,
+            displayName = uniqueDisplayName(namePrefix, "png"),
+        ) { output ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "截图编码失败" }
+        }
+        boundsCache.put(path, bitmap.width to bitmap.height)
+        return path
     }
 
     fun saveStream(
@@ -100,17 +111,40 @@ object ScreenshotStorage {
         }
     }
 
-    fun decodeBounds(context: Context, location: String): Pair<Int, Int>? = runCatching {
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openInputStream(context, location)?.use { input ->
-            BitmapFactory.decodeStream(input, null, options)
+    /** 同步读取已缓存的截图宽高；未命中返回 null，不读磁盘。 */
+    fun peekDecodedBounds(location: String): Pair<Int, Int>? {
+        if (location.isBlank()) return null
+        return boundsCache.get(location)
+    }
+
+    fun decodeBounds(context: Context, location: String): Pair<Int, Int>? {
+        if (location.isBlank()) return null
+        boundsCache.get(location)?.let { return it }
+        val bounds = runCatching {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            openInputStream(context, location)?.use { input ->
+                BitmapFactory.decodeStream(input, null, options)
+            }
+            if (options.outWidth > 0 && options.outHeight > 0) {
+                options.outWidth to options.outHeight
+            } else {
+                null
+            }
+        }.getOrNull() ?: return null
+        boundsCache.put(location, bounds)
+        return bounds
+    }
+
+    /** 后台预热截图宽高，供详情/组详情首帧命中缓存。 */
+    suspend fun prefetchDecodedBounds(context: Context, locations: Collection<String>) {
+        if (locations.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            locations.forEach { location ->
+                if (location.isNotBlank()) decodeBounds(appContext, location)
+            }
         }
-        if (options.outWidth > 0 && options.outHeight > 0) {
-            options.outWidth to options.outHeight
-        } else {
-            null
-        }
-    }.getOrNull()
+    }
 
     fun extension(context: Context, location: String): String {
         val displayName = queryDisplayName(context, location)
@@ -141,7 +175,7 @@ object ScreenshotStorage {
 
     fun delete(context: Context, location: String): Boolean {
         if (location.isBlank()) return true
-        return runCatching {
+        val deleted = runCatching {
             val uri = locationUri(location)
             when (uri?.scheme) {
                 "content" ->
@@ -150,6 +184,8 @@ object ScreenshotStorage {
                 else -> File(location).let { !it.exists() || it.delete() }
             }
         }.getOrDefault(false)
+        if (deleted) boundsCache.remove(location)
+        return deleted
     }
 
     fun readStats(context: Context): Stats {
@@ -194,6 +230,7 @@ object ScreenshotStorage {
             downloadsCollection(),
             legacyDownloadsRelativePath,
         )
+        boundsCache.evictAll()
         return directoryResults.all { it } && publicPicturesDeleted && legacyDownloadsDeleted
     }
 

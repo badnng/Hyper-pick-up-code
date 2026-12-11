@@ -3,6 +3,7 @@ package com.Badnng.moe.ui.component
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,21 +26,20 @@ import androidx.compose.ui.unit.sp
 import com.Badnng.moe.helper.UpdateHelper
 import com.Badnng.moe.helper.UpdateInfo
 import com.Badnng.moe.ui.LocalAppUi
-import com.Badnng.moe.ui.miuix.miuixReadableCardShadow
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
 import com.Badnng.moe.ui.theme.NonPredictiveBackInterceptor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button as MiuixButton
-import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card as MiuixCard
-import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 // ═══════════════════════════════════════════
 //  兼容层：自动切换 Miuix / MD3E
@@ -78,21 +78,11 @@ fun UpdateProgressSheet(
     onDismiss: () -> Unit
 ) {
     val isMiuix = rememberMiuixStyle()
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress?.coerceIn(0f, 1f) ?: 0f,
-        animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-        label = "updateDownloadProgress",
-    )
-    val displayedProgress = if (progress == null) {
-        null
-    } else {
-        animatedProgress.coerceIn(0f, 1f)
-    }
     if (isMiuix) {
         MiuixUpdateProgressSheet(
             show = show,
             updateInfo = updateInfo,
-            progress = displayedProgress,
+            progress = progress?.coerceIn(0f, 1f),
             isPaused = isPaused,
             onPause = onPause,
             onResume = onResume,
@@ -101,7 +91,7 @@ fun UpdateProgressSheet(
     } else if (show) {
         Md3eUpdateProgressSheet(
             updateInfo = updateInfo,
-            progress = displayedProgress,
+            progress = progress?.coerceIn(0f, 1f),
             isPaused = isPaused,
             onPause = onPause,
             onResume = onResume,
@@ -129,23 +119,24 @@ private fun QuarkUpdateDownloadButton(modifier: Modifier = Modifier, enabled: Bo
 
 @Composable
 internal fun MiuixUpdateDownloadButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    MiuixButton(
+    GlassDialogButton(
         onClick = onClick,
         enabled = enabled,
+        role = GlassDialogButtonRole.Primary,
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        colors = MiuixButtonDefaults.buttonColorsPrimary(),
     ) {
-        MiuixText(text, textAlign = TextAlign.Center)
+        MiuixText(text, style = MiuixTheme.textStyles.button, textAlign = TextAlign.Center)
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Md3eUpdateDownloadButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        shape = RoundedCornerShape(15.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shapes = ButtonDefaults.shapes(),
     ) {
         Text(text, textAlign = TextAlign.Center)
     }
@@ -164,67 +155,23 @@ private fun MiuixUpdateSheet(
 ) {
     val releaseNotesHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.30f)
         .coerceIn(160.dp, 360.dp)
-    // 模糊进度：Animatable 驱动开/关动画，拖拽时 snapTo 覆盖
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val sheetHeightPx = remember { with(density) { configuration.screenHeightDp.dp.toPx() } }
-    val blurProgress = remember { androidx.compose.animation.core.Animatable(0f) }
-    var dragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val listState = rememberLazyListState()
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { blurProgress.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(show) {
-        if (show) {
-            BlurState.show()
-            blurProgress.snapTo(0f)
-            blurProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        } else {
-            blurProgress.snapTo(blurProgress.value)
-            blurProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(dragProgress) {
-        if (dragProgress in 0f..1f) {
-            blurProgress.snapTo(dragProgress)
-        }
-    }
-
-
-    WindowBottomSheet(
+    GlassBottomSheet(
         show = show,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = "发现新版本",
-        enableWindowDim = false,
         allowDismiss = true,
         enableNestedScroll = true,
         onDismissRequest = onDismiss,
-        onDismissFinished = { BlurState.hide() }
-    ) {
-        NonPredictiveBackInterceptor()
-        // 追踪 Sheet 拖拽位置
-        if (show) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coords ->
-                        if (show) {
-                            val boxTop = coords.localToWindow(androidx.compose.ui.geometry.Offset(0f, 0f)).y
-                            dragProgress = (1f - (boxTop / sheetHeightPx).coerceIn(0f, 1f))
-                        }
-                    }
-            )
-        }
-
+        scrollOffset = {
+            if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE
+            else listState.firstVisibleItemScrollOffset.toFloat()
+        },
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
         val indicationColor = MiuixTheme.colorScheme.onBackground
         val miuixIndication = remember(indicationColor) { MiuixIndication(color = indicationColor) }
@@ -232,8 +179,14 @@ private fun MiuixUpdateSheet(
             androidx.compose.foundation.LocalIndication provides miuixIndication
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                state = listState,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = contentPadding.calculateTopPadding() + 12.dp,
+                    bottom = 12.dp,
+                ),
             ) {
                 item {
                     MiuixText(
@@ -245,15 +198,11 @@ private fun MiuixUpdateSheet(
                     )
                 }
                 item {
-                    MiuixCard(
+                    GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(releaseNotesHeight)
-                            .padding(bottom = 12.dp)
-                            .miuixReadableCardShadow(),
-                        colors = MiuixCardDefaults.defaultColors(
-                            color = MiuixTheme.colorScheme.secondaryContainer
-                        )
+                            .padding(bottom = 12.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -279,19 +228,19 @@ private fun MiuixUpdateSheet(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = { dismiss?.invoke() },
+                            role = GlassDialogButtonRole.Normal,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColors()
                         ) {
-                            MiuixText("取消")
+                            MiuixText("取消", style = MiuixTheme.textStyles.button)
                         }
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = onInstall,
+                            role = GlassDialogButtonRole.Primary,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColorsPrimary()
                         ) {
-                            MiuixText("更新")
+                            MiuixText("更新", style = MiuixTheme.textStyles.button)
                         }
                     }
                 }
@@ -312,65 +261,23 @@ private fun MiuixUpdateProgressSheet(
 ) {
     val releaseNotesHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.30f)
         .coerceIn(160.dp, 360.dp)
-    val density2 = androidx.compose.ui.platform.LocalDensity.current
-    val configuration2 = androidx.compose.ui.platform.LocalConfiguration.current
-    val sheetHeightPx2 = remember { with(density2) { configuration2.screenHeightDp.dp.toPx() } }
-    val blurProgress2 = remember { androidx.compose.animation.core.Animatable(0f) }
-    var dragProgress2 by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val listState = rememberLazyListState()
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { blurProgress2.value }
-            .collect { BlurState.updateProgress(it) }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(show) {
-        if (show) {
-            BlurState.show()
-            blurProgress2.snapTo(0f)
-            blurProgress2.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        } else {
-            blurProgress2.snapTo(blurProgress2.value)
-            blurProgress2.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 300f)
-            )
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(dragProgress2) {
-        if (dragProgress2 in 0f..1f) {
-            blurProgress2.snapTo(dragProgress2)
-        }
-    }
-
-
-    WindowBottomSheet(
+    GlassBottomSheet(
         show = show,
+        backdrop = LocalPageBackdrop.current,
+        modifier = Modifier.miuixBottomSheetBlurTracker(),
+        dimColor = androidx.compose.ui.graphics.Color.Transparent,
+        progressiveBlur = true,
         title = "正在更新",
-        enableWindowDim = false,
         allowDismiss = false,
         enableNestedScroll = true,
         onDismissRequest = onDismiss,
-        onDismissFinished = { BlurState.hide() }
-    ) {
-        NonPredictiveBackInterceptor()
-        if (show) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.dp)
-                    .onGloballyPositioned { coords ->
-                        if (show) {
-                            val boxTop = coords.localToWindow(androidx.compose.ui.geometry.Offset(0f, 0f)).y
-                            dragProgress2 = (1f - (boxTop / sheetHeightPx2).coerceIn(0f, 1f))
-                        }
-                    }
-            )
-        }
-
+        scrollOffset = {
+            if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE
+            else listState.firstVisibleItemScrollOffset.toFloat()
+        },
+    ) { contentPadding ->
         val dismiss = LocalDismissState.current
         val indicationColor = MiuixTheme.colorScheme.onBackground
         val miuixIndication = remember(indicationColor) { MiuixIndication(color = indicationColor) }
@@ -378,8 +285,14 @@ private fun MiuixUpdateProgressSheet(
             androidx.compose.foundation.LocalIndication provides miuixIndication
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                state = listState,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = contentPadding.calculateTopPadding() + 12.dp,
+                    bottom = 12.dp,
+                ),
             ) {
                 item {
                     MiuixText(
@@ -391,15 +304,11 @@ private fun MiuixUpdateProgressSheet(
                     )
                 }
                 item {
-                    MiuixCard(
+                    GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(releaseNotesHeight)
-                            .padding(bottom = 12.dp)
-                            .miuixReadableCardShadow(),
-                        colors = MiuixCardDefaults.defaultColors(
-                            color = MiuixTheme.colorScheme.secondaryContainer
-                        )
+                            .padding(bottom = 12.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -418,53 +327,29 @@ private fun MiuixUpdateProgressSheet(
                     }
                 }
                 item {
-                    Column(
+                    MiuixUpdateProgressSection(
+                        progress = progress,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (progress != null) {
-                            MiuixText(
-                                text = "${(progress * 100).toInt()}%",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        } else {
-                            MiuixText(
-                                text = "正在获取更新信息...",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-
-                        MiuixLinearProgressIndicator(
-                            progress = progress,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp)),
-                            height = 8.dp,
-                        )
-                    }
+                    )
                 }
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = { dismiss?.invoke() },
+                            role = GlassDialogButtonRole.Normal,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColors()
                         ) {
-                            MiuixText("后台更新")
+                            MiuixText("后台更新", style = MiuixTheme.textStyles.button)
                         }
-                        MiuixButton(
+                        GlassDialogButton(
                             onClick = { if (isPaused) onResume() else onPause() },
+                            role = GlassDialogButtonRole.Primary,
                             modifier = Modifier.weight(1f),
-                            colors = MiuixButtonDefaults.buttonColorsPrimary()
                         ) {
-                            MiuixText(if (isPaused) "继续" else "暂停")
+                            MiuixText(if (isPaused) "继续" else "暂停", style = MiuixTheme.textStyles.button)
                         }
                     }
                 }
@@ -473,11 +358,50 @@ private fun MiuixUpdateProgressSheet(
     }
 }
 
+/** Miuix 进度叶节点：动画只影响进度条，不带动整张弹层重组。 */
+@Composable
+private fun MiuixUpdateProgressSection(progress: Float?, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MiuixText(
+            text = if (progress == null) "正在获取更新信息..." else "${(progress * 100).toInt()}%",
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        MiuixAnimatedProgressBar(progress = progress)
+    }
+}
+
+@Composable
+private fun MiuixAnimatedProgressBar(progress: Float?) {
+    if (progress == null) {
+        MiuixProgressBar(progress = null)
+    } else {
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress,
+            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+            label = "updateDownloadProgress",
+        )
+        MiuixProgressBar(progress = animatedProgress.coerceIn(0f, 1f))
+    }
+}
+
+@Composable
+private fun MiuixProgressBar(progress: Float?) {
+    MiuixLinearProgressIndicator(
+        progress = progress,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp)),
+        height = 8.dp,
+    )
+}
+
 // ═══════════════════════════════════════════
 //  MD3E 实现
 // ═══════════════════════════════════════════
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eUpdateSheet(
     updateInfo: UpdateInfo,
@@ -500,8 +424,8 @@ private fun Md3eUpdateSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
+        shape = BottomSheetDefaults.ExpandedShape,
+        sheetMaxWidth = 640.dp,
     ) {
         NonPredictiveBackInterceptor()
         Column(
@@ -529,7 +453,7 @@ private fun Md3eUpdateSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(releaseNotesHeight),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Box(
@@ -561,7 +485,7 @@ private fun Md3eUpdateSheet(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("暂不更新", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -575,7 +499,7 @@ private fun Md3eUpdateSheet(
                         },
                         enabled = installEnabled,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("立即更新", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -593,7 +517,7 @@ private fun Md3eUpdateSheet(
                             }
                         },
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("暂不更新", maxLines = 1)
                     }
@@ -607,7 +531,7 @@ private fun Md3eUpdateSheet(
                         },
                         enabled = installEnabled,
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("立即更新", maxLines = 1)
                     }
@@ -636,8 +560,8 @@ private fun Md3eUpdateProgressSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
+        shape = BottomSheetDefaults.ExpandedShape,
+        sheetMaxWidth = 640.dp,
     ) {
         NonPredictiveBackInterceptor()
         Column(
@@ -665,7 +589,7 @@ private fun Md3eUpdateProgressSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(releaseNotesHeight),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Box(
@@ -696,20 +620,7 @@ private fun Md3eUpdateProgressSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (progress == null) {
-                    LinearWavyProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                } else {
-                    LinearWavyProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                }
+                Md3eAnimatedProgressBar(progress = progress)
             }
             if (largeFont) {
                 Column(
@@ -724,14 +635,14 @@ private fun Md3eUpdateProgressSheet(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("后台更新", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = if (isPaused) onResume else onPause,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(if (isPaused) "继续" else "暂停", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -749,19 +660,43 @@ private fun Md3eUpdateProgressSheet(
                             }
                         },
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text("后台更新")
                     }
                     Button(
                         onClick = if (isPaused) onResume else onPause,
                         modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(15.dp),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(if (isPaused) "继续" else "暂停")
                     }
                 }
             }
         }
+    }
+}
+
+/** MD3E 进度叶节点：progress 走 lambda 在 Draw 阶段读取，动画不重组弹层。 */
+@Composable
+private fun Md3eAnimatedProgressBar(progress: Float?) {
+    if (progress == null) {
+        LinearWavyProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+    } else {
+        val animatedProgress = animateFloatAsState(
+            targetValue = progress,
+            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+            label = "updateDownloadProgress",
+        )
+        LinearWavyProgressIndicator(
+            progress = { animatedProgress.value },
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
     }
 }

@@ -1,6 +1,7 @@
 package com.Badnng.moe.activity
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -17,6 +18,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.ContextCompat
@@ -61,6 +64,7 @@ import com.Badnng.moe.ui.theme.MIUIX_MONET_ENABLED_KEY
 import com.Badnng.moe.ui.theme.澎湃记Theme
 import com.Badnng.moe.helper.AppLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -73,8 +77,18 @@ class MainActivity : ComponentActivity() {
     private var isFromNotification = false
     private lateinit var settingsPrefs: SharedPreferences
     private var showOnboarding by mutableStateOf(false)
+    private var homeWarmupAllowed by mutableStateOf(false)
+    private var startupMaintenanceScheduled = false
     private var hideOnboardingForHome by mutableStateOf(false)
     private var onboardingLaunchInProgress by mutableStateOf(false)
+    private var onboardingUsesHyperOsTransition = false
+    private var onboardingReturnPending = false
+    private var onboardingReturnTransitionStarted = false
+    private var onboardingSourcePreRevealed = false
+    private var onboardingLaunchGeneration = 0
+    private var onboardingWelcomeSinkMode by mutableStateOf(WelcomeSinkMode.Hidden)
+    private var onboardingReturnPreRevealJob: Job? = null
+    private var onboardingReturnTimeoutJob: Job? = null
     private var onboardingSourceView: View? = null
     private var homeRevealGeneration by mutableIntStateOf(0)
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -100,15 +114,27 @@ class MainActivity : ComponentActivity() {
     private val onboardingContentLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         when (result.resultCode) {
             OnboardingContentActivity.RESULT_SHOW_COMPLETION -> {
+                cancelOnboardingReturnJobs()
+                onboardingUsesHyperOsTransition = false
+                onboardingReturnPending = false
+                onboardingReturnTransitionStarted = false
+                onboardingSourcePreRevealed = false
+                onboardingWelcomeSinkMode = WelcomeSinkMode.Hidden
                 releaseOnboardingSource()
                 launchOnboardingCompletion()
             }
             RESULT_OK -> {
+                cancelOnboardingReturnJobs()
+                onboardingUsesHyperOsTransition = false
+                onboardingReturnPending = false
+                onboardingReturnTransitionStarted = false
+                onboardingSourcePreRevealed = false
+                onboardingWelcomeSinkMode = WelcomeSinkMode.Hidden
                 completeOnboarding()
                 onboardingSourceView = null
                 onboardingLaunchInProgress = false
             }
-            else -> restoreOnboardingAfterExit()
+            else -> handleOnboardingContentCancelled()
         }
     }
 
@@ -146,25 +172,6 @@ class MainActivity : ComponentActivity() {
         }
         settingsPrefs.registerOnSharedPreferenceChangeListener(settingsListener)
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            // 初始化规则引擎
-            RecognitionRuleEngine.initialize(applicationContext)
-            Log.d("RuleEngine", "规则引擎初始化完成")
-
-            // 启动在线规则自动更新
-            com.Badnng.moe.rules.RuleAutoUpdateManager.start(applicationContext)
-
-            StorageCleanupHelper.runStartupCleanup(applicationContext)
-            runCatching {
-                val db = OrderDatabase.getDatabase(applicationContext)
-                DailyExpressGroupingHelper.regroupPendingExpressByDay(
-                    orderDao = db.orderDao(),
-                    groupDao = db.orderGroupDao(),
-                    context = applicationContext
-                )
-            }
-        }
-
         // 检查是否从通知进入
         isFromNotification = intent?.getBooleanExtra("from_notification", false) == true
 
@@ -184,11 +191,22 @@ class MainActivity : ComponentActivity() {
             !settingsPrefs.getBoolean("onboarding_completed", false) ||
                 settingsPrefs.getBoolean("show_onboarding_on_next_launch", false)
         showOnboarding = shouldShowOnboarding
-        if (shouldShowOnboarding) OobeHomeReadiness.reset()
+        homeWarmupAllowed = !shouldShowOnboarding
+        if (shouldShowOnboarding) OobeHomeReadiness.reset() else scheduleStartupMaintenance()
 
         lifecycleScope.launch {
             OobeHomeReadiness.welcomeSourceReleaseRequested.collectLatest { requested ->
                 if (requested && showOnboarding) releaseOnboardingSource()
+            }
+        }
+
+        lifecycleScope.launch {
+            OobeHomeReadiness.welcomeSinkDismissRequests.collect {
+                if (showOnboarding && !hideOnboardingForHome && onboardingLaunchInProgress) {
+                    onboardingReturnPending = true
+                    beginOnboardingWelcomeSinkDismiss()
+                    scheduleOnboardingReturnRevealIfNeeded(fromTransitionStart = false)
+                }
             }
         }
 
@@ -202,7 +220,8 @@ class MainActivity : ComponentActivity() {
             val homeScale = remember { Animatable(1f) }
             val homeAlpha = remember { Animatable(1f) }
             var startedRevealGeneration by remember { mutableIntStateOf(0) }
-            var homeLaidOut by remember { mutableStateOf(false) }
+            val homeReadinessScope = rememberCoroutineScope()
+            val homeLaidOut = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
             val isMiuixStyle = rememberMiuixStyle()
             val hapticFeedback = LocalHapticFeedback.current
@@ -223,11 +242,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(homeLaidOut) {
-                if (!homeLaidOut) return@LaunchedEffect
-                withFrameNanos { }
-                withFrameNanos { }
-                OobeHomeReadiness.markReady()
+            LaunchedEffect(showOnboarding) {
+                if (showOnboarding && !homeWarmupAllowed) {
+                    delay(2400L)
+                    homeWarmupAllowed = true
+                }
+            }
+
+            LaunchedEffect(homeWarmupAllowed) {
+                if (homeWarmupAllowed) {
+                    scheduleStartupMaintenance()
+                }
             }
 
             LaunchedEffect(homeRevealGeneration) {
@@ -258,6 +283,36 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val welcomeSinkProgress = remember { Animatable(0f) }
+
+            LaunchedEffect(onboardingWelcomeSinkMode) {
+                when (onboardingWelcomeSinkMode) {
+                    WelcomeSinkMode.Hidden -> welcomeSinkProgress.snapTo(0f)
+                    WelcomeSinkMode.Active -> welcomeSinkProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = 320,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                    WelcomeSinkMode.Dismissing -> {
+                        val current = welcomeSinkProgress.value.coerceIn(0f, 1f)
+                        if (current <= 0.003f) {
+                            welcomeSinkProgress.snapTo(0f)
+                        } else {
+                            val durationMillis = (220f * current).toInt().coerceIn(80, 220)
+                            welcomeSinkProgress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(
+                                    durationMillis = durationMillis,
+                                    easing = LinearOutSlowInEasing,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
             Box(Modifier.fillMaxSize()) {
                 澎湃记Theme {
                     Surface(
@@ -271,11 +326,6 @@ class MainActivity : ComponentActivity() {
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .onGloballyPositioned { coordinates ->
-                                if (coordinates.size.width > 0 && coordinates.size.height > 0) {
-                                    homeLaidOut = true
-                                }
-                            }
                             .then(
                                 if (showOnboarding) {
                                     Modifier.clearAndSetSemantics { }
@@ -285,10 +335,31 @@ class MainActivity : ComponentActivity() {
                             ),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        // 小组件要求回到主页：为两套 UI 统一重建主页局部导航状态，
-                        // 不改各自的详情栈、Pager 或大屏布局逻辑。
-                        key(widgetHomeGeneration) {
-                            HomeScreen(intentToProcess = intentToProcess)
+                        // 首次冷启动展示 OOBE 欢迎动画时，等入场动画结束后再组合主页，
+                        // 避免主页视图树与数据库初始化和欢迎动画争抢主线程与 GPU。
+                        if (!showOnboarding || homeWarmupAllowed) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { size ->
+                                        if (size.width > 0 &&
+                                            size.height > 0 &&
+                                            homeLaidOut.compareAndSet(false, true)
+                                        ) {
+                                            homeReadinessScope.launch {
+                                                withFrameNanos { }
+                                                withFrameNanos { }
+                                                OobeHomeReadiness.markReady()
+                                            }
+                                        }
+                                    },
+                            ) {
+                                // 小组件要求回到主页：为两套 UI 统一重建主页局部导航状态，
+                                // 不改各自的详情栈、Pager 或大屏布局逻辑。
+                                key(widgetHomeGeneration) {
+                                    HomeScreen(intentToProcess = intentToProcess)
+                                }
+                            }
                         }
                     }
 
@@ -351,6 +422,10 @@ class MainActivity : ComponentActivity() {
                                     },
                                     welcomeEnabled = !onboardingLaunchInProgress,
                                     onWelcomeStart = ::launchOnboardingContent,
+                                    onWelcomeIntroFinished = {
+                                        homeWarmupAllowed = true
+                                    },
+                                    welcomeSinkProgress = { welcomeSinkProgress.value },
                                 )
                             }
                         }
@@ -371,9 +446,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun scheduleStartupMaintenance() {
+        if (startupMaintenanceScheduled) return
+        startupMaintenanceScheduled = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            // 初始化规则引擎
+            RecognitionRuleEngine.initialize(applicationContext)
+            Log.d("RuleEngine", "规则引擎初始化完成")
+
+            // 启动在线规则自动更新
+            com.Badnng.moe.rules.RuleAutoUpdateManager.start(applicationContext)
+
+            StorageCleanupHelper.runStartupCleanup(applicationContext)
+            runCatching {
+                val db = OrderDatabase.getDatabase(applicationContext)
+                DailyExpressGroupingHelper.regroupPendingExpressByDay(
+                    orderDao = db.orderDao(),
+                    groupDao = db.orderGroupDao(),
+                    context = applicationContext
+                )
+            }
+        }
+    }
+
     private fun launchOnboardingContent(source: View) {
         if (onboardingLaunchInProgress || isFinishing || isDestroyed) return
+        cancelOnboardingReturnJobs()
+        val launchGeneration = ++onboardingLaunchGeneration
+        homeWarmupAllowed = true
         onboardingLaunchInProgress = true
+        onboardingUsesHyperOsTransition = false
+        onboardingReturnPending = false
+        onboardingReturnTransitionStarted = false
+        onboardingSourcePreRevealed = false
         onboardingSourceView = source
         val backend = OobeVisualBackendResolver.resolve(applicationContext)
         OobeActivityTransition.createLaunchOptions(
@@ -382,11 +487,33 @@ class MainActivity : ComponentActivity() {
             useHyperOsTransition = MiuixVisualEffectsPolicy
                 .allowsOobeArrowTransition(applicationContext),
             hyperOsBlurEnabled = backend == OobeVisualBackend.HyperOsEnhanced,
-        ) { options ->
+            isActiveLaunch = { launchGeneration == onboardingLaunchGeneration },
+            shouldKeepSourceHidden = {
+                !onboardingSourcePreRevealed &&
+                    (onboardingLaunchInProgress || hideOnboardingForHome || !showOnboarding)
+            },
+            onLaunchStarted = {
+                if (!hideOnboardingForHome && showOnboarding && !onboardingReturnPending) {
+                    onboardingWelcomeSinkMode = WelcomeSinkMode.Active
+                }
+            },
+            onReturnStarted = {
+                onboardingReturnPending = true
+                beginOnboardingWelcomeSinkDismiss()
+                scheduleOnboardingReturnRevealIfNeeded(fromTransitionStart = true)
+            },
+            onReturnFinished = {
+                if (!hideOnboardingForHome && showOnboarding && (onboardingReturnPending || onboardingLaunchInProgress)) {
+                    finishOnboardingReturn(snapSinkToZero = false)
+                }
+            },
+        ) { options, usesHyperOsCallbacks ->
+            if (launchGeneration != onboardingLaunchGeneration) return@createLaunchOptions
             if (isFinishing || isDestroyed) {
                 restoreOnboardingLaunchState()
                 return@createLaunchOptions
             }
+            onboardingUsesHyperOsTransition = usesHyperOsCallbacks
             runCatching {
                 val intent = Intent(this, OnboardingContentActivity::class.java)
                 if (options != null) {
@@ -394,8 +521,9 @@ class MainActivity : ComponentActivity() {
                 } else {
                     onboardingContentLauncher.launch(intent)
                 }
-                // HyperOS 会在 Activity 转场首帧通过 onExitStarted 隐藏源 View。
-                // 此处提前隐藏会在 PixelCopy 完成与转场启动之间留下可见空档。
+                if (!usesHyperOsCallbacks && !onboardingReturnPending) {
+                    onboardingWelcomeSinkMode = WelcomeSinkMode.Active
+                }
             }.onFailure {
                 restoreOnboardingLaunchState()
             }
@@ -417,7 +545,108 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun restoreOnboardingAfterExit() {
+    private fun beginOnboardingWelcomeSinkDismiss() {
+        if (onboardingWelcomeSinkMode == WelcomeSinkMode.Active) {
+            onboardingWelcomeSinkMode = WelcomeSinkMode.Dismissing
+        }
+    }
+
+    private fun handleOnboardingContentCancelled() {
+        OobeHomeReadiness.restoreWelcomeSource()
+        hideOnboardingForHome = false
+        beginOnboardingWelcomeSinkDismiss()
+        if (!onboardingUsesHyperOsTransition) {
+            finishOnboardingReturn(snapSinkToZero = false)
+            return
+        }
+        onboardingReturnPending = true
+        // HyperOS 返回转场前段继续隐藏源箭头以避免双箭头叠加；
+        // 卡片收缩落位后由 scheduleOnboardingReturnRevealIfNeeded 在浮层下方提前恢复可见，
+        // 避免等待异步 onReturnFinished/超时才重绘导致浮层撤掉后出现 1~3 帧空白闪烁。
+        if (!onboardingSourcePreRevealed) {
+            hideOnboardingSource()
+        }
+        scheduleOnboardingReturnRevealIfNeeded(fromTransitionStart = false)
+    }
+
+    private fun scheduleOnboardingReturnRevealIfNeeded(fromTransitionStart: Boolean) {
+        if (!onboardingUsesHyperOsTransition || !onboardingLaunchInProgress || hideOnboardingForHome || !showOnboarding) {
+            return
+        }
+        val launchGeneration = onboardingLaunchGeneration
+        val durationScale = ValueAnimator.getDurationScale()
+        if (durationScale <= 0f) {
+            finishOnboardingReturn(snapSinkToZero = false)
+            return
+        }
+        val reanchorToTransitionStart = fromTransitionStart && !onboardingReturnTransitionStarted
+        if (reanchorToTransitionStart) {
+            onboardingReturnTransitionStarted = true
+            cancelOnboardingReturnJobs()
+        }
+        val useTransitionAnchor = onboardingReturnTransitionStarted
+        if (!onboardingSourcePreRevealed && onboardingReturnPreRevealJob == null) {
+            val baseDelayMs = if (useTransitionAnchor) {
+                ONBOARDING_RETURN_PREREVEAL_DELAY_MS
+            } else {
+                ONBOARDING_RETURN_PREREVEAL_FALLBACK_DELAY_MS
+            }
+            val preRevealDelayMs = (baseDelayMs * durationScale)
+                .toLong()
+                .coerceIn(60L, 4000L)
+            onboardingReturnPreRevealJob = lifecycleScope.launch {
+                delay(preRevealDelayMs)
+                if (
+                    launchGeneration == onboardingLaunchGeneration &&
+                    onboardingReturnPending &&
+                    !hideOnboardingForHome &&
+                    showOnboarding
+                ) {
+                    onboardingSourcePreRevealed = true
+                    restoreOnboardingSourceVisibility()
+                }
+            }
+        }
+        if (onboardingReturnTimeoutJob == null) {
+            val baseTimeoutMs = if (useTransitionAnchor) {
+                ONBOARDING_RETURN_TIMEOUT_MS
+            } else {
+                ONBOARDING_RETURN_TIMEOUT_FALLBACK_MS
+            }
+            val timeoutMs = (baseTimeoutMs * durationScale)
+                .toLong()
+                .coerceIn(200L, 6000L)
+            onboardingReturnTimeoutJob = lifecycleScope.launch {
+                delay(timeoutMs)
+                if (launchGeneration == onboardingLaunchGeneration && onboardingLaunchInProgress) {
+                    finishOnboardingReturn(snapSinkToZero = false)
+                }
+            }
+        }
+    }
+
+    private fun finishOnboardingReturn(snapSinkToZero: Boolean) {
+        restoreOnboardingAfterExit(snapSinkToZero = snapSinkToZero)
+    }
+
+    private fun cancelOnboardingReturnJobs() {
+        onboardingReturnPreRevealJob?.cancel()
+        onboardingReturnPreRevealJob = null
+        onboardingReturnTimeoutJob?.cancel()
+        onboardingReturnTimeoutJob = null
+    }
+
+    private fun restoreOnboardingAfterExit(snapSinkToZero: Boolean = true) {
+        cancelOnboardingReturnJobs()
+        onboardingUsesHyperOsTransition = false
+        onboardingReturnPending = false
+        onboardingReturnTransitionStarted = false
+        onboardingSourcePreRevealed = false
+        if (snapSinkToZero) {
+            onboardingWelcomeSinkMode = WelcomeSinkMode.Hidden
+        } else {
+            beginOnboardingWelcomeSinkDismiss()
+        }
         OobeHomeReadiness.restoreWelcomeSource()
         hideOnboardingForHome = false
         restoreOnboardingSourceVisibility()
@@ -426,6 +655,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreOnboardingLaunchState() {
+        cancelOnboardingReturnJobs()
+        onboardingUsesHyperOsTransition = false
+        onboardingReturnPending = false
+        onboardingReturnTransitionStarted = false
+        onboardingSourcePreRevealed = false
+        onboardingWelcomeSinkMode = WelcomeSinkMode.Hidden
         restoreOnboardingSourceVisibility()
         onboardingSourceView = null
         onboardingLaunchInProgress = false
@@ -433,15 +668,19 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreOnboardingSourceVisibility() {
         onboardingSourceView?.let { source ->
-            (source.tag as? View)?.visibility = View.VISIBLE
-            source.visibility = View.VISIBLE
+            (source.tag as? View)?.let { container ->
+                if (container.visibility != View.VISIBLE) container.visibility = View.VISIBLE
+            }
+            if (source.visibility != View.VISIBLE) source.visibility = View.VISIBLE
         }
     }
 
     private fun hideOnboardingSource() {
         onboardingSourceView?.let { source ->
-            (source.tag as? View)?.visibility = View.INVISIBLE
-            source.visibility = View.INVISIBLE
+            (source.tag as? View)?.let { container ->
+                if (container.visibility != View.INVISIBLE) container.visibility = View.INVISIBLE
+            }
+            if (source.visibility != View.INVISIBLE) source.visibility = View.INVISIBLE
         }
     }
 
@@ -452,6 +691,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun completeOnboarding() {
+        cancelOnboardingReturnJobs()
+        onboardingUsesHyperOsTransition = false
+        onboardingReturnPending = false
+        onboardingReturnTransitionStarted = false
+        onboardingSourcePreRevealed = false
+        onboardingWelcomeSinkMode = WelcomeSinkMode.Hidden
         hideOnboardingSource()
         hideOnboardingForHome = true
         if (showOnboarding) homeRevealGeneration += 1
@@ -542,5 +787,17 @@ class MainActivity : ComponentActivity() {
         override fun toBundle(): Bundle = options
     }
 
+    private enum class WelcomeSinkMode {
+        Hidden,
+        Active,
+        Dismissing,
+    }
+
+    private companion object {
+        const val ONBOARDING_RETURN_PREREVEAL_DELAY_MS = 290L
+        const val ONBOARDING_RETURN_PREREVEAL_FALLBACK_DELAY_MS = 350L
+        const val ONBOARDING_RETURN_TIMEOUT_MS = 550L
+        const val ONBOARDING_RETURN_TIMEOUT_FALLBACK_MS = 620L
+    }
 }
 

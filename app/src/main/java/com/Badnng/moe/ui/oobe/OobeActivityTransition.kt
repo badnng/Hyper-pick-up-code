@@ -27,41 +27,75 @@ internal object OobeActivityTransition {
         source: View,
         useHyperOsTransition: Boolean,
         hyperOsBlurEnabled: Boolean,
-        onReady: (Bundle?) -> Unit,
+        isActiveLaunch: () -> Boolean = { true },
+        shouldKeepSourceHidden: () -> Boolean,
+        onLaunchStarted: () -> Unit = {},
+        onReturnStarted: () -> Unit = {},
+        onReturnFinished: () -> Unit = {},
+        onReady: (options: Bundle?, usesHyperOsCallbacks: Boolean) -> Unit,
     ) {
         if (!useHyperOsTransition) {
-            onReady(null)
+            onReady(null, false)
             return
         }
         if (source.width <= 0 || source.height <= 0) {
-            onReady(null)
+            onReady(null, false)
             return
         }
         val handler = Handler(Looper.getMainLooper())
-        captureCircularBitmap(activity, source, handler) { bitmap ->
-            val hyperOsOptions = if (bitmap != null) {
-                createHyperOsOptions(
-                    source = source,
-                    bitmap = bitmap,
-                    handler = handler,
-                    foregroundColor = if (hyperOsBlurEnabled) 0x00FFFFFF else 0x99000000.toInt(),
-                )
-            } else {
-                null
+        val captureAndLaunch = Runnable {
+            if (!isActiveLaunch() || activity.isFinishing || activity.isDestroyed) {
+                onReady(null, false)
+                return@Runnable
             }
-            if (bitmap != null && hyperOsOptions == null && !bitmap.isRecycled) {
-                bitmap.recycle()
+            captureCircularBitmap(activity, source, handler) { bitmap ->
+                val hyperOsOptions = if (bitmap != null) {
+                    createHyperOsOptions(
+                        source = source,
+                        bitmap = bitmap,
+                        handler = handler,
+                        foregroundColor = if (hyperOsBlurEnabled) 0x00FFFFFF else 0x99000000.toInt(),
+                        isActiveLaunch = isActiveLaunch,
+                        shouldKeepSourceHidden = shouldKeepSourceHidden,
+                        onLaunchStarted = onLaunchStarted,
+                        onReturnStarted = onReturnStarted,
+                        onReturnFinished = onReturnFinished,
+                    )
+                } else {
+                    null
+                }
+                if (bitmap != null && hyperOsOptions == null && !bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+                val options = hyperOsOptions ?: runCatching {
+                    ActivityOptions.makeScaleUpAnimation(
+                        source,
+                        0,
+                        0,
+                        source.width,
+                        source.height,
+                    )
+                }.getOrNull()
+                onReady(options?.toBundle(), hyperOsOptions != null)
             }
-            val options = hyperOsOptions ?: runCatching {
-                ActivityOptions.makeScaleUpAnimation(
-                    source,
-                    0,
-                    0,
-                    source.width,
-                    source.height,
-                )
-            }.getOrNull()
-            onReady(options?.toBundle())
+        }
+        if (source.isAttachedToWindow) {
+            // 第一帧 postOnAnimation 在 Choreographer.CALLBACK_ANIMATION 阶段执行（早于 draw/提交），
+            // 嵌套第二帧 postOnAnimation 才能确保清除按压遮罩后的干净帧已提交到窗口 Surface 再截取 PixelCopy，
+            // 避免返回交接时浮层截图偏暗、切回真实按钮出现明暗闪烁。
+            source.postOnAnimation {
+                if (!isActiveLaunch() || activity.isFinishing || activity.isDestroyed) {
+                    onReady(null, false)
+                    return@postOnAnimation
+                }
+                if (source.isAttachedToWindow) {
+                    source.postOnAnimation(captureAndLaunch)
+                } else {
+                    captureAndLaunch.run()
+                }
+            }
+        } else {
+            captureAndLaunch.run()
         }
     }
 
@@ -70,16 +104,42 @@ internal object OobeActivityTransition {
         bitmap: Bitmap,
         handler: Handler,
         foregroundColor: Int,
+        isActiveLaunch: () -> Boolean,
+        shouldKeepSourceHidden: () -> Boolean,
+        onLaunchStarted: () -> Unit,
+        onReturnStarted: () -> Unit,
+        onReturnFinished: () -> Unit,
     ): ActivityOptions? {
         val location = IntArray(2)
         source.getLocationInWindow(location)
         val sourceContainer = source.tag as? View ?: source
-        val onExitStarted = Runnable { sourceContainer.visibility = View.INVISIBLE }
+        val onExitStarted = Runnable {
+            if (!isActiveLaunch()) return@Runnable
+            if (shouldKeepSourceHidden()) {
+                if (source.visibility != View.INVISIBLE) source.visibility = View.INVISIBLE
+                if (sourceContainer.visibility != View.INVISIBLE) sourceContainer.visibility = View.INVISIBLE
+                onLaunchStarted()
+            }
+        }
         val onExitFinished = Runnable {
-            // 转场快照在返回动画结束前仍会绘制箭头；此处提前恢复真实 View
-            // 会形成两枚箭头叠加。真实箭头统一交由 Activity result 回调恢复。
-            source.visibility = View.INVISIBLE
-            sourceContainer.visibility = View.INVISIBLE
+            if (!isActiveLaunch()) return@Runnable
+            // 进入转场结束时目标页仍在前台，保持隐藏以避免返回动画开始时出现双箭头叠加；
+            // 若在返回欢迎页后才回调（如快速退出），则按状态决定是否保持隐藏。
+            val visibility = if (shouldKeepSourceHidden()) View.INVISIBLE else View.VISIBLE
+            if (source.visibility != visibility) source.visibility = visibility
+            if (sourceContainer.visibility != visibility) sourceContainer.visibility = visibility
+        }
+        val onReenterStarted = Runnable {
+            if (!isActiveLaunch()) return@Runnable
+            if (shouldKeepSourceHidden()) {
+                if (source.visibility != View.INVISIBLE) source.visibility = View.INVISIBLE
+                if (sourceContainer.visibility != View.INVISIBLE) sourceContainer.visibility = View.INVISIBLE
+            }
+            onReturnStarted()
+        }
+        val onReenterFinished = Runnable {
+            if (!isActiveLaunch()) return@Runnable
+            onReturnFinished()
         }
         val commonParameterTypes = arrayOf<Class<*>>(
             View::class.java,
@@ -106,8 +166,8 @@ internal object OobeActivityTransition {
             handler,
             onExitStarted,
             onExitFinished,
-            null,
-            null,
+            onReenterStarted,
+            onReenterFinished,
         )
 
         return invokeHiddenActivityOptions(

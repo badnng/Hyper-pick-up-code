@@ -57,3 +57,4 @@ local.properties
 /node_modules/
 package.json
 pnpm-lock.yaml
+baselineprofile/build/

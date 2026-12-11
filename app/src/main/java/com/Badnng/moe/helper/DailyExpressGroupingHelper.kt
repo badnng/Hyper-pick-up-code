@@ -51,7 +51,8 @@ object DailyExpressGroupingHelper {
                         screenshotPathsJson = GroupScreenshotPaths.encode(
                             GroupScreenshotPaths.all(existingGroup, ordersOfDay),
                         ),
-                        recognizedText = latest.fullText ?: existingGroup.recognizedText,
+                        recognizedText = latest.fullText?.takeIf { it.isNotBlank() }
+                            ?: existingGroup.recognizedText,
                         sourceApp = latest.sourceApp ?: existingGroup.sourceApp,
                         sourcePackage = latest.sourcePackage ?: existingGroup.sourcePackage,
                         brandName = latest.brandName ?: existingGroup.brandName
@@ -133,7 +134,8 @@ object DailyExpressGroupingHelper {
                     screenshotPathsJson = GroupScreenshotPaths.encode(
                         GroupScreenshotPaths.all(existingTodayGroup, todayPendingExpressOrders) + screenshotPath,
                     ),
-                    recognizedText = recognizedText,
+                    recognizedText = recognizedText.takeIf { it.isNotBlank() }
+                        ?: existingTodayGroup.recognizedText,
                     sourceApp = sourceApp ?: existingTodayGroup.sourceApp,
                     sourcePackage = sourcePackage ?: existingTodayGroup.sourcePackage,
                     brandName = defaultBrand ?: existingTodayGroup.brandName

@@ -67,6 +67,10 @@ data class OnlineRecognitionModel(
     val supportsImages: Boolean? = null,
     val supportsTextOutput: Boolean? = null,
     val unsupportedProtocol: Boolean = false,
+    /** OpenCode Go 等目录声明的最低可关闭思考档位（none/minimal/low）；null 表示目录未给出。 */
+    val reasoningEffort: String? = null,
+    /** 仅 OpenCode Go 的特定模型启用 Responses WebSocket 传输。 */
+    val responsesWebSocket: Boolean = false,
 )
 
 object OnlineRecognitionCatalog {
@@ -175,6 +179,8 @@ object OnlineRecognitionPreferences {
             supportsTextOutput = selected.supportsTextOutput ?: metadata.supportsTextOutput,
             unsupportedProtocol = provider == OnlineRecognitionProvider.OPENCODE_GO &&
                 (selected.unsupportedProtocol || (selected.apiKind == null && metadata.unsupportedProtocol)),
+            reasoningEffort = selected.reasoningEffort ?: metadata.reasoningEffort,
+            responsesWebSocket = selected.responsesWebSocket,
         )
     }
 

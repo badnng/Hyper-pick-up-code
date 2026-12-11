@@ -31,11 +31,19 @@ internal class InteractiveHighlight(
     private val pressProgressAnimation = Animatable(0f, 0.001f)
     private var pointerPosition by mutableStateOf(Offset.Zero)
 
+    // 径向渐变的颜色停靠点固定，进度 alpha 由 drawRect(alpha = ...) 在绘制时乘进去。
+    // 这样 Brush 只跟 center/radius 有关，按压动画期间不会每帧重建 gradient + shader。
+    private var spotBrush: Brush? = null
+    private var spotBrushCenter: Offset = Offset.Unspecified
+    private var spotBrushRadius: Float = Float.NaN
+
     val modifier: Modifier = Modifier.drawWithContent {
         val progress = pressProgressAnimation.value
         if (progress > 0f) {
+            val highlightAlpha = 0.04f * progress
             drawRect(
-                color = Color.White.copy(alpha = 0.04f * progress),
+                color = Color.White,
+                alpha = highlightAlpha,
                 blendMode = BlendMode.Plus,
             )
             val pos = position(size, pointerPosition)
@@ -44,21 +52,27 @@ internal class InteractiveHighlight(
                 x = pos.x.coerceIn(0f, size.width),
                 y = pos.y.coerceIn(0f, size.height),
             )
-            val spotColor = Color.White.copy(alpha = 0.04f * progress)
             drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to spotColor,
-                        0.5f to spotColor,
-                        1.0f to Color.White.copy(alpha = 0f),
-                    ),
-                    center = center,
-                    radius = radius,
-                ),
+                brush = spotBrushFor(center, radius),
+                alpha = highlightAlpha,
                 blendMode = BlendMode.Plus,
             )
         }
         drawContent()
+    }
+
+    private fun spotBrushFor(center: Offset, radius: Float): Brush {
+        val cached = spotBrush
+        if (cached != null && center == spotBrushCenter && radius == spotBrushRadius) return cached
+        return Brush.radialGradient(
+            colorStops = HighlightGradientStops,
+            center = center,
+            radius = radius,
+        ).also {
+            spotBrush = it
+            spotBrushCenter = center
+            spotBrushRadius = radius
+        }
     }
 
     val gestureModifier: Modifier = Modifier.pointerInput(animationScope) {
@@ -82,4 +96,11 @@ internal class InteractiveHighlight(
         }
     }
 }
+
+/** 高光径向渐变固定停靠点：白 → 白 → 全透明白，alpha 由绘制参数统一乘。 */
+private val HighlightGradientStops = arrayOf(
+    0.0f to Color.White,
+    0.5f to Color.White,
+    1.0f to Color.White.copy(alpha = 0f),
+)
 

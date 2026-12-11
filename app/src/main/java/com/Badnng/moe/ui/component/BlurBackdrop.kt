@@ -39,7 +39,7 @@ fun BlurBackdrop(show: Boolean) {
                 .textureBlur(
                     backdrop = backdrop,
                     shape = RectangleShape,
-                    blurRadius = 56f * animatedAlpha,
+                    blurRadius = 34f * animatedAlpha,
                     colors = BlurDefaults.blurColors(
                         brightness = 0.18f * animatedAlpha,
                         contrast = 1f + 0.2f * animatedAlpha,

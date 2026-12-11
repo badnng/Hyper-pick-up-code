@@ -1,6 +1,5 @@
 package com.Badnng.moe.ui.component
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -33,6 +34,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -88,7 +90,85 @@ fun OcrAnnotatedImage(
         modifier = modifier
             .clip(shape)
             .clipToBounds()
-            .semantics { contentDescription = "带 OCR 检测框的识别截图" },
+            .semantics { contentDescription = "带 OCR 检测框的识别截图" }
+            .drawWithCache {
+                val scaleX = size.width / imageWidth.coerceAtLeast(1)
+                val scaleY = size.height / imageHeight.coerceAtLeast(1)
+                val stroke = Stroke(width = 2.dp.toPx())
+                val labelStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                val labelPaddingHorizontal = 4.dp.toPx()
+                val labelPaddingVertical = 2.dp.toPx()
+                val labelExtraWidth = 8.dp.toPx()
+                val labelExtraHeight = 4.dp.toPx()
+                val labelCornerRadius = CornerRadius(4.dp.toPx())
+                val annotations = ArrayList<OcrBoxAnnotation>(blocks.size)
+                for (blockIndex in blocks.indices) {
+                    val block = blocks[blockIndex]
+                    if (block.points.size < 4) continue
+                    var minX = Float.MAX_VALUE
+                    var minY = Float.MAX_VALUE
+                    val path = Path()
+                    for (pointIndex in block.points.indices) {
+                        val point = block.points[pointIndex]
+                        val x = point.x * scaleX
+                        val y = point.y * scaleY
+                        if (pointIndex == 0) {
+                            path.moveTo(x, y)
+                        } else {
+                            path.lineTo(x, y)
+                        }
+                        if (x < minX) minX = x
+                        if (y < minY) minY = y
+                    }
+                    path.close()
+                    val color = debugBoxColors[blockIndex % debugBoxColors.size]
+                    val label = textMeasurer.measure(
+                        text = AnnotatedString((blockIndex + 1).toString()),
+                        style = labelStyle,
+                    )
+                    annotations.add(
+                        OcrBoxAnnotation(
+                            path = path,
+                            outlineColor = color,
+                            backgroundColor = color.copy(alpha = 0.94f),
+                            label = label,
+                            minX = minX,
+                            minY = minY,
+                            labelWidth = label.size.width + labelExtraWidth,
+                            labelHeight = label.size.height + labelExtraHeight,
+                        )
+                    )
+                }
+                onDrawWithContent {
+                    drawContent()
+                    for (index in annotations.indices) {
+                        val annotation = annotations[index]
+                        drawPath(annotation.path, annotation.outlineColor, style = stroke)
+                        val left = annotation.minX.coerceIn(
+                            0f,
+                            (size.width - annotation.labelWidth).coerceAtLeast(0f),
+                        )
+                        val top = (annotation.minY - annotation.labelHeight).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = annotation.backgroundColor,
+                            topLeft = Offset(left, top),
+                            size = Size(annotation.labelWidth, annotation.labelHeight),
+                            cornerRadius = labelCornerRadius,
+                        )
+                        drawText(
+                            textLayoutResult = annotation.label,
+                            topLeft = Offset(
+                                left + labelPaddingHorizontal,
+                                top + labelPaddingVertical,
+                            ),
+                        )
+                    }
+                }
+            },
     ) {
         AsyncImage(
             model = imageModel,
@@ -96,49 +176,19 @@ fun OcrAnnotatedImage(
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.FillBounds,
         )
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val scaleX = size.width / imageWidth.coerceAtLeast(1)
-            val scaleY = size.height / imageHeight.coerceAtLeast(1)
-            blocks.forEachIndexed { index, block ->
-                if (block.points.size < 4) return@forEachIndexed
-                val color = debugBoxColors[index % debugBoxColors.size]
-                val points = block.points.map { point ->
-                    Offset(point.x * scaleX, point.y * scaleY)
-                }
-                val path = Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    points.drop(1).forEach { point -> lineTo(point.x, point.y) }
-                    close()
-                }
-                drawPath(path, color, style = Stroke(2.dp.toPx()))
-
-                val label = textMeasurer.measure(
-                    text = AnnotatedString((index + 1).toString()),
-                    style = TextStyle(
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-                val labelWidth = label.size.width + 8.dp.toPx()
-                val labelHeight = label.size.height + 4.dp.toPx()
-                val left = points.minOf { it.x }
-                    .coerceIn(0f, (size.width - labelWidth).coerceAtLeast(0f))
-                val top = (points.minOf { it.y } - labelHeight).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = color.copy(alpha = 0.94f),
-                    topLeft = Offset(left, top),
-                    size = Size(labelWidth, labelHeight),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()),
-                )
-                drawText(
-                    textLayoutResult = label,
-                    topLeft = Offset(left + 4.dp.toPx(), top + 2.dp.toPx()),
-                )
-            }
-        }
     }
 }
+
+private class OcrBoxAnnotation(
+    val path: Path,
+    val outlineColor: Color,
+    val backgroundColor: Color,
+    val label: TextLayoutResult,
+    val minX: Float,
+    val minY: Float,
+    val labelWidth: Float,
+    val labelHeight: Float,
+)
 
 @Composable
 fun Md3eOcrDebugSection(
@@ -155,7 +205,7 @@ fun Md3eOcrDebugSection(
         )
         when {
             state.errorMessage != null -> Surface(
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ) {
@@ -165,8 +215,8 @@ fun Md3eOcrDebugSection(
                 val visibleBlocks = visibleOcrDebugBlocks(state.result, hideLowConfidence)
                 Md3eTimingRow(state.result)
                 Surface(
-                    shape = RoundedCornerShape(15.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -277,7 +327,7 @@ private fun Md3eTimingRow(result: PaddleOcrHelper.DiagnosticResult) {
 
 @Composable
 private fun Md3eTimingItem(label: String, timeMs: Long, modifier: Modifier) {
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(15.dp)) {
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
         Column(modifier = Modifier.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("${timeMs}ms", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -308,8 +358,8 @@ private fun MiuixTimingItem(label: String, timeMs: Long, modifier: Modifier) {
 private fun Md3eResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBlock) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${index + 1}.", modifier = Modifier.width(34.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -317,7 +367,12 @@ private fun Md3eResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBlock
             Spacer(Modifier.width(8.dp))
             Text(
                 formatConfidence(block.confidence),
-                color = confidenceColor(block.confidence, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.error),
+                color = confidenceColor(
+                    confidence = block.confidence,
+                    high = MaterialTheme.colorScheme.primary,
+                    low = MaterialTheme.colorScheme.error,
+                    medium = MaterialTheme.colorScheme.tertiary,
+                ),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -355,8 +410,13 @@ private fun MiuixResultRow(index: Int, block: PaddleOcrHelper.DiagnosticTextBloc
 private fun formatConfidence(confidence: Float): String =
     String.format(Locale.US, "%.2f%%", confidence.coerceIn(0f, 1f) * 100f)
 
-private fun confidenceColor(confidence: Float, high: Color, low: Color): Color = when {
+private fun confidenceColor(
+    confidence: Float,
+    high: Color,
+    low: Color,
+    medium: Color = Color(0xFFF57C00),
+): Color = when {
     confidence >= 0.93f -> high
     confidence < 0.5f -> low
-    else -> Color(0xFFF57C00)
+    else -> medium
 }

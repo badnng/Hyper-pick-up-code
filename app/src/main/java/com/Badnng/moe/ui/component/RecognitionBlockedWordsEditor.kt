@@ -6,6 +6,7 @@
 package com.Badnng.moe.ui.component
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,8 +61,9 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -98,6 +101,10 @@ class BlockedWordsEditorState internal constructor(context: Context) {
             words.filterNot { it == word },
         )
     }
+
+    internal fun reload() {
+        words = RecognitionBlockedWordsPreferences.load(appContext)
+    }
 }
 
 enum class AddBlockedWordResult {
@@ -109,8 +116,18 @@ enum class AddBlockedWordResult {
 
 @Composable
 fun rememberBlockedWordsEditorState(): BlockedWordsEditorState {
-    val context = LocalContext.current
-    return remember(context) { BlockedWordsEditorState(context) }
+    val context = LocalContext.current.applicationContext
+    val state = remember(context) { BlockedWordsEditorState(context) }
+    DisposableEffect(state) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == RecognitionBlockedWordsPreferences.PREF_KEY) state.reload()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        state.reload()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return state
 }
 
 @Composable
@@ -149,7 +166,7 @@ fun Md3eBlockedWordsEditor(
                             modifier = Modifier.size(16.dp),
                         )
                     },
-                    shape = RoundedCornerShape(15.dp),
+                    shape = MaterialTheme.shapes.medium,
                 )
             },
         )
@@ -179,7 +196,7 @@ fun Md3eBlockedWordsEditor(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { addWord() }),
-                shape = RoundedCornerShape(15.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Text(
                 text = "包含以下词语的短信或通知将直接忽略，不会上传或执行离线识别。",
@@ -232,7 +249,7 @@ fun MiuixBlockedWordsEditor(
                     },
                 trailingIcon = {
                     MiuixIconButton(onClick = addWord) {
-                        MiuixIcon(MiuixIcons.Regular.Add, contentDescription = "添加屏蔽词")
+                        MiuixIcon(MiuixIcons.Symbol.Add.vector(), contentDescription = "添加屏蔽词")
                     }
                 },
                 singleLine = true,
@@ -301,7 +318,7 @@ private fun MiuixBlockedWordChip(
         )
         Spacer(Modifier.width(6.dp))
         MiuixIcon(
-            imageVector = MiuixIcons.Regular.Close,
+            imageVector = MiuixIcons.Symbol.Close1.vector(),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
         )

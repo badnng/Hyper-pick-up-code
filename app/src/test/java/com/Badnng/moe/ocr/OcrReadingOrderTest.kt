@@ -19,10 +19,12 @@ class OcrReadingOrderTest {
     }
 
     @Test
-    fun removesRecognitionResultsBelowNinetyThreePercent() {
+    fun removesRecognitionResultsBelowNinetyPercent() {
+        // 2026-09-13 的 C01-Dev 有意把 OCR_MIN_CONFIDENCE 从 0.93 下调到 0.90，
+        // 用例仍停留在 0.93 的旧阈值，导致基线一直红：这里按 0.90 的语义重写。
         val regions = listOf(
-            region("保留", 0.93f, 10f, 10f, 60f, 30f),
-            region("删除", 0.9299f, 70f, 10f, 120f, 30f),
+            region("保留", 0.90f, 10f, 10f, 60f, 30f),
+            region("删除", 0.8999f, 70f, 10f, 120f, 30f),
         )
 
         val lines = OcrReadingOrder.groupIntoLines(regions)

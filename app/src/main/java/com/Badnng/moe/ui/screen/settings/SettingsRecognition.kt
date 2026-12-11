@@ -20,13 +20,24 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,9 +52,13 @@ import androidx.compose.material.icons.filled.ExpandLess as Md3eExpandLess
 import androidx.compose.material.icons.filled.ExpandMore as Md3eExpandMore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults as Md3eButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -61,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,8 +127,11 @@ import com.Badnng.moe.ui.component.rememberOnlineRecognitionModels
 import com.Badnng.moe.ui.component.PrivacyConsentBottomSheet
 import com.Badnng.moe.ui.miuix.MiuixSettingsLazyColumn
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.Badnng.moe.ui.miuix.MiuixReadableCard as MiuixCard
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
@@ -121,18 +140,28 @@ import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults as MiuixTextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import com.Badnng.moe.ui.miuix.vector
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private enum class RecognitionPrivacyAction {
+    ONLINE_RECOGNITION,
+    NPU_DOWNLOAD,
+}
 
 @Composable
 fun RecognitionSettingsContent(
@@ -182,65 +211,156 @@ fun RecognitionSettingsContent(
         mutableStateOf(TextFieldValue(savedUrl, TextRange(savedUrl.length)))
     }
     var apiKeyInput by remember(provider) {
-        val savedKey = keyStore.get(provider).orEmpty()
-        mutableStateOf(TextFieldValue(savedKey, TextRange(savedKey.length)))
+        mutableStateOf(TextFieldValue("", TextRange(0)))
     }
+    var apiKeyLoaded by remember(provider) { mutableStateOf(false) }
+    var apiKeyEdited by remember(provider) { mutableStateOf(false) }
+    // 模型列表只使用「点击完成后」的凭据；输入过程中既不落盘也不触发请求。
+    var apiKeyCommitted by remember(provider) { mutableStateOf("") }
+    var apiKeyEditing by remember(provider) { mutableStateOf(true) }
     var apiKeyVisible by remember { mutableStateOf(false) }
+    var privacyAccepted by remember {
+        mutableStateOf(PrivacyConsent.isCurrentPolicyAccepted(preferences))
+    }
+    var pendingPrivacyAction by remember { mutableStateOf<RecognitionPrivacyAction?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     val modelDirectory = rememberOnlineRecognitionModels(
         provider = provider,
         mimoBillingMode = mimoBillingMode,
         customBaseUrl = customBaseUrl.text,
-        apiKey = apiKeyInput.text,
-        enabled = recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
-            PrivacyConsent.isCurrentPolicyAccepted(preferences),
+        apiKey = apiKeyCommitted,
+        enabled = apiKeyLoaded &&
+            recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
+            privacyAccepted,
     )
 
     // NPU 加速状态
     var npuEnabled by remember { mutableStateOf(NpuAccelerator.isEnabled(context)) }
     var npuCapability by remember { mutableStateOf<NpuCapability?>(null) }
     var npuDeviceInfo by remember { mutableStateOf<NpuDeviceQuery.Info?>(null) }
-    /**
-     * 本机 HTP 架构 —— 全局唯一入口 [NpuSupport.resolveHtpArch] 的结论(白名单优先,
-     * 设备自报兜底)。**下载、就绪判定与界面显示都必须用这个值**:
-     * 设备自报([NpuDeviceQuery.Info.htpArch])在多套 Skel 并存的真机上会随目录列举顺序
-     * 漂移(实测 SM8475 报 v68,而白名单/detect 要的是 v69),直接拿它去下载会出现
-     * "文件已下载却永远提示未下载"的死循环。
-     *
-     * 键在 npuDeviceInfo 上:resolveHtpArch 会读系统属性,不能每次重组都调用。
-     */
+    // 下载和界面显示都使用白名单架构。设备自报的架构用于诊断。
     val npuArch = remember(npuDeviceInfo) { NpuSupport.resolveHtpArch(npuDeviceInfo) }
+    val npuChecked = npuEnabled && npuCapability?.supported == true
     var showNpuDownloadSheet by remember { mutableStateOf(false) }
+    var npuSheetIsUpdate by remember { mutableStateOf(false) }
     var npuDownloadProgress by remember { mutableStateOf<List<NpuModelDownloader.FileProgress>>(emptyList()) }
     var npuDownloading by remember { mutableStateOf(false) }
+    var npuUpdateResult by remember { mutableStateOf<NpuModelDownloader.UpdateCheckResult?>(null) }
+    var npuDetecting by remember { mutableStateOf(false) }
 
-    // 查询 NPU 设备信息
+    // 查询 NPU 设备信息（系统属性与私有目录扫描，全部在 IO 线程执行）
     LaunchedEffect(Unit) {
-        npuDeviceInfo = NpuDeviceQuery.query()
-        npuCapability = NpuSupport.detect(context)
+        val (deviceInfo, capability) = withContext(Dispatchers.IO) {
+            NpuDeviceQuery.query() to NpuSupport.detect(context)
+        }
+        npuDeviceInfo = deviceInfo
+        npuCapability = capability
     }
 
-    // NPU 下载完成后的处理
-    LaunchedEffect(npuDownloadProgress, npuDownloading) {
-        if (npuDownloading && npuDownloadProgress.isNotEmpty()) {
-            val allDone = npuDownloadProgress.all {
-                it.status == NpuModelDownloader.FileProgress.Status.DONE ||
-                    it.status == NpuModelDownloader.FileProgress.Status.SKIPPED
-            }
-            if (allDone) {
+    // 进入识别方式页面且开启 NPU 开关时，若已同意用户协议则自动比对本地与远端 manifest.json 的 MD5；
+    // 未同意协议时不检查更新。
+    LaunchedEffect(recognitionMode, npuChecked, npuArch, privacyAccepted) {
+        if (recognitionMode == OnlineRecognitionPreferences.MODE_OFFLINE &&
+            npuChecked &&
+            npuArch != null &&
+            privacyAccepted
+        ) {
+            npuUpdateResult = NpuModelDownloader(context).checkRuntimeUpdate(npuArch)
+        } else {
+            npuUpdateResult = null
+        }
+    }
+
+    fun startNpuDownload(isUpdate: Boolean) {
+        val arch = npuArch ?: return
+        if (npuDownloading) return
+        npuSheetIsUpdate = isUpdate
+        showNpuDownloadSheet = true
+        npuDownloading = true
+        npuDownloadProgress = emptyList()
+        val downloader = NpuModelDownloader(context)
+        downloader.onProgress = { progressList ->
+            // 回调来自 IO 线程,Compose state 必须在主线程写入
+            mainHandler.post { npuDownloadProgress = progressList }
+        }
+        scope.launch {
+            try {
+                val result = downloader.download(
+                    arch = arch,
+                    baseUrl = NpuModelDownloader.DEFAULT_BASE_URL,
+                    manifest = npuUpdateResult?.manifest,
+                    forceUpdate = isUpdate,
+                )
+                when (result) {
+                    is NpuModelDownloader.Result.Success -> {
+                        Log.i("NpuDownload", "下载成功: ${result.files.size} 个文件")
+                        npuDownloading = false
+                        val cap = withContext(Dispatchers.IO) { NpuSupport.detect(context) }
+                        npuCapability = cap
+                        if (cap.supported) {
+                            NpuAccelerator.setEnabled(context, true)
+                            npuEnabled = true
+                        }
+                        if (isUpdate) {
+                            npuUpdateResult = npuUpdateResult?.copy(
+                                hasUpdate = false,
+                                outdatedFiles = emptyList(),
+                                error = null,
+                            ) ?: NpuModelDownloader.UpdateCheckResult(
+                                hasUpdate = false,
+                                remoteVersion = null,
+                                manifest = null,
+                                outdatedFiles = emptyList(),
+                            )
+                            showNpuDownloadSheet = false
+                            Toast.makeText(context, "NPU 运行库已更新完成", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showNpuDownloadSheet = false
+                        }
+                    }
+                    is NpuModelDownloader.Result.Failed -> {
+                        Log.e("NpuDownload", "下载失败: ${result.errors}")
+                        npuDownloading = false
+                        Toast.makeText(
+                            context,
+                            if (isUpdate) {
+                                "NPU 运行库更新失败：${result.errors.firstOrNull() ?: "未知错误"}"
+                            } else {
+                                "NPU 资源下载失败：${result.errors.firstOrNull() ?: "未知错误"}"
+                            },
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    NpuModelDownloader.Result.Cancelled -> {
+                        npuDownloading = false
+                        Toast.makeText(
+                            context,
+                            if (isUpdate) "已取消 NPU 运行库更新" else "已取消 NPU 资源下载",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e("NpuDownload", "下载异常", t)
                 npuDownloading = false
-                // 重新检测能力
-                val cap = NpuSupport.detect(context)
-                npuCapability = cap
-                if (cap.supported) {
-                    NpuAccelerator.setEnabled(context, true)
-                    npuEnabled = true
+                Toast.makeText(
+                    context,
+                    if (isUpdate) {
+                        "NPU 运行库更新失败：${t.message ?: t.javaClass.simpleName}"
+                    } else {
+                        "NPU 资源下载失败：${t.message ?: t.javaClass.simpleName}"
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                if (npuDownloadProgress.isEmpty()) {
+                    npuDownloading = false
                 }
             }
         }
     }
 
-    LaunchedEffect(preferences) {
+    SideEffect(preferences) {
         if (!PrivacyConsent.isCurrentPolicyAccepted(preferences) &&
             preferences.getString(
                 OnlineRecognitionPreferences.MODE_KEY,
@@ -258,9 +378,14 @@ fun RecognitionSettingsContent(
 
     LaunchedEffect(provider) {
         model = OnlineRecognitionPreferences.model(context, provider)
-        val savedKey = keyStore.get(provider).orEmpty()
-        apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
+        val savedKey = withContext(Dispatchers.IO) { keyStore.get(provider) }.orEmpty()
+        if (!apiKeyEdited) {
+            apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
+            apiKeyCommitted = savedKey
+            apiKeyEditing = savedKey.isBlank()
+        }
         apiKeyVisible = false
+        apiKeyLoaded = true
     }
 
     fun setMode(mode: String) {
@@ -268,6 +393,7 @@ fun RecognitionSettingsContent(
         if (mode == OnlineRecognitionPreferences.MODE_ONLINE &&
             !PrivacyConsent.isCurrentPolicyAccepted(preferences)
         ) {
+            pendingPrivacyAction = RecognitionPrivacyAction.ONLINE_RECOGNITION
             showPrivacyDialog = true
             return
         }
@@ -290,8 +416,28 @@ fun RecognitionSettingsContent(
     }
 
     fun updateApiKey(value: TextFieldValue) {
+        apiKeyEdited = true
         apiKeyInput = value
-        keyStore.save(provider, value.text)
+    }
+
+    fun commitApiKey() {
+        apiKeyEdited = true
+        val normalized = apiKeyInput.text.trim()
+        if (normalized != apiKeyInput.text) {
+            apiKeyInput = TextFieldValue(normalized, TextRange(normalized.length))
+        }
+        keyStore.save(provider, normalized)
+        apiKeyCommitted = normalized
+        // 空密钥无法获取模型目录，保持输入框展开并给出提示。
+        apiKeyEditing = normalized.isBlank()
+        apiKeyVisible = false
+        focusManager.clearFocus()
+    }
+
+    fun editApiKey() {
+        apiKeyEdited = true
+        apiKeyInput = TextFieldValue(apiKeyCommitted, TextRange(apiKeyCommitted.length))
+        apiKeyEditing = true
     }
 
     fun pasteApiKey() {
@@ -326,25 +472,51 @@ fun RecognitionSettingsContent(
     val onNpuEnabledChange: (Boolean) -> Unit = { checked ->
         performHaptic()
         if (checked) {
-            val cap = NpuSupport.detect(context)
-            if (cap.supported) {
-                NpuAccelerator.setEnabled(context, true)
-                npuEnabled = true
-            } else {
-                when (cap.status) {
-                    NpuStatusCode.RUNTIME_NOT_DOWNLOADED,
-                    NpuStatusCode.HTP_ARCH_LIB_MISSING,
-                    NpuStatusCode.MODEL_NOT_FOUND -> {
-                        showNpuDownloadSheet = true
-                    }
-                    else -> {
-                        npuCapability = cap
+            if (!npuDetecting) {
+                npuDetecting = true
+                scope.launch {
+                    try {
+                        val cap = withContext(Dispatchers.IO) { NpuSupport.detect(context) }
+                        if (cap.supported) {
+                            NpuAccelerator.setEnabled(context, true)
+                            npuEnabled = true
+                        } else {
+                            when (cap.status) {
+                                NpuStatusCode.RUNTIME_NOT_DOWNLOADED,
+                                NpuStatusCode.HTP_ARCH_LIB_MISSING,
+                                NpuStatusCode.MODEL_NOT_FOUND -> {
+                                    if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
+                                        pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
+                                        showPrivacyDialog = true
+                                    } else {
+                                        npuSheetIsUpdate = false
+                                        npuDownloadProgress = emptyList()
+                                        showNpuDownloadSheet = true
+                                    }
+                                }
+                                else -> {
+                                    npuCapability = cap
+                                    Toast.makeText(context, cap.message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    } finally {
+                        npuDetecting = false
                     }
                 }
             }
         } else {
             NpuAccelerator.setEnabled(context, false)
             npuEnabled = false
+        }
+    }
+
+    val showNpuUpdateButton = privacyAccepted && npuChecked && npuUpdateResult?.hasUpdate == true
+
+    val onNpuUpdateClick: () -> Unit = {
+        performHaptic()
+        if (showNpuUpdateButton) {
+            startNpuDownload(isUpdate = true)
         }
     }
 
@@ -357,13 +529,20 @@ fun RecognitionSettingsContent(
                 customRequestMode = customRequestMode,
                 customBaseUrl = customBaseUrl,
                 availableModels = modelDirectory.models,
+                modelsLoading = modelDirectory.loading,
+                modelsError = modelDirectory.error,
                 apiKeyInput = apiKeyInput,
+                apiKeyCommitted = apiKeyCommitted,
+                apiKeyEditing = apiKeyEditing,
                 apiKeyVisible = apiKeyVisible,
-                npuEnabled = npuEnabled,
+                npuEnabled = npuChecked,
                 npuCapability = npuCapability,
                 npuDeviceInfo = npuDeviceInfo,
                 npuArch = npuArch,
+                showNpuUpdateButton = showNpuUpdateButton,
+                npuRemoteVersion = npuUpdateResult?.remoteVersion,
                 onNpuEnabledChange = onNpuEnabledChange,
+                onNpuUpdateClick = onNpuUpdateClick,
                 onModeSelected = ::setMode,
                 onProviderSelected = ::setProvider,
                 onModelSelected = ::setModel,
@@ -388,16 +567,23 @@ fun RecognitionSettingsContent(
                         .apply()
                 },
                 onApiKeyChange = ::updateApiKey,
+                onApiKeyCommit = ::commitApiKey,
+                onApiKeyEdit = ::editApiKey,
                 onApiKeyVisibilityChange = { apiKeyVisible = !apiKeyVisible },
                 canPasteApiKey = clipboardManager::hasPrimaryClip,
                 onPasteApiKey = ::pasteApiKey,
                 performHaptic = performHaptic,
                 onNavigateToPromptEditor = onNavigateToPromptEditor,
             )
+        val bottomInset = WindowInsets.systemBars
+            .union(WindowInsets.displayCutout)
+            .exclude(WindowInsets.ime)
+            .asPaddingValues()
+            .calculateBottomPadding()
         MiuixSettingsLazyColumn(
             sections = sections,
-            contentPadding = PaddingValues(top = topPadding, bottom = 32.dp),
-            modifier = clearFocusModifier,
+            contentPadding = PaddingValues(top = topPadding, bottom = 32.dp + bottomInset),
+            modifier = clearFocusModifier.imePadding(),
         )
     } else {
         Column(
@@ -405,6 +591,7 @@ fun RecognitionSettingsContent(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
                 .then(clearFocusModifier)
+                .imePadding()
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -420,6 +607,8 @@ fun RecognitionSettingsContent(
                 modelsLoading = modelDirectory.loading,
                 modelsError = modelDirectory.error,
                 apiKeyInput = apiKeyInput,
+                apiKeyCommitted = apiKeyCommitted,
+                apiKeyEditing = apiKeyEditing,
                 apiKeyVisible = apiKeyVisible,
                 onModeSelected = ::setMode,
                 onProviderSelected = ::setProvider,
@@ -445,109 +634,101 @@ fun RecognitionSettingsContent(
                         .apply()
                 },
                 onApiKeyChange = ::updateApiKey,
+                onApiKeyCommit = ::commitApiKey,
+                onApiKeyEdit = ::editApiKey,
                 onApiKeyVisibilityChange = { apiKeyVisible = !apiKeyVisible },
                 canPasteApiKey = clipboardManager::hasPrimaryClip,
                 onPasteApiKey = ::pasteApiKey,
-                npuEnabled = npuEnabled,
+                npuEnabled = npuChecked,
                 npuCapability = npuCapability,
                 npuDeviceInfo = npuDeviceInfo,
                 npuArch = npuArch,
+                showNpuUpdateButton = showNpuUpdateButton,
+                npuRemoteVersion = npuUpdateResult?.remoteVersion,
                 onNpuEnabledChange = onNpuEnabledChange,
+                onNpuUpdateClick = onNpuUpdateClick,
                 performHaptic = performHaptic,
                 onNavigateToPromptEditor = onNavigateToPromptEditor,
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(
+                Modifier
+                    .height(32.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.systemBars
+                            .union(WindowInsets.displayCutout)
+                            .exclude(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom),
+                    ),
+            )
         }
     }
 
-    // NPU 下载 BottomSheet
+    // NPU 下载/更新 BottomSheet
     NpuDownloadSheet(
         show = showNpuDownloadSheet,
         isMiuix = isMiuix,
-        // 与 detect() / 下载口径同源的白名单架构;`?: 75` 是不可达的防御性兜底
-        // (resolveHtpArch 为 null 时 detect() 早已判定不可用,开关根本开不起来)。
-        arch = npuArch ?: 75,
+        arch = npuArch,
         progress = npuDownloadProgress,
         isDownloading = npuDownloading,
+        isUpdate = npuSheetIsUpdate,
+        remoteVersion = npuUpdateResult?.remoteVersion,
         onDownload = {
-            npuDownloading = true
-            npuDownloadProgress = emptyList()
-            val downloader = NpuModelDownloader(context)
-            downloader.onProgress = { progressList ->
-                // 回调来自 IO 线程,Compose state 必须在主线程写入
-                mainHandler.post { npuDownloadProgress = progressList }
-            }
-            scope.launch {
-                try {
-                    val result = downloader.download(
-                        // 同 Sheet 的 arch:必须用白名单结论,否则会下载到错架构的库。
-                        // `?: 75` 同为不可达的防御性兜底。
-                        arch = npuArch ?: 75,
-                        baseUrl = "https://badnng.dpdns.org/https://raw.githubusercontent.com/badnng/Hyper-pick-up-code/refs/heads/Dev",
-                    )
-                    when (result) {
-                        is NpuModelDownloader.Result.Success -> {
-                            Log.i("NpuDownload", "下载成功: ${result.files.size} 个文件")
-                        }
-                        is NpuModelDownloader.Result.Failed -> {
-                            Log.e("NpuDownload", "下载失败: ${result.errors}")
-                            npuDownloading = false
-                            Toast.makeText(
-                                context,
-                                "NPU 资源下载失败：${result.errors.firstOrNull() ?: "未知错误"}",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                        NpuModelDownloader.Result.Cancelled -> {
-                            npuDownloading = false
-                            Toast.makeText(context, "已取消 NPU 资源下载", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.e("NpuDownload", "下载异常", t)
-                    npuDownloading = false
-                    Toast.makeText(
-                        context,
-                        "NPU 资源下载失败：${t.message ?: t.javaClass.simpleName}",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } finally {
-                    // 兜底复位:全部成功时由 npuDownloadProgress 的 LaunchedEffect 负责收尾,
-                    // 这里只清理"没有进度可判定"的卡死状态(如 download() 自身抛异常)。
-                    if (npuDownloadProgress.isEmpty()) {
-                        npuDownloading = false
-                    }
-                }
+            if (!PrivacyConsent.isCurrentPolicyAccepted(preferences)) {
+                pendingPrivacyAction = RecognitionPrivacyAction.NPU_DOWNLOAD
+                showNpuDownloadSheet = false
+                showPrivacyDialog = true
+            } else {
+                startNpuDownload(isUpdate = npuSheetIsUpdate)
             }
         },
         onDismiss = {
-            showNpuDownloadSheet = false
-            npuDownloading = false
+            if (!npuDownloading) {
+                showNpuDownloadSheet = false
+            }
         },
     )
 
     PrivacyConsentBottomSheet(
         show = showPrivacyDialog,
         isMiuix = isMiuix,
-        title = "启用在线识别",
+        title = when (pendingPrivacyAction) {
+            RecognitionPrivacyAction.NPU_DOWNLOAD -> "下载 NPU 加速资源"
+            else -> "启用在线识别"
+        },
         onDismiss = {
             performHaptic()
+            pendingPrivacyAction = null
             showPrivacyDialog = false
         },
         onConfirm = {
             performHaptic()
             PrivacyConsent.accept(preferences)
-            preferences.edit()
-                .putString(
-                    OnlineRecognitionPreferences.MODE_KEY,
-                    OnlineRecognitionPreferences.MODE_ONLINE,
-                )
-                .apply()
-            recognitionMode = OnlineRecognitionPreferences.MODE_ONLINE
+            privacyAccepted = true
+            val action = pendingPrivacyAction
+            pendingPrivacyAction = null
             showPrivacyDialog = false
+            when (action) {
+                RecognitionPrivacyAction.NPU_DOWNLOAD -> {
+                    npuSheetIsUpdate = false
+                    npuDownloadProgress = emptyList()
+                    showNpuDownloadSheet = true
+                }
+                else -> {
+                    preferences.edit()
+                        .putString(
+                            OnlineRecognitionPreferences.MODE_KEY,
+                            OnlineRecognitionPreferences.MODE_ONLINE,
+                        )
+                        .apply()
+                    recognitionMode = OnlineRecognitionPreferences.MODE_ONLINE
+                }
+            }
         },
     )
 }
+
+private fun npuUpdateButtonLabel(remoteVersion: String?): String =
+    remoteVersion?.takeIf { it.isNotBlank() }?.let { "更新运行库 ($it)" } ?: "更新运行库"
 
 @Composable
 private fun NpuDeviceInfoRow(label: String, value: String, maxLines: Int = Int.MAX_VALUE) {
@@ -583,7 +764,11 @@ private fun MiuixRecognitionSettingsSections(
     customRequestMode: CustomRequestMode,
     customBaseUrl: TextFieldValue,
     availableModels: List<OnlineRecognitionModel>,
+    modelsLoading: Boolean,
+    modelsError: String?,
     apiKeyInput: TextFieldValue,
+    apiKeyCommitted: String,
+    apiKeyEditing: Boolean,
     apiKeyVisible: Boolean,
     npuEnabled: Boolean,
     npuCapability: NpuCapability?,
@@ -593,7 +778,10 @@ private fun MiuixRecognitionSettingsSections(
      * 不用 [NpuDeviceQuery.Info.htpArch] 显示,否则界面会报设备自报的错架构(真机 SM8475 报 v68)。
      */
     npuArch: Int?,
+    showNpuUpdateButton: Boolean,
+    npuRemoteVersion: String?,
     onNpuEnabledChange: (Boolean) -> Unit,
+    onNpuUpdateClick: () -> Unit,
     onModeSelected: (String) -> Unit,
     onProviderSelected: (OnlineRecognitionProvider) -> Unit,
     onModelSelected: (OnlineRecognitionModel) -> Unit,
@@ -601,6 +789,8 @@ private fun MiuixRecognitionSettingsSections(
     onCustomRequestModeSelected: (CustomRequestMode) -> Unit,
     onCustomBaseUrlChange: (TextFieldValue) -> Unit,
     onApiKeyChange: (TextFieldValue) -> Unit,
+    onApiKeyCommit: () -> Unit,
+    onApiKeyEdit: () -> Unit,
     onApiKeyVisibilityChange: () -> Unit,
     canPasteApiKey: () -> Boolean,
     onPasteApiKey: () -> Unit,
@@ -610,22 +800,18 @@ private fun MiuixRecognitionSettingsSections(
     add {
         SmallTitle("识别方式")
         MiuixCard(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-            OverlayDropdownPreference(
+            val recognitionModes = listOf(
+                OnlineRecognitionPreferences.MODE_OFFLINE,
+                OnlineRecognitionPreferences.MODE_ONLINE,
+            )
+            GlassDropdownPreference(
                 title = "识别方式",
-                entries = listOf(DropdownEntry(
-                    items = listOf(
-                        DropdownItem(
-                            text = "离线识别",
-                            selected = recognitionMode == OnlineRecognitionPreferences.MODE_OFFLINE,
-                            onClick = { onModeSelected(OnlineRecognitionPreferences.MODE_OFFLINE) },
-                        ),
-                        DropdownItem(
-                            text = "在线识别",
-                            selected = recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE,
-                            onClick = { onModeSelected(OnlineRecognitionPreferences.MODE_ONLINE) },
-                        ),
-                    )
-                )),
+                items = listOf("离线识别", "在线识别"),
+                selectedIndex = recognitionModes.indexOf(recognitionMode).coerceAtLeast(0),
+                backdrop = LocalPageBackdrop.current,
+                onSelectedIndexChange = { index ->
+                    onModeSelected(recognitionModes[index])
+                },
             )
         }
     }
@@ -651,7 +837,11 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         MiuixText(
-                            text = "使用高通 Hexagon NPU 加速文字检测,识别更快更省电",
+                            text = if (npuDeviceInfo?.isQualcomm == false) {
+                                "当前设备非高通骁龙平台，不支持 NPU 加速"
+                            } else {
+                                "使用高通 Hexagon NPU 加速文字检测，识别更快更省电"
+                            },
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(top = 2.dp),
@@ -659,6 +849,7 @@ private fun MiuixRecognitionSettingsSections(
                     }
                     MiuixSwitch(
                         checked = npuEnabled,
+                        enabled = npuDeviceInfo?.isQualcomm != false,
                         onCheckedChange = { checked ->
                             onNpuEnabledChange(checked)
                         },
@@ -679,10 +870,9 @@ private fun MiuixRecognitionSettingsSections(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         NpuDeviceInfoRow("设备型号", Build.MODEL ?: "未知")
-                        NpuDeviceInfoRow("处理器", npuDeviceInfo?.socModel ?: "未知")
+                        NpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                         NpuDeviceInfoRow(
                             "NPU 架构",
-                            // 白名单结论优先(与下载/就绪判定一致);仅在它为 null 时才退回设备自报
                             (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
                                 ?: "未识别",
                         )
@@ -698,6 +888,18 @@ private fun MiuixRecognitionSettingsSections(
                     }
                 }
             }
+            if (showNpuUpdateButton) {
+                MiuixTextButton(
+                    text = npuUpdateButtonLabel(npuRemoteVersion),
+                    onClick = onNpuUpdateClick,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp)
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
         }
     }
 
@@ -710,17 +912,14 @@ private fun MiuixRecognitionSettingsSections(
                     onSelected = onProviderSelected,
                 )
                 if (provider == OnlineRecognitionProvider.CUSTOM) {
-                    OverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = "请求模式",
-                        entries = listOf(DropdownEntry(
-                            items = CustomRequestMode.entries.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = customRequestMode == item,
-                                    onClick = { onCustomRequestModeSelected(item) },
-                                )
-                            }
-                        )),
+                        items = CustomRequestMode.entries.map { it.displayName },
+                        selectedIndex = CustomRequestMode.entries.indexOf(customRequestMode).coerceAtLeast(0),
+                        backdrop = LocalPageBackdrop.current,
+                        onSelectedIndexChange = { index ->
+                            onCustomRequestModeSelected(CustomRequestMode.entries[index])
+                        },
                     )
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -750,31 +949,110 @@ private fun MiuixRecognitionSettingsSections(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
-                    OverlayDropdownPreference(
-                        title = "模型",
-                        entries = listOf(DropdownEntry(
-                            items = availableModels.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = model.id == item.id,
-                                    onClick = { onModelSelected(item) },
-                                )
-                            }
-                        )),
+                }
+                GlassDropdownPreference(
+                    title = "模型",
+                    items = availableModels.map { it.displayName },
+                    selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                    backdrop = LocalPageBackdrop.current,
+                    onSelectedIndexChange = { index ->
+                        onModelSelected(availableModels[index])
+                    },
+                )
+                val modelsStatus = modelDirectoryStatus(
+                    apiKeyCommitted = apiKeyCommitted,
+                    loading = modelsLoading,
+                    error = modelsError,
+                    modelsEmpty = availableModels.isEmpty(),
+                )
+                if (modelsStatus != null) {
+                    MiuixText(
+                        text = modelsStatus,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (!modelsLoading && modelsError != null) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
                     )
+                }
+                if (apiKeyEditing) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MiuixTextField(
+                            value = apiKeyInput,
+                            onValueChange = onApiKeyChange,
+                            label = "${provider.displayName} API 密钥",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
+                            colors = MiuixTextFieldDefaults.textFieldColors(
+                                backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
+                                borderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                            ),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                            visualTransformation = if (apiKeyVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                MiuixIconButton(onClick = onApiKeyVisibilityChange) {
+                                    MiuixIcon(
+                                        imageVector = if (apiKeyVisible) {
+                                            MiuixIcons.Symbol.Hide.vector()
+                                        } else {
+                                            MiuixIcons.Symbol.Show.vector()
+                                        },
+                                        contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                                    )
+                                }
+                            },
+                        )
+                        MiuixText(
+                            text = "密钥由 Android Keystore 加密，仅保存在当前设备",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        MiuixTextButton(
+                            text = "完成",
+                            onClick = {
+                                performHaptic()
+                                onApiKeyCommit()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
                 } else {
-                    OverlayDropdownPreference(
-                        title = "模型",
-                        entries = listOf(DropdownEntry(
-                            items = availableModels.map { item ->
-                                DropdownItem(
-                                    text = item.displayName,
-                                    selected = model.id == item.id,
-                                    onClick = { onModelSelected(item) },
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                performHaptic()
+                                onApiKeyEdit()
                             }
-                        )),
-                    )
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MiuixText(
+                            text = "已保存 ${provider.displayName} API 密钥",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        MiuixText(
+                            text = "修改",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -820,56 +1098,6 @@ private fun MiuixRecognitionSettingsSections(
     }
 
     add {
-        if (recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE) {
-            SmallTitle("API 密钥")
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    MiuixTextField(
-                        value = apiKeyInput,
-                        onValueChange = onApiKeyChange,
-                        label = "${provider.displayName} API 密钥",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
-                        colors = MiuixTextFieldDefaults.textFieldColors(
-                            backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
-                            borderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.2f),
-                        ),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                        visualTransformation = if (apiKeyVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            MiuixIconButton(onClick = onApiKeyVisibilityChange) {
-                                MiuixIcon(
-                                    imageVector = if (apiKeyVisible) {
-                                        MiuixIcons.Regular.Hide
-                                    } else {
-                                        MiuixIcons.Regular.Show
-                                    },
-                                    contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                                )
-                            }
-                        },
-                    )
-                    MiuixText(
-                        text = "密钥由 Android Keystore 加密，仅保存在当前设备",
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
-        }
-    }
-
-    add {
         if (recognitionMode == OnlineRecognitionPreferences.MODE_ONLINE &&
             (provider == OnlineRecognitionProvider.MIMO ||
                 provider == OnlineRecognitionProvider.ZHIPU ||
@@ -894,30 +1122,29 @@ private fun MiuixProviderDropdown(
     onSelected: (OnlineRecognitionProvider) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
-        OverlayDropdownPreference(
+        MiuixGlassRichDropdownPreference(
             title = "供应商",
-            entries = listOf(
-                DropdownEntry(
-                    items = OnlineRecognitionProvider.entries.map { item ->
-                        DropdownItem(
-                            text = item.displayName,
-                            selected = provider == item,
-                            onClick = { onSelected(item) },
-                            icon = { _ ->
-                                Box(
-                                    modifier = Modifier.size(width = 38.dp, height = 28.dp),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    OnlineRecognitionProviderIcon(
-                                        provider = item,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
-                            },
-                        )
+            options = OnlineRecognitionProvider.entries.map { item ->
+                MiuixGlassDropdownOption(
+                    text = item.displayName,
+                    leadingContent = {
+                        Box(
+                            modifier = Modifier.size(width = 38.dp, height = 28.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            OnlineRecognitionProviderIcon(
+                                provider = item,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     },
-                ),
-            ),
+                )
+            },
+            selectedIndex = OnlineRecognitionProvider.entries.indexOf(provider).coerceAtLeast(0),
+            onSelectedIndexChange = { index ->
+                onSelected(OnlineRecognitionProvider.entries[index])
+            },
+            backdrop = LocalPageBackdrop.current,
             showValue = false,
         )
         Row(
@@ -942,6 +1169,7 @@ private fun MiuixProviderDropdown(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Md3eRecognitionSettings(
     recognitionMode: String,
@@ -954,6 +1182,8 @@ private fun Md3eRecognitionSettings(
     modelsLoading: Boolean,
     modelsError: String?,
     apiKeyInput: TextFieldValue,
+    apiKeyCommitted: String,
+    apiKeyEditing: Boolean,
     apiKeyVisible: Boolean,
     onModeSelected: (String) -> Unit,
     onProviderSelected: (OnlineRecognitionProvider) -> Unit,
@@ -962,6 +1192,8 @@ private fun Md3eRecognitionSettings(
     onCustomRequestModeSelected: (CustomRequestMode) -> Unit,
     onCustomBaseUrlChange: (TextFieldValue) -> Unit,
     onApiKeyChange: (TextFieldValue) -> Unit,
+    onApiKeyCommit: () -> Unit,
+    onApiKeyEdit: () -> Unit,
     onApiKeyVisibilityChange: () -> Unit,
     canPasteApiKey: () -> Boolean,
     onPasteApiKey: () -> Unit,
@@ -970,7 +1202,10 @@ private fun Md3eRecognitionSettings(
     npuDeviceInfo: NpuDeviceQuery.Info?,
     /** 展示用的 HTP 架构(白名单口径),见 Miuix 版的同名参数说明。 */
     npuArch: Int?,
+    showNpuUpdateButton: Boolean,
+    npuRemoteVersion: String?,
     onNpuEnabledChange: (Boolean) -> Unit,
+    onNpuUpdateClick: () -> Unit,
     performHaptic: () -> Unit,
     onNavigateToPromptEditor: () -> Unit,
 ) {
@@ -1013,7 +1248,11 @@ private fun Md3eRecognitionSettings(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "使用高通 Hexagon NPU 加速文字检测，识别更快更省电",
+                                text = if (npuDeviceInfo?.isQualcomm == false) {
+                                    "当前设备非高通骁龙平台，不支持 NPU 加速"
+                                } else {
+                                    "使用高通 Hexagon NPU 加速文字检测，识别更快更省电"
+                                },
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 2.dp),
@@ -1021,6 +1260,7 @@ private fun Md3eRecognitionSettings(
                         }
                         Switch(
                             checked = npuEnabled,
+                            enabled = npuDeviceInfo?.isQualcomm != false,
                             onCheckedChange = { checked -> onNpuEnabledChange(checked) },
                         )
                     }
@@ -1039,10 +1279,9 @@ private fun Md3eRecognitionSettings(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Md3eNpuDeviceInfoRow("设备型号", Build.MODEL ?: "未知")
-                            Md3eNpuDeviceInfoRow("处理器", npuDeviceInfo?.socModel ?: "未知")
+                            Md3eNpuDeviceInfoRow("处理器", npuCapability?.socName ?: npuDeviceInfo?.socModel ?: "未知")
                             Md3eNpuDeviceInfoRow(
                                 "NPU 架构",
-                                // 白名单结论优先(与下载/就绪判定一致);仅在它为 null 时才退回设备自报
                                 (npuArch ?: npuDeviceInfo?.htpArch)?.let { "Hexagon HTP v$it" }
                                     ?: "未识别",
                             )
@@ -1056,6 +1295,17 @@ private fun Md3eRecognitionSettings(
                                 maxLines = 3,
                             )
                         }
+                    }
+                }
+                if (showNpuUpdateButton) {
+                    Button(
+                        onClick = onNpuUpdateClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shapes = Md3eButtonDefaults.shapes(),
+                    ) {
+                        Text(npuUpdateButtonLabel(npuRemoteVersion))
                     }
                 }
             }
@@ -1086,7 +1336,7 @@ private fun Md3eRecognitionSettings(
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = RoundedCornerShape(15.dp),
+                            shape = MaterialTheme.shapes.large,
                         )
                         Text(
                             text = CUSTOM_PROVIDER_WARNING,
@@ -1102,12 +1352,6 @@ private fun Md3eRecognitionSettings(
                         Md3eModelDropdown(
                             model = model,
                             models = availableModels,
-                            summary = customModelSummary(
-                                model,
-                                availableModels,
-                                modelsLoading,
-                                modelsError,
-                            ),
                             onSelected = onModelSelected,
                         )
                     } else {
@@ -1116,6 +1360,95 @@ private fun Md3eRecognitionSettings(
                             models = availableModels,
                             onSelected = onModelSelected,
                         )
+                    }
+                    val modelsStatus = modelDirectoryStatus(
+                        apiKeyCommitted = apiKeyCommitted,
+                        loading = modelsLoading,
+                        error = modelsError,
+                        modelsEmpty = availableModels.isEmpty(),
+                    )
+                    if (modelsStatus != null) {
+                        Text(
+                            text = modelsStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!modelsLoading && modelsError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (apiKeyEditing) {
+                        OutlinedTextField(
+                            value = apiKeyInput,
+                            onValueChange = onApiKeyChange,
+                            label = { Text("${provider.displayName} API 密钥") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                            visualTransformation = if (apiKeyVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = onApiKeyVisibilityChange) {
+                                    Icon(
+                                        imageVector = if (apiKeyVisible) {
+                                            Icons.Default.VisibilityOff
+                                        } else {
+                                            Icons.Default.Visibility
+                                        },
+                                        contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                                    )
+                                }
+                            },
+                            supportingText = {
+                                Text("密钥由 Android Keystore 加密，仅保存在当前设备")
+                            },
+                            shape = MaterialTheme.shapes.large,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                performHaptic()
+                                onApiKeyCommit()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shapes = Md3eButtonDefaults.shapes(),
+                        ) {
+                            Text("完成")
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    performHaptic()
+                                    onApiKeyEdit()
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "已保存 ${provider.displayName} API 密钥",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "修改",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
@@ -1195,44 +1528,6 @@ private fun Md3eRecognitionSettings(
                 }
             }
 
-            Md3eSection("API 密钥") {
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = onApiKeyChange,
-                    label = { Text("${provider.displayName} API 密钥") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .apiKeyPasteContextMenu(canPasteApiKey, onPasteApiKey),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    visualTransformation = if (apiKeyVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = onApiKeyVisibilityChange) {
-                            Icon(
-                                imageVector = if (apiKeyVisible) {
-                                    Icons.Default.VisibilityOff
-                                } else {
-                                    Icons.Default.Visibility
-                                },
-                                contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                            )
-                        }
-                    },
-                    supportingText = {
-                        Text("密钥由 Android Keystore 加密，仅保存在当前设备")
-                    },
-                    shape = RoundedCornerShape(15.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                )
-            }
-
             if (provider == OnlineRecognitionProvider.MIMO ||
                 provider == OnlineRecognitionProvider.ZHIPU ||
                 provider == OnlineRecognitionProvider.MINIMAX ||
@@ -1301,9 +1596,9 @@ internal fun ProviderUsageGuide(
                     )
                     MiuixIcon(
                         imageVector = if (expanded) {
-                            MiuixIcons.Regular.ExpandLess
+                            MiuixIcons.Symbol.CollapseList.vector()
                         } else {
-                            MiuixIcons.Regular.ExpandMore
+                            MiuixIcons.Symbol.ExpandList.vector()
                         },
                         contentDescription = if (expanded) "收起" else "展开",
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1317,8 +1612,8 @@ internal fun ProviderUsageGuide(
     } else {
         Surface(
             onClick = toggleExpanded,
-            shape = RoundedCornerShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
             border = BorderStroke(
                 1.dp,
@@ -1663,7 +1958,7 @@ private fun SettingsCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -1769,17 +2064,17 @@ private fun Md3eModelDropdown(
     }
 }
 
-private fun customModelSummary(
-    model: OnlineRecognitionModel,
-    models: List<OnlineRecognitionModel>,
+private fun modelDirectoryStatus(
+    apiKeyCommitted: String,
     loading: Boolean,
     error: String?,
-): String = when {
+    modelsEmpty: Boolean,
+): String? = when {
+    apiKeyCommitted.isBlank() -> "填写 API 密钥并点击完成后自动获取模型列表"
     loading -> "正在获取模型…"
     error != null -> error
-    models.isEmpty() -> "填写请求地址和 API 密钥后获取"
-    model.id.isNotBlank() -> model.displayName
-    else -> "请选择模型"
+    modelsEmpty -> "该供应商没有符合识图要求的可用模型"
+    else -> null
 }
 
 @Composable
@@ -1823,7 +2118,7 @@ private fun Md3eDropdownAnchor(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.large,
         color = Color.Transparent,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {

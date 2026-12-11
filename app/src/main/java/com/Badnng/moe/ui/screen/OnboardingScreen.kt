@@ -27,6 +27,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -41,12 +42,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -81,6 +82,13 @@ import com.Badnng.moe.service.CaptureTileService
 import com.Badnng.moe.ui.component.OnlineRecognitionProviderIcon
 import com.Badnng.moe.ui.component.PrivacyConsentBottomSheet
 import com.Badnng.moe.ui.component.rememberOnlineRecognitionModels
+import com.Badnng.moe.ui.miuix.LocalPageBackdrop
+import com.Badnng.moe.ui.miuix.MiuixGlassDropdownOption
+import com.Badnng.moe.ui.miuix.MiuixGlassRichDropdownPreference
+import com.Badnng.moe.ui.miuix.MiuixModalScrim
+import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
+import com.Badnng.moe.ui.miuix.ProvideNormalizedDisplayCutoutInsets
+import com.Badnng.moe.ui.miuix.rememberMiuixBackdrop
 import com.Badnng.moe.ui.screen.settings.ProviderUsageGuide
 import com.Badnng.moe.ui.oobe.OOBE_PAGE_TRANSITION_MILLIS
 import com.Badnng.moe.ui.oobe.OobeAccelerateDecelerateEasing
@@ -98,20 +106,24 @@ import com.Badnng.moe.ui.oobe.oobeMiuixPressFeedback
 import com.Badnng.moe.ui.oobe.rememberOobeVisualBackend
 import rikka.shizuku.Shizuku
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.RadioButton as MiuixRadioButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import com.Badnng.moe.ui.miuix.vector
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -126,7 +138,7 @@ private enum class OnboardingStep {
 
 private val LocalOobeBackend = staticCompositionLocalOf { OobeVisualBackend.AndroidFallback }
 private val LocalOobeDarkTheme = staticCompositionLocalOf { false }
-private const val FEATURES_ACK_COUNTDOWN_SECONDS = 15
+private const val FEATURES_ACK_COUNTDOWN_SECONDS = 3
 private const val FEATURES_ACK_COUNTDOWN_MILLIS = FEATURES_ACK_COUNTDOWN_SECONDS * 1000L
 private const val OOBE_ONLINE_RECOGNITION_DESCRIPTION =
     "使用在线多模态模型。截图、分享图片、通知文字、短信内容或所选文字会发送给您选择的供应商，请在下方完成供应商和 API 密钥配置。"
@@ -138,6 +150,8 @@ fun OnboardingScreen(
     startAtComplete: Boolean = false,
     welcomeEnabled: Boolean = true,
     onWelcomeStart: ((View) -> Unit)? = null,
+    onWelcomeIntroFinished: () -> Unit = {},
+    welcomeSinkProgress: () -> Float = { 0f },
     onFinalStepRequested: (() -> Unit)? = null,
     onExit: () -> Unit = {},
 ) {
@@ -160,6 +174,7 @@ fun OnboardingScreen(
     var revealActive by remember { mutableStateOf(false) }
     val revealProgress = remember { Animatable(1f) }
     var startButtonCenter by remember { mutableStateOf(Offset.Unspecified) }
+    var startButtonRadiusPx by remember { mutableFloatStateOf(0f) }
     val coroutineScope = rememberCoroutineScope()
     val darkTheme = isSystemInDarkTheme()
 
@@ -171,7 +186,7 @@ fun OnboardingScreen(
     var isIgnoringBattery by remember { mutableStateOf(false) }
     var hasUsageStatsPermission by remember { mutableStateOf(checkUsageStatsPermission(context)) }
     var shizukuReady by remember { mutableStateOf(false) }
-    var featuresAckCountdown by rememberSaveable { mutableIntStateOf(15) }
+    var featuresAckCountdown by rememberSaveable { mutableIntStateOf(FEATURES_ACK_COUNTDOWN_SECONDS) }
     var featuresAckDeadlineMillis by rememberSaveable { mutableLongStateOf(0L) }
     var privacyAccepted by remember { mutableStateOf(PrivacyConsent.isAccepted(prefs)) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -242,6 +257,10 @@ fun OnboardingScreen(
             onWelcomeStart(source)
             return
         }
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Permissions)
+            return
+        }
         transitionLocked = true
         revealActive = true
         coroutineScope.launch {
@@ -249,8 +268,29 @@ fun OnboardingScreen(
             currentStep = OnboardingStep.Permissions
             revealProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(520, easing = OobeCubicOutEasing),
+                animationSpec = tween(460, easing = OobeCubicOutEasing),
             )
+            revealActive = false
+            transitionLocked = false
+        }
+    }
+
+    fun collapseToWelcome() {
+        if (transitionLocked) return
+        if (backendState.value == OobeVisualBackend.StaticFallback) {
+            navigateTo(OnboardingStep.Welcome)
+            return
+        }
+        performHaptic()
+        transitionLocked = true
+        revealActive = true
+        coroutineScope.launch {
+            revealProgress.snapTo(1f)
+            revealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(380, easing = OobeCubicOutEasing),
+            )
+            currentStep = OnboardingStep.Welcome
             revealActive = false
             transitionLocked = false
         }
@@ -274,7 +314,7 @@ fun OnboardingScreen(
             OnboardingStep.Welcome -> Unit
             OnboardingStep.Permissions -> {
                 if (showWelcome) {
-                    navigateTo(OnboardingStep.Welcome)
+                    collapseToWelcome()
                 } else {
                     performHaptic()
                     onExit()
@@ -299,21 +339,14 @@ fun OnboardingScreen(
         backend = backendState.value,
     ) {
         OobeMiuixTheme {
-            val backdrop = com.Badnng.moe.ui.miuix.rememberMiuixBackdrop()
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
-                        ),
-                ) {
+            MiuixPageBackdropBox {
+                Box(modifier = Modifier.fillMaxSize()) {
                     if (revealActive) {
                         OobeWelcomePage(
                             backendState = backendState,
                             onStart = { _ -> },
                             enabled = false,
-                            onStartButtonCenter = {},
+                            onStartButtonBounds = { _, _ -> },
                             modifier = Modifier.zIndex(0f),
                             playIntro = false,
                         )
@@ -335,6 +368,7 @@ fun OnboardingScreen(
                                                 Offset.Zero
                                             }
                                         },
+                                        initialRadiusPx = { startButtonRadiusPx },
                                     )
                                 } else {
                                     Modifier
@@ -342,7 +376,10 @@ fun OnboardingScreen(
                             ),
                         label = "oobe_step_transition",
                         transitionSpec = {
-                            if (initialState == OnboardingStep.Welcome && targetState == OnboardingStep.Permissions) {
+                            if (
+                                (initialState == OnboardingStep.Welcome && targetState == OnboardingStep.Permissions) ||
+                                (initialState == OnboardingStep.Permissions && targetState == OnboardingStep.Welcome && revealActive)
+                            ) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else if (targetState.ordinal > initialState.ordinal) {
                                 slideInHorizontally(
@@ -360,15 +397,42 @@ fun OnboardingScreen(
                         },
                     ) { step ->
                         when (step) {
-                            OnboardingStep.Welcome -> OobeWelcomePage(
-                                backendState = backendState,
-                                onStart = ::startOobe,
-                                enabled = !transitionLocked && welcomeEnabled,
-                                onStartButtonCenter = { startButtonCenter = it },
-                                playIntro = backendState.value != OobeVisualBackend.StaticFallback &&
-                                    !welcomeIntroPlayed,
-                                onIntroFinished = { welcomeIntroPlayed = true },
-                            )
+                            OnboardingStep.Welcome -> {
+                                val welcomeBackdrop = rememberMiuixBackdrop()
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (welcomeBackdrop != null) {
+                                                    Modifier.layerBackdrop(welcomeBackdrop)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    ) {
+                                        OobeWelcomePage(
+                                            backendState = backendState,
+                                            onStart = ::startOobe,
+                                            enabled = !transitionLocked && welcomeEnabled,
+                                            onStartButtonBounds = { center, radius ->
+                                                startButtonCenter = center
+                                                startButtonRadiusPx = radius
+                                            },
+                                            playIntro = backendState.value != OobeVisualBackend.StaticFallback &&
+                                                !welcomeIntroPlayed,
+                                            onIntroFinished = {
+                                                welcomeIntroPlayed = true
+                                                onWelcomeIntroFinished()
+                                            },
+                                        )
+                                    }
+                                    WelcomeSinkScrim(
+                                        backdrop = welcomeBackdrop,
+                                        progress = welcomeSinkProgress,
+                                    )
+                                }
+                            }
                             OnboardingStep.Permissions -> OobePageScaffold(
                                 title = "权限设置",
                                 subtitle = "通知权限为必选设置哦",
@@ -377,7 +441,7 @@ fun OnboardingScreen(
                                 primaryEnabled = hasNotificationPermission && !transitionLocked,
                                 onBack = {
                                     if (showWelcome) {
-                                        navigateTo(OnboardingStep.Welcome)
+                                        collapseToWelcome()
                                     } else {
                                         performHaptic()
                                         onExit()
@@ -467,35 +531,6 @@ fun OnboardingScreen(
                     }
                 }
 
-                val blurProgress = com.Badnng.moe.ui.component.BlurState.progress.floatValue
-                if (blurProgress > 0.01f) {
-                    if (backdrop != null) {
-                        val baseBrightness = if (darkTheme) -0.3f else -0.5f
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.5f))
-                                .textureBlur(
-                                    backdrop = backdrop,
-                                    shape = RectangleShape,
-                                    blurRadius = 56f * blurProgress,
-                                    colors = BlurDefaults.blurColors(
-                                        brightness = baseBrightness * blurProgress,
-                                        contrast = 1f + 0.2f * blurProgress,
-                                        saturation = 1f + 0.08f * blurProgress,
-                                    ),
-                                )
-                                .graphicsLayer(alpha = blurProgress),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.32f * blurProgress)),
-                        )
-                    }
-                }
-
                 PrivacyConsentBottomSheet(
                     show = showPrivacyDialog,
                     title = "启用在线识别",
@@ -555,7 +590,7 @@ private fun OobeWelcomePage(
     backendState: MutableState<OobeVisualBackend>,
     onStart: (View) -> Unit,
     enabled: Boolean,
-    onStartButtonCenter: (Offset) -> Unit,
+    onStartButtonBounds: (Offset, Float) -> Unit,
     modifier: Modifier = Modifier,
     playIntro: Boolean = true,
     onIntroFinished: () -> Unit = {},
@@ -565,6 +600,12 @@ private fun OobeWelcomePage(
     val introRequested = remember { playIntro }
     val motionEnabled = introRequested && backend != OobeVisualBackend.StaticFallback
     var circleYOffset by remember { mutableFloatStateOf(0.1f) }
+
+    LaunchedEffect(motionEnabled) {
+        if (!motionEnabled) {
+            onIntroFinished()
+        }
+    }
 
     OobeGlowBackground(
         backendState = backendState,
@@ -586,11 +627,12 @@ private fun OobeWelcomePage(
                         onStart = { source ->
                             val location = IntArray(2)
                             source.getLocationInWindow(location)
-                            onStartButtonCenter(
+                            onStartButtonBounds(
                                 Offset(
                                     location[0] + source.width / 2f,
                                     location[1] + source.height / 2f,
                                 ),
+                                minOf(source.width, source.height) / 2f,
                             )
                             onStart(source)
                         },
@@ -628,7 +670,8 @@ private fun OobePageScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
+                .widthIn(max = 720.dp)
+                .imePadding(),
         ) {
             AndroidView(
                 factory = { context -> OobeContentHeaderView(context) },
@@ -652,7 +695,11 @@ private fun OobePageScaffold(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars
+                                .exclude(WindowInsets.ime)
+                                .only(WindowInsetsSides.Bottom),
+                        )
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -812,6 +859,7 @@ private fun OobeOnlineRecognitionSetup(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     val keyStore = remember { SecureApiKeyStore(context) }
+    val focusManager = LocalFocusManager.current
 
     var provider by remember {
         mutableStateOf(OnlineRecognitionPreferences.provider(context))
@@ -829,27 +877,28 @@ private fun OobeOnlineRecognitionSetup(
         val savedUrl = OnlineRecognitionPreferences.customBaseUrl(context)
         mutableStateOf(TextFieldValue(savedUrl, TextRange(savedUrl.length)))
     }
-    var apiKeyInput by remember {
-        val savedKey = keyStore.get(provider).orEmpty()
-        mutableStateOf(TextFieldValue(savedKey, TextRange(savedKey.length)))
+    val initialApiKey = remember(provider) { keyStore.get(provider).orEmpty() }
+    var apiKeyInput by remember(provider) {
+        mutableStateOf(TextFieldValue(initialApiKey, TextRange(initialApiKey.length)))
     }
+    // 与设置页一致：密钥只有在点击「完成」后才落盘，并作为模型目录的唯一凭据。
+    var apiKeyCommitted by remember(provider) { mutableStateOf(initialApiKey) }
+    var apiKeyEditing by remember(provider) { mutableStateOf(initialApiKey.isBlank()) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     val modelsState = rememberOnlineRecognitionModels(
         provider = provider,
         mimoBillingMode = mimoBillingMode,
         customBaseUrl = customBaseUrl.text,
-        apiKey = apiKeyInput.text,
+        apiKey = apiKeyCommitted,
     )
     val availableModels = modelsState.models
 
     LaunchedEffect(provider) {
         model = OnlineRecognitionPreferences.model(context, provider)
-        val savedKey = keyStore.get(provider).orEmpty()
-        apiKeyInput = TextFieldValue(savedKey, TextRange(savedKey.length))
         apiKeyVisible = false
     }
 
-    val configurationReady = apiKeyInput.text.isNotBlank() &&
+    val configurationReady = apiKeyCommitted.isNotBlank() &&
         model.id.isNotBlank() &&
         (provider != OnlineRecognitionProvider.CUSTOM ||
             customBaseUrl.text.isNotBlank())
@@ -879,47 +928,48 @@ private fun OobeOnlineRecognitionSetup(
             }
 
             MiuixCard(modifier = Modifier.fillMaxWidth()) {
+                val pageBackdrop = LocalPageBackdrop.current
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    WindowDropdownPreference(
+                    MiuixGlassRichDropdownPreference(
                         title = "供应商",
-                        entries = listOf(
-                            DropdownEntry(
-                                items = OnlineRecognitionProvider.entries.map { item ->
-                                    DropdownItem(
-                                        text = item.displayName,
-                                        selected = provider == item,
-                                        onClick = {
-                                            performHaptic()
-                                            provider = item
-                                            model = OnlineRecognitionPreferences.model(context, item)
-                                            val savedKey = keyStore.get(item).orEmpty()
-                                            apiKeyInput = TextFieldValue(
-                                                savedKey,
-                                                TextRange(savedKey.length),
-                                            )
-                                            apiKeyVisible = false
-                                            prefs.edit()
-                                                .putString(
-                                                    OnlineRecognitionPreferences.PROVIDER_KEY,
-                                                    item.key,
-                                                )
-                                                .apply()
-                                        },
-                                        icon = { _ ->
-                                            Box(
-                                                modifier = Modifier.size(width = 38.dp, height = 28.dp),
-                                                contentAlignment = Alignment.CenterStart,
-                                            ) {
-                                                OnlineRecognitionProviderIcon(
-                                                    provider = item,
-                                                    modifier = Modifier.size(28.dp),
-                                                )
-                                            }
-                                        },
-                                    )
+                        options = OnlineRecognitionProvider.entries.map { item ->
+                            MiuixGlassDropdownOption(
+                                text = item.displayName,
+                                leadingContent = {
+                                    Box(
+                                        modifier = Modifier.size(width = 38.dp, height = 28.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        OnlineRecognitionProviderIcon(
+                                            provider = item,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
                                 },
-                            ),
-                        ),
+                            )
+                        },
+                        selectedIndex = OnlineRecognitionProvider.entries.indexOf(provider).coerceAtLeast(0),
+                        onSelectedIndexChange = { index ->
+                            performHaptic()
+                            val item = OnlineRecognitionProvider.entries[index]
+                            provider = item
+                            model = OnlineRecognitionPreferences.model(context, item)
+                            val savedKey = keyStore.get(item).orEmpty()
+                            apiKeyInput = TextFieldValue(
+                                savedKey,
+                                TextRange(savedKey.length),
+                            )
+                            apiKeyCommitted = savedKey
+                            apiKeyEditing = savedKey.isBlank()
+                            apiKeyVisible = false
+                            prefs.edit()
+                                .putString(
+                                    OnlineRecognitionPreferences.PROVIDER_KEY,
+                                    item.key,
+                                )
+                                .apply()
+                        },
+                        backdrop = pageBackdrop,
                         showValue = false,
                     )
                     Row(
@@ -944,10 +994,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (provider == OnlineRecognitionProvider.MIMO) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "计费模式",
                         items = MimoBillingMode.entries.map { it.displayName },
                         selectedIndex = MimoBillingMode.entries.indexOf(mimoBillingMode),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             mimoBillingMode = MimoBillingMode.entries[index]
@@ -962,10 +1013,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (provider == OnlineRecognitionProvider.CUSTOM) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "请求模式",
                         items = CustomRequestMode.entries.map { it.displayName },
                         selectedIndex = CustomRequestMode.entries.indexOf(customRequestMode),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             customRequestMode = CustomRequestMode.entries[index]
@@ -980,10 +1032,11 @@ private fun OobeOnlineRecognitionSetup(
                 }
 
                 if (availableModels.isNotEmpty()) {
-                    WindowDropdownPreference(
+                    GlassDropdownPreference(
                         title = "模型",
                         items = availableModels.map { it.displayName },
-                        selectedIndex = availableModels.indexOfFirst { it.id == model.id },
+                        selectedIndex = availableModels.indexOfFirst { it.id == model.id }.coerceAtLeast(0),
+                        backdrop = pageBackdrop,
                         onSelectedIndexChange = { index ->
                             performHaptic()
                             OnlineRecognitionPreferences.saveModel(
@@ -1016,46 +1069,87 @@ private fun OobeOnlineRecognitionSetup(
                 )
             }
 
-            MiuixTextField(
-                value = apiKeyInput,
-                onValueChange = { value ->
-                    apiKeyInput = value
-                    keyStore.save(provider, value.text)
-                },
-                label = "${provider.displayName} API 密钥",
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                visualTransformation = if (apiKeyVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    MiuixIconButton(
-                        onClick = {
-                            performHaptic()
-                            apiKeyVisible = !apiKeyVisible
-                        },
-                    ) {
-                        MiuixIcon(
-                            imageVector = if (apiKeyVisible) {
-                                MiuixIcons.Regular.Hide
-                            } else {
-                                MiuixIcons.Regular.Show
+            if (apiKeyEditing) {
+                MiuixTextField(
+                    value = apiKeyInput,
+                    onValueChange = { value -> apiKeyInput = value },
+                    label = "${provider.displayName} API 密钥",
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    visualTransformation = if (apiKeyVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        MiuixIconButton(
+                            onClick = {
+                                performHaptic()
+                                apiKeyVisible = !apiKeyVisible
                             },
-                            contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
-                        )
-                    }
-                },
-            )
+                        ) {
+                            MiuixIcon(
+                                imageVector = if (apiKeyVisible) {
+                                    MiuixIcons.Symbol.Hide.vector()
+                                } else {
+                                    MiuixIcons.Symbol.Show.vector()
+                                },
+                                contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                            )
+                        }
+                    },
+                )
+                MiuixTextButton(
+                    text = "完成",
+                    onClick = {
+                        performHaptic()
+                        val normalized = apiKeyInput.text.trim()
+                        apiKeyInput = TextFieldValue(normalized, TextRange(normalized.length))
+                        keyStore.save(provider, normalized)
+                        apiKeyCommitted = normalized
+                        apiKeyEditing = normalized.isBlank()
+                        apiKeyVisible = false
+                        focusManager.clearFocus()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            performHaptic()
+                            apiKeyInput = TextFieldValue(
+                                apiKeyCommitted,
+                                TextRange(apiKeyCommitted.length),
+                            )
+                            apiKeyEditing = true
+                        }
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MiuixText(
+                        text = "已保存 ${provider.displayName} API 密钥",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    MiuixText(
+                        text = "修改",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            }
 
             val statusText = when {
+                apiKeyCommitted.isBlank() -> "填写 API 密钥后点击「完成」获取模型列表。"
                 modelsState.loading -> "正在获取模型…"
                 modelsState.error != null -> modelsState.error.orEmpty()
                 provider == OnlineRecognitionProvider.CUSTOM && availableModels.isEmpty() ->
                     "填写 API 请求地址和密钥后将自动获取模型。"
-                apiKeyInput.text.isBlank() -> "填写 API 密钥后即可继续。"
                 model.id.isBlank() -> "请选择识别模型后继续。"
                 else -> "密钥已通过 Android Keystore 加密保存在当前设备。"
             }
@@ -1087,6 +1181,18 @@ private fun OobeOnlineRecognitionSetup(
 }
 
 @Composable
+private fun WelcomeSinkScrim(
+    backdrop: LayerBackdrop?,
+    progress: () -> Float,
+) {
+    MiuixModalScrim(
+        backdrop = backdrop,
+        progress = progress,
+        applyBackdropScale = false,
+    )
+}
+
+@Composable
 private fun OobeMiuixTheme(
     content: @Composable () -> Unit,
 ) {
@@ -1098,7 +1204,9 @@ private fun OobeMiuixTheme(
             isDark = darkTheme,
         )
     }
-    MiuixTheme(controller = controller, content = content)
+    ProvideNormalizedDisplayCutoutInsets {
+        MiuixTheme(controller = controller, content = content)
+    }
 }
 
 @Composable
@@ -1482,7 +1590,8 @@ private fun OobeFeatureRow(
     val haptic = LocalHapticFeedback.current
     val motionScheme = MaterialTheme.motionScheme
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
+    // 保持为 State 而非 by 解包：旋转角只在 graphicsLayer 的 lambda 里读取。
+    val arrowRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = motionScheme.defaultSpatialSpec<Float>(),
         label = "oobe_feature_arrow",
@@ -1540,7 +1649,7 @@ private fun OobeFeatureRow(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(24.dp)
-                        .rotate(arrowRotation),
+                        .graphicsLayer { rotationZ = arrowRotationState.value },
                 )
             }
 

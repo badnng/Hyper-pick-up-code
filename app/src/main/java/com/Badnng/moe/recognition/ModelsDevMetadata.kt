@@ -36,6 +36,7 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
         val apiKind: OnlineRecognitionApiKind?,
         val reasoningControl: ReasoningControl,
         val unsupportedProtocol: Boolean = false,
+        val reasoningEffort: String? = null,
     )
 
     private data class Record(
@@ -50,20 +51,32 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
         val unsupportedProtocol: Boolean,
         val reasoningToggle: Boolean,
         val reasoningEffortNone: Boolean,
+        val effortValues: Set<String>,
     ) {
         fun entry(provider: OnlineRecognitionProvider): Entry {
+            // 只有目录明确列出的档位才可用；优先关闭，其次最低思考档。
+            val effort = when {
+                "none" in effortValues -> "none"
+                "minimal" in effortValues -> "minimal"
+                "low" in effortValues -> "low"
+                else -> null
+            }
             val control = when {
                 provider == OnlineRecognitionProvider.CUSTOM -> ReasoningControl.NONE
+                // OpenCode Go 各模型支持的思考参数不同；统一按协议下发关闭/最低档参数。
+                provider == OnlineRecognitionProvider.OPENCODE_GO -> when (apiKind) {
+                    OnlineRecognitionApiKind.RESPONSES -> ReasoningControl.OPENAI_EFFORT_NONE
+                    OnlineRecognitionApiKind.ANTHROPIC -> ReasoningControl.ANTHROPIC_DISABLED
+                    OnlineRecognitionApiKind.CHAT -> ReasoningControl.OPENCODE_COMBINED
+                    null -> ReasoningControl.NONE
+                }
                 provider == OnlineRecognitionProvider.MINIMAX -> if (
                     apiKind == OnlineRecognitionApiKind.RESPONSES && reasoningEffortNone
                 ) ReasoningControl.MINIMAX_EFFORT_NONE else ReasoningControl.NONE
                 apiKind == OnlineRecognitionApiKind.RESPONSES && reasoningEffortNone && provider in setOf(
-                    OnlineRecognitionProvider.OPENAI, OnlineRecognitionProvider.OPENCODE_GO,
+                    OnlineRecognitionProvider.OPENAI,
                 ) ->
                     ReasoningControl.OPENAI_EFFORT_NONE
-                provider == OnlineRecognitionProvider.OPENCODE_GO &&
-                    apiKind == OnlineRecognitionApiKind.ANTHROPIC && reasoningToggle ->
-                    ReasoningControl.ANTHROPIC_DISABLED
                 apiKind == OnlineRecognitionApiKind.CHAT && reasoningToggle && provider in setOf(
                     OnlineRecognitionProvider.MIMO, OnlineRecognitionProvider.ZHIPU,
                     OnlineRecognitionProvider.MOONSHOT, OnlineRecognitionProvider.DEEPSEEK,
@@ -73,6 +86,7 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
             return Entry(
                 displayName, supportsImages, supportsTextOutput, apiKind, control,
                 unsupportedProtocol && provider == OnlineRecognitionProvider.OPENCODE_GO,
+                reasoningEffort = if (provider == OnlineRecognitionProvider.OPENCODE_GO) effort else null,
             )
         }
     }
@@ -142,12 +156,15 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
                         val options = model.optJSONArray("reasoning_options")
                         var toggle = false
                         var effortNone = false
+                        val effortValues = mutableSetOf<String>()
                         if (options != null) for (index in 0 until options.length()) {
                             val option = options.optJSONObject(index) ?: continue
                             if (option.string("type") == "toggle") toggle = true
-                            if (option.string("type") == "effort" &&
-                                "none" in option.optJSONArray("values").strings()
-                            ) effortNone = true
+                            if (option.string("type") == "effort") {
+                                val values = option.optJSONArray("values").strings()
+                                effortValues += values
+                                if ("none" in values) effortNone = true
+                            }
                         }
                         add(Record(
                             providerIds = providerIds,
@@ -162,6 +179,7 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
                             unsupportedProtocol = protocol.second,
                             reasoningToggle = toggle,
                             reasoningEffortNone = effortNone,
+                            effortValues = effortValues,
                         ))
                     }
                 }
@@ -210,6 +228,7 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
                 entries.map { it.reasoningControl }.consistent() ?: ReasoningControl.NONE
             } else ReasoningControl.NONE,
             unsupportedProtocol = trustedProtocol && entries.all { it.unsupportedProtocol },
+            reasoningEffort = if (trustedProtocol) entries.map { it.reasoningEffort }.consistent() else null,
         )
 
         private fun normalizedEndpoint(value: String): String? {
@@ -234,7 +253,10 @@ internal class ModelsDevMetadata private constructor(private val records: List<R
             val values = strings()
             // 显式空列表表示没有该输出/输入；格式不合法则保留未知。
             if (values.size != length()) return null
-            return values.any { it.equals(modality, ignoreCase = true) }
+            // models.dev 既有裸模态名，也有 image/jpeg 这类 MIME 子类型。
+            return values.any {
+                it.equals(modality, ignoreCase = true) || it.startsWith("$modality/", ignoreCase = true)
+            }
         }
     }
 }

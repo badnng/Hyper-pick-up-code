@@ -49,10 +49,10 @@ class NpuAcceleratorTest {
         // 骁龙设备应该能查到架构
         if (info.isQualcomm) {
             assertNotNull("高通设备应能识别 HTP 架构", info.htpArch)
-            assertTrue("架构应在 68-81 之间", info.htpArch!! in 68..81)
+            assertTrue("架构应在 68-85 之间", info.htpArch!! in 68..NpuSupport.HTP_V85)
         }
 
-        // 诊断:设备自报值只是证据,决策口径是 resolveHtpArch(白名单优先)。
+        // 设备自报值用于诊断，架构选择按 resolveHtpArch 的白名单执行。
         // 真机 SM8475 上两者可能不一致(设备自报 v68 / 白名单 v69),这里把两者都打出来便于对比。
         Log.i(
             TAG,
@@ -96,18 +96,20 @@ class NpuAcceleratorTest {
     @Test
     fun testNpuAcceleratorInitWithoutLibs() {
         runBlocking {
-            // 决策走唯一入口:白名单优先、设备自报兜底(设备自报值不可用于决策)。
+            // 架构选择按 SoC 白名单执行。
             val arch = NpuSupport.resolveHtpArch(NpuDeviceQuery.query())
             if (arch == null) {
                 Log.w(TAG, "无法解析本机 HTP 架构,跳过初始化测试")
-                assumeTrue("无法解析本机 HTP 架构(白名单与设备自报均无结论)", false)
+                assumeTrue("本机没有白名单内的 HTP 架构", false)
                 return@runBlocking
             }
 
-            val ready = NpuLibLoader.isReady(context, arch)
+            val libsReady = NpuLibLoader.isReady(context, arch)
+            val modelReady = NpuSupport.detCtxPath(context, arch) != null
+            val ready = libsReady && modelReady
             Log.i(
                 TAG,
-                "Init precondition: arch=$arch ready=$ready " +
+                "Init precondition: arch=$arch libsReady=$libsReady modelReady=$modelReady " +
                     "usedBytes=${NpuLibLoader.usedBytes(context)} " +
                     "present=${NpuLibLoader.presentLibs(context)}",
             )
@@ -136,12 +138,12 @@ class NpuAcceleratorTest {
 
             assertNull("tryInitNpu 不应抛出异常,实际抛出: $thrown", thrown)
             if (ready) {
-                assertTrue("库文件齐备时 NPU 初始化应成功,error=${NpuAccelerator.getLastError()}", result)
+                assertTrue("库和模型齐备时 NPU 初始化应成功,error=${NpuAccelerator.getLastError()}", result)
                 assertTrue("初始化成功后 isNpuActive 应为 true", NpuAccelerator.isNpuActive())
                 assertNull("初始化成功后不应有错误信息", NpuAccelerator.getLastError())
             } else {
                 // 未就绪:生产代码应优雅降级(返回 false + 给出错误文案),而不是抛异常
-                assertFalse("库文件缺失时 NPU 初始化应优雅降级为 false", result)
+                assertFalse("库或模型缺失时 NPU 初始化应降级为 false", result)
                 assertFalse("降级后 isNpuActive 应为 false", NpuAccelerator.isNpuActive())
                 assertNotNull("降级时应给出错误信息", NpuAccelerator.getLastError())
             }
@@ -160,7 +162,7 @@ class NpuAcceleratorTest {
         val dir = NpuLibLoader.externalDir(context)
         Log.i(TAG, "External dir: ${dir.absolutePath}")
 
-        // 查缺失清单属**决策**场景,必须走唯一入口 resolveHtpArch(白名单优先、设备自报兜底),
+        // 查缺失清单按 resolveHtpArch 解析出的白名单架构执行，
         // 不能用设备自报的 htpArch:多套 Skel 并存时它会随目录列举顺序漂移。
         val arch = NpuSupport.resolveHtpArch(NpuDeviceQuery.query())
         Log.i(TAG, "Resolved htpArch: $arch")

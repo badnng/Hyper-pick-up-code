@@ -8,6 +8,9 @@ import java.util.Locale
 
 /** 模型发现、缓存使用同一套纯数据规则；未知能力不等于不支持。 */
 internal object OnlineRecognitionModelDirectory {
+    /** 已确认支持 Responses WebSocket 的 OpenCode Go 模型；其余模型保持 HTTP 传输。 */
+    private val OPENCODE_RESPONSES_WEBSOCKET_MODELS = setOf("deepseek-v4.1-flash")
+
     fun modelsUrl(
         provider: OnlineRecognitionProvider,
         mimoBillingMode: MimoBillingMode,
@@ -83,16 +86,25 @@ internal object OnlineRecognitionModelDirectory {
                     "supports_image_in", "supports_image_input", "supports_images", "supports_vision", "vision",
                 )
                     ?: capabilities?.optionalBoolean("vision", "image", "images")
-                    ?: inputs?.let { "image" in it.strings() }
+                    // 部分供应商用 MIME 列表描述模态（image/jpeg…），不能只匹配裸 image。
+                    ?: inputs?.let { values -> values.strings().any { isImageModality(it) } }
                 val providerText = item.optionalBoolean("supports_text_out", "supports_text_output")
-                    ?: outputs?.let { "text" in it.strings() }
+                    ?: outputs?.let { values -> values.strings().any { isTextModality(it) } }
                 val supportsImages = providerImages ?: matched?.supportsImages
                 val supportsTextOutput = providerText ?: matched?.supportsTextOutput
                 if (supportsImages != true || supportsTextOutput == false || explicitlyNonConversational(item)) continue
 
                 val protocol = protocol(item)
-                val kind = if (provider == OnlineRecognitionProvider.CUSTOM) null else protocol.kind ?: matched?.apiKind
-                val unsupportedProtocol = provider == OnlineRecognitionProvider.OPENCODE_GO && when {
+                // OpenCode Go 的 DeepSeek V4.1 Flash 1017 已支持 Responses WebSocket，
+                // 单独映射为 Responses 协议并标记 WebSocket 传输；其余模型保持目录推荐。
+                val responsesWebSocket = provider == OnlineRecognitionProvider.OPENCODE_GO &&
+                    id in OPENCODE_RESPONSES_WEBSOCKET_MODELS
+                val kind = when {
+                    responsesWebSocket -> OnlineRecognitionApiKind.RESPONSES
+                    provider == OnlineRecognitionProvider.CUSTOM -> null
+                    else -> protocol.kind ?: matched?.apiKind
+                }
+                val unsupportedProtocol = !responsesWebSocket && provider == OnlineRecognitionProvider.OPENCODE_GO && when {
                     protocol.kind != null -> false
                     protocol.unsupported -> true
                     else -> matched?.unsupportedProtocol == true
@@ -100,6 +112,14 @@ internal object OnlineRecognitionModelDirectory {
                 if (unsupportedProtocol || (provider == OnlineRecognitionProvider.OPENCODE_GO && kind == null)) continue
                 val reasoning = when {
                     provider == OnlineRecognitionProvider.CUSTOM -> ReasoningControl.NONE
+                    responsesWebSocket -> ReasoningControl.OPENAI_EFFORT_NONE
+                    // OpenCode Go 的模型思考参数各不相同，统一按协议下发关闭/最低档。
+                    provider == OnlineRecognitionProvider.OPENCODE_GO -> when (kind) {
+                        OnlineRecognitionApiKind.RESPONSES -> ReasoningControl.OPENAI_EFFORT_NONE
+                        OnlineRecognitionApiKind.ANTHROPIC -> ReasoningControl.ANTHROPIC_DISABLED
+                        OnlineRecognitionApiKind.CHAT -> ReasoningControl.OPENCODE_COMBINED
+                        null -> ReasoningControl.NONE
+                    }
                     item.has("reasoning_options") -> metadataReasoningControl(item, kind)
                     else -> matched?.reasoningControl ?: ReasoningControl.NONE
                 }
@@ -112,6 +132,10 @@ internal object OnlineRecognitionModelDirectory {
                     supportsImages = supportsImages,
                     supportsTextOutput = supportsTextOutput,
                     unsupportedProtocol = unsupportedProtocol,
+                    // 该模型底层支持 none（Together 上的同款 DeepSeek V4.1 Flash 已声明）；
+                    // OpenCode Go 的目录只列 low/high/max，这里强制关闭思考，失败再回退最低档。
+                    reasoningEffort = if (responsesWebSocket) "none" else matched?.reasoningEffort,
+                    responsesWebSocket = responsesWebSocket,
                 ))
             }
         }.distinctBy { it.id }.sortedBy { it.displayName.lowercase(Locale.ROOT) }
@@ -153,7 +177,9 @@ internal object OnlineRecognitionModelDirectory {
                 model.apiKind?.let { put("apiKind", it.name) }
                 model.supportsImages?.let { put("supportsImages", it) }
                 model.supportsTextOutput?.let { put("supportsTextOutput", it) }
+                model.reasoningEffort?.let { put("reasoningEffort", it) }
                 put("unsupportedProtocol", model.unsupportedProtocol)
+                put("responsesWebSocket", model.responsesWebSocket)
             })
         }
     }.toString()
@@ -173,6 +199,8 @@ internal object OnlineRecognitionModelDirectory {
                     supportsImages = item.optionalBoolean("supportsImages"),
                     supportsTextOutput = item.optionalBoolean("supportsTextOutput"),
                     unsupportedProtocol = item.optionalBoolean("unsupportedProtocol") == true,
+                    reasoningEffort = item.nonBlankString("reasoningEffort"),
+                    responsesWebSocket = item.optionalBoolean("responsesWebSocket") == true,
                 ))
             }
         }.distinctBy { it.id }
@@ -181,6 +209,17 @@ internal object OnlineRecognitionModelDirectory {
     private data class Protocol(val kind: OnlineRecognitionApiKind?, val unsupported: Boolean = false)
 
     private fun protocol(item: JSONObject): Protocol {
+        // OpenCode 目录在条目上直接声明推荐协议与可用 api；这是供应商字段，不是按型号猜测。
+        protocolKind(item.nonBlankString("recommended_api"))?.let { return it }
+        val apiKeys = item.optJSONObject("api")?.keysAsList().orEmpty()
+        for (candidate in listOf("chat-completions", "responses", "messages")) {
+            if (apiKeys.any { it.equals(candidate, ignoreCase = true) }) {
+                protocolKind(candidate)?.let { return it }
+            }
+        }
+        if (apiKeys.any { protocolKind(it)?.unsupported == true }) {
+            return Protocol(null, unsupported = true)
+        }
         val provider = item.optJSONObject("provider")
         val descriptions = listOfNotNull(
             item.nonBlankString("api_type"), item.nonBlankString("api_kind"),
@@ -211,6 +250,21 @@ internal object OnlineRecognitionModelDirectory {
         return Protocol(null, unsupported)
     }
 
+    private fun protocolKind(value: String?): Protocol? = when (value?.trim()?.lowercase(Locale.ROOT)) {
+        null, "" -> null
+        "chat-completions", "chat_completions", "chat/completions" -> Protocol(OnlineRecognitionApiKind.CHAT)
+        "responses" -> Protocol(OnlineRecognitionApiKind.RESPONSES)
+        "messages", "anthropic" -> Protocol(OnlineRecognitionApiKind.ANTHROPIC)
+        "generate-content", "generatecontent", "interactions", "systemone", "embeddings" ->
+            Protocol(null, unsupported = true)
+        else -> null
+    }
+
+    private fun JSONObject.keysAsList(): List<String> = buildList {
+        val iterator = keys()
+        while (iterator.hasNext()) add(iterator.next())
+    }
+
     private fun explicitlyNonConversational(item: JSONObject): Boolean {
         val task = (item.nonBlankString("task") ?: item.nonBlankString("type"))
             ?.lowercase(Locale.ROOT) ?: return false
@@ -239,6 +293,13 @@ internal object OnlineRecognitionModelDirectory {
     private fun JSONArray.strings(): List<String> = (0 until length()).mapNotNull {
         (opt(it) as? String)?.lowercase(Locale.ROOT)
     }
+
+    /** 目录可能用裸模态名，也可能用 MIME 子类型（image/jpeg、text/plain）。 */
+    private fun isImageModality(value: String): Boolean =
+        value == "image" || value.startsWith("image/")
+
+    private fun isTextModality(value: String): Boolean =
+        value == "text" || value.startsWith("text/")
 
     private inline fun <reified T : Enum<T>> enumValueOrNull(value: String): T? =
         enumValues<T>().firstOrNull { it.name == value }

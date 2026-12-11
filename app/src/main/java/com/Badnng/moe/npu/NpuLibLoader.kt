@@ -55,15 +55,15 @@ object NpuLibLoader {
     const val EXT_ROOT = "npu_libs"
 
     /**
-     * 通用主机侧库 `libQnnHtp.so` 的字节数(所有 HTP 架构共用)。
+     * General 目录中的 QAIRT 2.51 `libQnnHtp.so` 字节数。
      *
      * 与 [ARCH_FILE_SIZES] 一起供 [isReady] / [missingLibs] 做长度校验 —— 字节数是当前
      * **唯一可用**的完整性 / 版本判据(不引入 SHA-256、不新增任何依赖)。
      */
-    const val HTP_LIB_SIZE = 3_978_976L
+    const val HTP_LIB_SIZE = 4_158_224L
 
-    /** 通用主机侧库 `libQnnSystem.so` 的字节数(所有 HTP 架构共用)。 */
-    const val SYSTEM_LIB_SIZE = 4_068_024L
+    /** General 目录中的 QAIRT 2.51 `libQnnSystem.so` 字节数。 */
+    const val SYSTEM_LIB_SIZE = 4_125_232L
 
     /** 通用主机侧库名。 */
     private const val HTP_LIB_NAME = "libQnnHtp.so"
@@ -82,6 +82,12 @@ object NpuLibLoader {
     /** DSP 侧算子库名。 */
     fun skelName(arch: Int): String = "libQnnHtpV${arch}Skel.so"
 
+    internal fun runtimeRemotePath(name: String, arch: Int): String {
+        val sharedHostLib = name == HTP_LIB_NAME || name == SYSTEM_LIB_NAME
+        val directory = if (sharedHostLib) "General" else "V$arch"
+        return "qnn-runtime/$directory/$name"
+    }
+
     /** 运行时所在的 ABI 目录名。QNN 只提供 arm64-v8a。 */
     fun abiDir(): String =
         Build.SUPPORTED_ABIS?.firstOrNull { it == "arm64-v8a" } ?: "arm64-v8a"
@@ -94,13 +100,11 @@ object NpuLibLoader {
      * 某个库文件的**期望字节数**;未知(表里没有该架构 / 不是受管的库名)返回 null。
      *
      * 覆盖 [hostLibs] + [skelName] 返回的 4 个库:
-     * - `libQnnHtp.so` -> [HTP_LIB_SIZE]
-     * - `libQnnSystem.so` -> [SYSTEM_LIB_SIZE]
+     * - `libQnnHtp.so` / `libQnnSystem.so` -> QAIRT 2.51 通用主机库大小
      * - `libQnnHtpV{arch}Stub.so` -> [ARCH_FILE_SIZES] 的 `stub`
      * - `libQnnHtpV{arch}Skel.so` -> [ARCH_FILE_SIZES] 的 `skel`
      *
-     * 返回 null 表示**不做长度校验**(只退回"存在且长度 > 0"),以此保持对所有未知
-     * 新架构的向后兼容 —— 宁可少校验,也不能让未来的 V85 因为表里没有而被判成"不可用"。
+     * 返回 null 表示仅检查文件是否存在且非空。
      *
      * @param name 库文件名(不含目录),如 `libQnnHtpV75Skel.so`
      * @param arch HTP 架构号
@@ -118,7 +122,7 @@ object NpuLibLoader {
      *
      * ## 为什么必须校验大小(而不是只看"存在且非空")
      *
-     * 磁盘上完全可能留着**旧版本**(例如上一版 QAIRT 2.42 的 `.so`)或**被截断 /
+     * 磁盘上完全可能留着**旧版本**(例如 QAIRT 2.50 的 `.so`)或**被截断 /
      * 损坏但长度非零**的文件。只判 `isFile && length() > 0` 的话:
      *
      * 1. [isReady] 返回 true -> `NpuSupport.detect()` 报 `AVAILABLE` -> 设置页**不再提示下载**;
@@ -154,15 +158,14 @@ object NpuLibLoader {
     }
 
     /**
-     * 单个库是否可用:存在、非空,且(无期望字节数 或 长度 == 期望字节数)。
+     * 单个库是否可用:存在且非空即可继续使用。
      *
-     * 未知架构 / 未知库名的期望值为 null,只做"存在且非空"判定(向后兼容)。
+     * 旧版本(如 QAIRT 2.50)与新版本(如 QAIRT 2.51)的字节数不同,未更新运行库的用户
+     * 仍应保持原有可用状态;版本差异由远端 manifest.json 的 MD5 比对检测并通过更新按钮兜底。
      */
-    private fun libOk(file: File, name: String, arch: Int): Boolean {
-        if (!file.isFile || file.length() <= 0L) return false
-        val expected = expectedSizeOf(name, arch) ?: return true
-        return file.length() == expected
-    }
+    @Suppress("UNUSED_PARAMETER")
+    private fun libOk(file: File, name: String, arch: Int): Boolean =
+        file.isFile && file.length() > 0L
 
     /** 外载目录里实际存在的库名(便于诊断)。 */
     fun presentLibs(context: Context): List<String> =
@@ -247,12 +250,13 @@ object NpuLibLoader {
      * 保证未知架构仍可下载、仍可被判定为就绪。
      */
     internal val ARCH_FILE_SIZES: Map<Int, ArchFileSizes> = mapOf(
-        68 to ArchFileSizes(stub = 783_992, skel = 10_981_860, detCtx = 4_365_238),
-        69 to ArchFileSizes(stub = 783_992, skel = 12_383_460, detCtx = 4_365_238),
-        73 to ArchFileSizes(stub = 791_424, skel = 12_375_248, detCtx = 3_869_622),
-        75 to ArchFileSizes(stub = 791_424, skel = 12_358_868, detCtx = 3_869_622),
-        79 to ArchFileSizes(stub = 791_424, skel = 12_559_528, detCtx = 3_709_878),
-        81 to ArchFileSizes(stub = 816_184, skel = 13_546_372, detCtx = 3_963_830),
+        68 to ArchFileSizes(stub = 795_168, skel = 12_984_164, detCtx = 4_365_238),
+        69 to ArchFileSizes(stub = 795_168, skel = 13_027_556, detCtx = 4_365_238),
+        73 to ArchFileSizes(stub = 802_632, skel = 13_018_320, detCtx = 3_869_622),
+        75 to ArchFileSizes(stub = 802_632, skel = 12_997_844, detCtx = 3_869_622),
+        79 to ArchFileSizes(stub = 802_632, skel = 13_215_784, detCtx = 3_709_878),
+        81 to ArchFileSizes(stub = 827_056, skel = 14_198_532, detCtx = 3_963_830),
+        NpuSupport.HTP_V85 to ArchFileSizes(stub = 875_568, skel = 14_049_836, detCtx = 4_342_140),
     )
 
     /** 查架构专属文件大小;未知架构返回 null(调用方跳过大小校验)。 */

@@ -15,12 +15,14 @@ import com.Badnng.moe.data.repository.OrderCompletionService
 import com.Badnng.moe.wearable.WearableSyncManager
 import com.Badnng.moe.wearable.WearableSyncSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class OrderViewModel(application: Application) : AndroidViewModel(application), WearableSyncSource {
 
@@ -113,6 +115,36 @@ class OrderViewModel(application: Application) : AndroidViewModel(application), 
     fun markAsCompleted(orderId: String) {
         viewModelScope.launch {
             markAsCompletedFromWearable(orderId)
+        }
+    }
+
+    /**
+     * 组详情单条完成：写入范围与旧实现一致，只更新该订单行。
+     * 挂 viewModelScope 并用 NonCancellable 锁住写段，用户快速返回详情页不会丢掉这次更新。
+     */
+    fun markOrderAsCompleted(orderId: String) {
+        viewModelScope.launch {
+            withContext(NonCancellable + Dispatchers.IO) {
+                orderDao.markAsCompleted(orderId, System.currentTimeMillis())
+            }
+        }
+    }
+
+    /**
+     * 组详情「全部完成」：两次 DAO 写入必须同生共死。
+     *
+     * 页面退出取消的只是 rememberCoroutineScope；这里写入挂在 viewModelScope 上并用
+     * NonCancellable + IO 锁住，全部落库后回到主线程再回调关闭详情，严格保持
+     * 「写完再关页」的时序，同时避免快速返回导致组与成员只写一半。
+     */
+    fun markGroupAndAllOrdersCompleted(groupId: Long, onCompleted: () -> Unit) {
+        viewModelScope.launch {
+            withContext(NonCancellable + Dispatchers.IO) {
+                groupRepository.markGroupAndAllOrdersCompleted(groupId)
+                // 写段不可取消，收尾也放在写段内切回主线程：
+                // 即使用户在写入期间退出页面导致外层 job 被取消，也不会漏掉关闭回调。
+                withContext(Dispatchers.Main.immediate) { onCompleted() }
+            }
         }
     }
 

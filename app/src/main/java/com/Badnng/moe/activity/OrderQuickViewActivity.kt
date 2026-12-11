@@ -44,7 +44,12 @@ import com.Badnng.moe.data.db.OrderEntity
 import com.Badnng.moe.helper.EdgeToEdgeHelper
 import com.Badnng.moe.helper.NotificationHelper
 import com.Badnng.moe.helper.ScreenshotStorage
+import com.Badnng.moe.ui.miuix.MiuixPageBackdropBox
 import com.Badnng.moe.ui.miuix.rememberMiuixStyle
+import com.Badnng.moe.ui.screen.loadQrCode
+import com.Badnng.moe.ui.screen.peekQrCode
+import com.Badnng.moe.ui.theme.rememberExpressiveEffectsSpec
+import com.Badnng.moe.ui.theme.rememberExpressiveSpatialSpec
 import com.Badnng.moe.ui.theme.澎湃记Theme
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
@@ -54,7 +59,8 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Location
+import top.yukonga.miuix.kmp.icon.symbol.Location
+import com.Badnng.moe.ui.miuix.vector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class OrderQuickViewActivity : ComponentActivity() {
@@ -94,16 +100,23 @@ fun OrderQuickViewScreen(
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isMiuix = rememberMiuixStyle()
 
+    val quickViewBody: @Composable () -> Unit = {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
         // 背景遮罩层，点击背景关闭（全屏，不含安全边距）
+        val scrimColor = if (isMiuix) {
+            Color.Black.copy(alpha = 0.5f)
+        } else {
+            MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
+                .background(scrimColor)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -127,18 +140,31 @@ fun OrderQuickViewScreen(
                         onDismiss()
                     }
                 )
-        } else {
-            val isMiuix = rememberMiuixStyle()
-            if (isMiuix) {
-                InfiniteProgressIndicator(
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp)
-                )
             } else {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface)
+                if (isMiuix) {
+                    InfiniteProgressIndicator(
+                        color = MiuixTheme.colorScheme.primary,
+                        size = 34.dp,
+                        strokeWidth = 2.6.dp,
+                        orbitingDotSize = 4.2.dp,
+                    )
+                } else {
+                    Md3eQuickViewLoadingIndicator()
+                }
             }
         }
+    }
+    }
+
+    if (isMiuix) {
+        // 本窗口是浮在其它应用之上的半透明宿主：采样层不能铺底色。
+        // Miuix 0.9.5-rc06 起 backgroundColor 会画进采集层并整层上屏，
+        // 铺 surface 底色会让整个窗口变成不透明（旧版透明窗口回退）。
+        MiuixPageBackdropBox(backdropColor = Color.Unspecified) {
+            quickViewBody()
         }
+    } else {
+        quickViewBody()
     }
 }
 
@@ -226,24 +252,34 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // 弹出动画
-    val scale by animateFloatAsState(
-        targetValue = if (animationPlayed) 1f else 0.8f,
-        animationSpec = tween(durationMillis = 300, easing = EaseOutBack),
+    val scaleSpec = if (isMiuix) {
+        tween<Float>(durationMillis = 300, easing = EaseOutBack)
+    } else {
+        rememberExpressiveSpatialSpec<Float>()
+    }
+    val alphaSpec = if (isMiuix) {
+        tween<Float>(durationMillis = 300, easing = EaseOut)
+    } else {
+        rememberExpressiveEffectsSpec<Float>()
+    }
+    val scale = animateFloatAsState(
+        targetValue = if (animationPlayed) 1f else 0.88f,
+        animationSpec = scaleSpec,
         label = "scale"
     )
 
-    val alpha by animateFloatAsState(
+    val alpha = animateFloatAsState(
         targetValue = if (animationPlayed) 1f else 0f,
-        animationSpec = tween(durationMillis = 300, easing = EaseOut),
+        animationSpec = alphaSpec,
         label = "alpha"
     )
 
     // 颜色
-    val surfaceColor = if (isMiuix) MiuixTheme.colorScheme.surface else MaterialTheme.colorScheme.surface
+    val surfaceColor = if (isMiuix) MiuixTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh
     val onSurfaceColor = if (isMiuix) MiuixTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface
     val primaryColor = if (isMiuix) MiuixTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
     val secondaryTextColor = if (isMiuix) MiuixTheme.colorScheme.onSurfaceVariantSummary else MaterialTheme.colorScheme.onSurfaceVariant
-    val hintTextColor = secondaryTextColor.copy(alpha = 0.75f)
+    val hintTextColor = if (isMiuix) secondaryTextColor.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
     val isDarkPalette = surfaceColor.luminance() < 0.5f
     val qrBackgroundColor = if (isDarkPalette) Color.White else Color.Transparent
 
@@ -255,7 +291,11 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
                 .widthIn(max = if (isLandscape) 600.dp else 450.dp)
                 .wrapContentHeight()
                 .padding(vertical = 24.dp)
-                .graphicsLayer(scaleX = scale, scaleY = scale, alpha = alpha)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -274,12 +314,16 @@ fun QuickViewDialogContent(order: OrderEntity, onDismiss: () -> Unit) {
                 .widthIn(max = if (isLandscape) 600.dp else 450.dp)
                 .wrapContentHeight()
                 .padding(vertical = 24.dp)
-                .graphicsLayer(scaleX = scale, scaleY = scale, alpha = alpha)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) { /* 消费点击事件，阻止穿透到背景 */ },
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = surfaceColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
         ) {
@@ -436,7 +480,7 @@ private fun BrandInfo(order: OrderEntity, brandIcon: Int, onSurfaceColor: Color,
         } else {
             Icon(painter = painterResource(id = brandIcon), contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Unspecified)
             Spacer(modifier = Modifier.width(12.dp))
-            Text(text = order.brandName ?: if (isExpress) "快递" else "取餐码", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = onSurfaceColor)
+            Text(text = order.brandName ?: if (isExpress) "快递" else "取餐码", style = MaterialTheme.typography.titleLarge, color = onSurfaceColor)
         }
     }
 }
@@ -446,10 +490,11 @@ private fun CodeLabel(label: String, secondaryTextColor: Color, isMiuix: Boolean
     if (isMiuix) {
         MiuixText(text = label, style = MiuixTheme.textStyles.body2, color = secondaryTextColor)
     } else {
-        Text(text = label, fontSize = 12.sp, color = secondaryTextColor, letterSpacing = 1.2.sp)
+        Text(text = label, style = MaterialTheme.typography.labelMedium, color = secondaryTextColor)
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TakeoutCode(order: OrderEntity, primaryColor: Color, fontSize: androidx.compose.ui.unit.TextUnit, isMiuix: Boolean) {
     if (isMiuix) {
@@ -462,12 +507,15 @@ private fun TakeoutCode(order: OrderEntity, primaryColor: Color, fontSize: andro
             overflow = TextOverflow.Ellipsis
         )
     } else {
+        val codeStyle = if (fontSize == 28.sp) {
+            MaterialTheme.typography.headlineMediumEmphasized
+        } else {
+            MaterialTheme.typography.headlineSmallEmphasized
+        }
         Text(
             text = order.takeoutCode,
-            fontSize = fontSize,
-            fontWeight = FontWeight.ExtraBold,
+            style = codeStyle.copy(fontFeatureSettings = "tnum"),
             color = primaryColor,
-            letterSpacing = if (fontSize == 28.sp) 4.sp else 2.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -480,13 +528,13 @@ private fun PickupLocation(order: OrderEntity, primaryColor: Color, secondaryTex
         Spacer(modifier = Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (isMiuix) {
-                MiuixIcon(MiuixIcons.Regular.Location, null, modifier = Modifier.size(14.dp), tint = primaryColor.copy(alpha = 0.7f))
+                MiuixIcon(MiuixIcons.Symbol.Location.vector(), null, modifier = Modifier.size(14.dp), tint = primaryColor.copy(alpha = 0.7f))
                 Spacer(modifier = Modifier.width(4.dp))
                 MiuixText(text = order.pickupLocation!!, style = MiuixTheme.textStyles.body2, color = secondaryTextColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             } else {
-                Icon(Icons.Default.LocationOn, null, modifier = Modifier.size(14.dp), tint = primaryColor.copy(alpha = 0.7f))
+                Icon(Icons.Default.LocationOn, null, modifier = Modifier.size(16.dp), tint = primaryColor)
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(text = order.pickupLocation!!, fontSize = 13.sp, color = secondaryTextColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(text = order.pickupLocation!!, style = MaterialTheme.typography.bodyMedium, color = secondaryTextColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -497,7 +545,7 @@ private fun HintText(hintTextColor: Color, isMiuix: Boolean) {
     if (isMiuix) {
         MiuixText(text = "请向商家出示此码", style = MiuixTheme.textStyles.body2, color = hintTextColor)
     } else {
-        Text(text = "请向商家出示此码", fontSize = 12.sp, color = hintTextColor, fontWeight = FontWeight.Medium)
+        Text(text = "请向商家出示此码", style = MaterialTheme.typography.labelMedium, color = hintTextColor)
     }
 }
 
@@ -507,39 +555,62 @@ private fun QrSectionTitle(order: OrderEntity, primaryColor: Color, isMiuix: Boo
     if (isMiuix) {
         MiuixText(text = title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold, color = primaryColor, modifier = Modifier.padding(bottom = 8.dp))
     } else {
-        Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryColor, modifier = Modifier.padding(bottom = 8.dp))
+        Text(text = title, style = MaterialTheme.typography.labelLarge, color = primaryColor, modifier = Modifier.padding(bottom = 8.dp))
     }
+}
+
+/** QuickView 固定 200px；尺寸与 RGB_565 配置和旧实现保持一致。 */
+private const val QUICK_VIEW_QR_SIZE = 200
+
+private sealed interface QuickViewQrState {
+    data class Ready(val bitmap: android.graphics.Bitmap) : QuickViewQrState
+    data object Loading : QuickViewQrState
+    data object Failed : QuickViewQrState
 }
 
 @Composable
 private fun QrContent(order: OrderEntity, qrBackgroundColor: Color, isMiuix: Boolean) {
     val context = LocalContext.current
-    if (!order.qrCodeData.isNullOrEmpty()) {
-        val qrBitmap = remember(order.qrCodeData) {
-            try {
-                val writer = com.google.zxing.qrcode.QRCodeWriter()
-                val bitMatrix = writer.encode(order.qrCodeData, com.google.zxing.BarcodeFormat.QR_CODE, 200, 200)
-                val width = bitMatrix.width
-                val height = bitMatrix.height
-                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.RGB_565)
-                for (x in 0 until width) {
-                    for (y in 0 until height) {
-                        bitmap.setPixel(x, y, if (bitMatrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-                    }
-                }
-                bitmap
-            } catch (e: Exception) { null }
-        }
-        if (qrBitmap != null) {
-            androidx.compose.foundation.Image(
-                bitmap = qrBitmap.asImageBitmap(),
-                contentDescription = "二维码",
-                modifier = Modifier.size(250.dp).clip(RoundedCornerShape(12.dp)).background(qrBackgroundColor)
+    val qrData = order.qrCodeData
+    if (!qrData.isNullOrEmpty()) {
+        // 首帧同步 peek 小容量 LRU：命中时第 0 帧直出，未命中先占位；
+        // 实际生成走 loadQrCode 内部的 Dispatchers.Default，主线程不跑 ZXing。
+        // 缓存 key 含尺寸，且只为当前点开的订单生成，不为列表全量订单预生成。
+        var qrState by remember(qrData) {
+            mutableStateOf(
+                peekQrCode(qrData, QUICK_VIEW_QR_SIZE)
+                    ?.let(QuickViewQrState::Ready)
+                    ?: QuickViewQrState.Loading
             )
-        } else {
-            Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-                if (isMiuix) MiuixText("二维码生成失败", color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
-                else Text("二维码生成失败", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        }
+        LaunchedEffect(qrData) {
+            qrState = loadQrCode(qrData, QUICK_VIEW_QR_SIZE)
+                ?.let(QuickViewQrState::Ready)
+                ?: QuickViewQrState.Failed
+        }
+        when (val state = qrState) {
+            is QuickViewQrState.Ready -> {
+                val imageBitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() }
+                androidx.compose.foundation.Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "二维码",
+                    modifier = Modifier.size(250.dp).clip(RoundedCornerShape(12.dp)).background(qrBackgroundColor)
+                )
+            }
+            QuickViewQrState.Loading -> {
+                // 与最终二维码同尺寸占位，生成完成时不产生布局跳动。
+                Box(
+                    modifier = Modifier
+                        .size(250.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(qrBackgroundColor)
+                )
+            }
+            QuickViewQrState.Failed -> {
+                Box(modifier = Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    if (isMiuix) MiuixText("二维码生成失败", color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
+                    else Text("二维码生成失败", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
             }
         }
     } else if (ScreenshotStorage.exists(context, order.screenshotPath)) {
@@ -557,15 +628,22 @@ private fun QrContent(order: OrderEntity, qrBackgroundColor: Color, isMiuix: Boo
                     Spacer(modifier = Modifier.height(4.dp))
                     MiuixText("暂无图片数据", color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f), style = MiuixTheme.textStyles.body2)
                 } else {
-                    Icon(painter = painterResource(id = R.drawable.note), contentDescription = null, modifier = Modifier.size(32.dp).alpha(0.3f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(painter = painterResource(id = R.drawable.note), contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("暂无图片数据", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), fontSize = 11.sp)
+                    Text("暂无图片数据", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Md3eQuickViewLoadingIndicator() {
+    LoadingIndicator()
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun IdentityButtons(isMiuix: Boolean) {
     val context = LocalContext.current
@@ -582,22 +660,29 @@ private fun IdentityButtons(isMiuix: Boolean) {
                 colors = MiuixButtonDefaults.buttonColors(color = Color(0xFFE53935), contentColor = Color.White)
             ) { MiuixText("打开拼多多身份码") }
         } else {
-            Button(
+            FilledTonalButton(
                 onClick = { openTaobaoIdentityEntry(context) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8A00), contentColor = Color.White)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
             ) { Text("打开淘宝身份码") }
-            Button(
+            FilledTonalButton(
                 onClick = { openPddIdentityEntry(context) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935), contentColor = Color.White)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                )
             ) { Text("打开拼多多身份码") }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ActionButtons(markCompleted: () -> Unit, onDismiss: () -> Unit, isMiuix: Boolean) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -605,8 +690,16 @@ private fun ActionButtons(markCompleted: () -> Unit, onDismiss: () -> Unit, isMi
             MiuixButton(onClick = onDismiss, modifier = Modifier.weight(1f), colors = MiuixButtonDefaults.buttonColors()) { MiuixText("关闭") }
             MiuixButton(onClick = markCompleted, modifier = Modifier.weight(1f), colors = MiuixButtonDefaults.buttonColorsPrimary()) { MiuixText("已完成") }
         } else {
-            Button(onClick = onDismiss, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("关闭", fontSize = 16.sp) }
-            OutlinedButton(onClick = markCompleted, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)) { Text("已完成", fontSize = 16.sp) }
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes()
+            ) { Text("关闭") }
+            Button(
+                onClick = markCompleted,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shapes = ButtonDefaults.shapes()
+            ) { Text("已完成") }
         }
     }
 }

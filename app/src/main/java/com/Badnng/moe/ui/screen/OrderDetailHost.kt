@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -30,11 +31,17 @@ import com.Badnng.moe.ocr.PaddleOcrHelper
 import com.Badnng.moe.recognition.SecureApiKeyStore
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.OcrDebugUiState
+import com.Badnng.moe.ui.component.OcrTraceUiState
 import com.Badnng.moe.ui.component.OrderDetailActions
 import com.Badnng.moe.ui.component.OrderDetailUiState
 import com.Badnng.moe.ui.component.OrderDiagnosticReportFormatter
 import com.Badnng.moe.ui.component.ScreenshotCornerPercents
+import com.Badnng.moe.ui.component.brandFeatureLabel
 import com.Badnng.moe.ui.component.orderOriginalText
+import com.Badnng.moe.ui.component.rememberScreenshotAspectRatio
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -58,15 +65,10 @@ fun OrderDetailHost(
     val screenshotExists = remember(context, order.screenshotPath) {
         ScreenshotStorage.exists(context, order.screenshotPath)
     }
-    val screenshotAspectRatio = remember(context, order.screenshotPath, screenshotExists) {
-        if (!screenshotExists) {
-            4f / 3f
-        } else {
-            ScreenshotStorage.decodeBounds(context, order.screenshotPath)
-                ?.let { (width, height) -> width.toFloat() / height }
-                ?: 4f / 3f
-        }
-    }
+    val screenshotAspectRatio = rememberScreenshotAspectRatio(
+        location = order.screenshotPath,
+        available = screenshotExists,
+    )
     val screenshotPreviewMaxHeight = remember(configuration.screenHeightDp) {
         (configuration.screenHeightDp * 0.50f).dp.coerceIn(240.dp, 460.dp)
     }
@@ -85,10 +87,20 @@ fun OrderDetailHost(
             } ?: OcrDebugUiState(errorMessage = "OCR 调试数据无法解析")
         }
     }
+    val ocrTrace = remember(order.id, order.ocrDiagnosticData, screenshotExists) {
+        OcrDiagnosticSnapshotCodec.decodeEngine(order.ocrDiagnosticData)?.let { summary ->
+            OcrTraceUiState(
+                summary = summary,
+                screenshotPath = order.screenshotPath,
+                screenshotAvailable = screenshotExists,
+            )
+        }
+    }
     var fullTextExpanded by remember(order.id) { mutableStateOf(false) }
     var technicalExpanded by remember(order.id) { mutableStateOf(false) }
     var hideLowConfidenceOcr by remember(order.id) { mutableStateOf(true) }
     var showFullScreen by remember(order.id) { mutableStateOf(false) }
+    var showOcrTrace by remember(order.id) { mutableStateOf(false) }
     fun copy(label: String, value: String) {
         context.getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -99,24 +111,9 @@ fun OrderDetailHost(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    val appVersion = remember(context) {
-        runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "未知" }
-    }
-    val knownSecrets = remember(context, order.id) {
-        SecureApiKeyStore(context).exportApiKeys().values.toList()
-    }
-    val report = remember(order, appVersion, screenshotExists, knownSecrets) {
-        OrderDiagnosticReportFormatter.build(
-            order = order,
-            appVersion = appVersion,
-            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-            androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-            screenshotExists = screenshotExists,
-            knownSecrets = knownSecrets,
-        )
+    val scope = rememberCoroutineScope()
+    val brandFeature = remember(order.ocrDiagnosticData, order.takeoutCode, order.brandName) {
+        brandFeatureLabel(order)
     }
 
     LocalAppUi.current.orderDetailContent(
@@ -132,17 +129,38 @@ fun OrderDetailHost(
             topSpacing = topSpacing,
             ocrDebugState = ocrDebugState,
             hideLowConfidenceOcr = hideLowConfidenceOcr,
+            brandFeatureLabel = brandFeature,
+            ocrTrace = ocrTrace,
         ),
         OrderDetailActions(
             onCopyCode = { copy("取餐码", order.takeoutCode) },
             onCopyOriginal = {
                 orderOriginalText(order)?.let { copy("识别原文", it) }
             },
-            onCopyDiagnostics = { copy("澎湃记识别诊断", report) },
+            onCopyDiagnostics = {
+                scope.launch {
+                    val appContext = context.applicationContext
+                    val report = withContext(Dispatchers.IO) {
+                        val knownSecrets = SecureApiKeyStore(appContext).exportApiKeys().values.toList()
+                        OrderDiagnosticReportFormatter.build(
+                            order = order,
+                            appVersion = OrderDiagnosticEnvironment.appVersion(appContext),
+                            deviceName = OrderDiagnosticEnvironment.deviceName,
+                            androidVersion = OrderDiagnosticEnvironment.androidVersion,
+                            screenshotExists = screenshotExists,
+                            knownSecrets = knownSecrets,
+                        )
+                    }
+                    copy("澎湃记识别诊断", report)
+                }
+            },
             onCopyOcrDebug = {
                 ocrDebugState?.result?.let { result ->
                     copy("本地 OCR 原始结果", formatOcrDebugResult(result))
                 }
+            },
+            onOpenOcrTrace = {
+                if (ocrTrace != null) showOcrTrace = true
             },
             onToggleOcrLowConfidence = {
                 hideLowConfidenceOcr = !hideLowConfidenceOcr
@@ -165,6 +183,12 @@ fun OrderDetailHost(
             showFullScreen = false
         }
     }
+
+    if (showOcrTrace) {
+        ocrTrace?.let { trace ->
+            LocalAppUi.current.ocrTracePage(trace) { showOcrTrace = false }
+        }
+    }
 }
 
 internal fun shareOriginalScreenshot(context: Context, location: String) {
@@ -184,6 +208,24 @@ internal fun shareOriginalScreenshot(context: Context, location: String) {
     }.onFailure {
         Toast.makeText(context, "没有可用的分享应用", Toast.LENGTH_SHORT).show()
     }
+}
+
+private object OrderDiagnosticEnvironment {
+    @Volatile
+    private var appVersionCache: String? = null
+
+    fun appVersion(context: Context): String {
+        appVersionCache?.let { return it }
+        return synchronized(this) {
+            appVersionCache ?: runCatching {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }.getOrNull().orEmpty().ifBlank { "未知" }.also { appVersionCache = it }
+        }
+    }
+
+    val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+    val androidVersion: String = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 }
 
 private fun formatOcrDebugResult(result: PaddleOcrHelper.DiagnosticResult): String = buildString {

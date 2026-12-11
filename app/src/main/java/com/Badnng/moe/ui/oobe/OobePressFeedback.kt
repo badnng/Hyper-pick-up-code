@@ -125,6 +125,19 @@ internal fun View.performOobeMiuixClickFeedback() {
     hideOobeMiuixPressFeedback(this, CLICK_FEEDBACK_HOLD_MILLIS)
 }
 
+/** Immediately removes any active press overlay so transition PixelCopy captures the clean button. */
+internal fun View.clearOobeMiuixPressFeedback() {
+    val state = viewFeedbackStates[this] ?: return
+    val previousAnimator = state.animator
+    state.animator = null
+    previousAnimator?.cancel()
+    state.drawable?.let { drawable ->
+        overlay.remove(drawable)
+        state.drawable = null
+        invalidate()
+    }
+}
+
 private fun showOobeMiuixPressFeedback(
     target: View,
     spec: OobeViewFeedbackSpec,
