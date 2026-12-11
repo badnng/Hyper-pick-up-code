@@ -119,21 +119,30 @@ fun rememberMiuixStyle(): Boolean {
 }
 
 @Composable
-fun rememberMiuixBackdrop(): LayerBackdrop? {
-    return rememberAllowedMiuixBackdrop(rememberMiuixBlurAllowed())
+fun rememberMiuixBackdrop(
+    backgroundColor: Color = MiuixTheme.colorScheme.surface,
+): LayerBackdrop? {
+    return rememberAllowedMiuixBackdrop(rememberMiuixBlurAllowed(), backgroundColor)
 }
 
 @Composable
 fun rememberMiuixIconColorMixingBackdrop(): LayerBackdrop? {
-    return rememberAllowedMiuixBackdrop(rememberMiuixIconColorMixingAllowed())
+    return rememberAllowedMiuixBackdrop(
+        rememberMiuixIconColorMixingAllowed(),
+        MiuixTheme.colorScheme.surface,
+    )
 }
 
 @Composable
-private fun rememberAllowedMiuixBackdrop(allowed: Boolean): LayerBackdrop? {
+private fun rememberAllowedMiuixBackdrop(
+    allowed: Boolean,
+    backgroundColor: Color,
+): LayerBackdrop? {
     if (!allowed || !isRenderEffectSupported() || !isRuntimeShaderSupported()) return null
-    val surfaceColor = MiuixTheme.colorScheme.surface
     // Miuix 0.9.5-rc06 起 rememberLayerBackdrop 移除 onDraw，纯色底层改用 backgroundColor。
-    return rememberLayerBackdrop(backgroundColor = surfaceColor)
+    // 注意：backgroundColor 是画进采集层、随后整层上屏的，不是仅参与采样的底色。
+    // 半透明宿主（如通知快速查看窗口）必须传 Color.Unspecified，否则窗口会被这层纯色填成不透明。
+    return rememberLayerBackdrop(backgroundColor = backgroundColor)
 }
 
 /**
@@ -160,13 +169,17 @@ val LocalPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 /**
  * 为整页提供透明宿主 [Scaffold]（承载 `MiuixPopupHost`）与隔离的整页采样层 [LocalPageBackdrop]。
  * `layerBackdrop` 必须挂在内层 [Box] 而非外层 [Scaffold]，避免弹窗把自己录进采样层造成递归渲染。
+ *
+ * [backdropColor] 是采样层的底色（rc06 起会随采集层一起上屏）。不透明页面保持默认的
+ * `surface`；半透明宿主窗口必须传 [Color.Unspecified]，否则整块窗口被这层底色填满而不透。
  */
 @Composable
 fun MiuixPageBackdropBox(
     modifier: Modifier = Modifier,
+    backdropColor: Color = MiuixTheme.colorScheme.surface,
     content: @Composable () -> Unit,
 ) {
-    val pageBackdrop = rememberMiuixBackdrop()
+    val pageBackdrop = rememberMiuixBackdrop(backgroundColor = backdropColor)
     CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop) {
         Scaffold(
             modifier = modifier.fillMaxSize(),

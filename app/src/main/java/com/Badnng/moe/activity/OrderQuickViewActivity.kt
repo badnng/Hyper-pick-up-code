@@ -157,7 +157,10 @@ fun OrderQuickViewScreen(
     }
 
     if (isMiuix) {
-        MiuixPageBackdropBox {
+        // 本窗口是浮在其它应用之上的半透明宿主：采样层不能铺底色。
+        // Miuix 0.9.5-rc06 起 backgroundColor 会画进采集层并整层上屏，
+        // 铺 surface 底色会让整个窗口变成不透明（旧版透明窗口回退）。
+        MiuixPageBackdropBox(backdropColor = Color.Unspecified) {
             quickViewBody()
         }
     } else {

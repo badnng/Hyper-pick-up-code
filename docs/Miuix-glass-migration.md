@@ -22,6 +22,7 @@
   val surfaceColor = MiuixTheme.colorScheme.surface
   val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
   ```
+- **半透明宿主必须传 `Color.Unspecified`**：`backgroundColor` 是画进采集层、随后整层上屏的（`LayerBackdropNode` 记录完直接 `drawLayer`），不是只给模糊采样用的底色。浮在其它应用之上的透明 Activity（`Theme.澎湃记.Overlay`，如 `OrderQuickViewActivity`）若沿用默认 `surface`，整块窗口会被填成不透明底色——透明窗口退化为不透明。这类页面写 `MiuixPageBackdropBox(backdropColor = Color.Unspecified)`。
 - **禁止自采样**：被采样的 `layerBackdrop` 内绝不能包含消费它的玻璃组件本身。
 
 ### 2.2 两级采样宿主

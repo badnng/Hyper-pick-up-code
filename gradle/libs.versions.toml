@@ -7,12 +7,12 @@ espressoCore = "3.5.1"
 lifecycleRuntimeKtx = "2.9.1"
 activityCompose = "1.10.1"
 kotlin = "2.5.0"
-# 显式锁定 Compose 运行时与 Material3，避免依赖 Miuix 的传递版本抬升。
-# Miuix 0.9.5-rc06 依赖 Compose Multiplatform 1.13.0 → androidx Compose 1.13.0；
-# 它只传递 material3-window-size-class（不依赖 material3 主库），故 Material3 保持 alpha22，
-# 避免连带迁移 ExposedDropdownMenu 等在 1.5.0 稳定版变更的 API。
+# Material3 必须与运行期解析结果一致。Miuix 0.9.5-rc06 经 Compose Multiplatform 1.13.0
+# 传递 material3-window-size-class 1.5.0，它与 material3 主库同属 androidx.compose.material3
+# 原子组，会把 runtimeClasspath 整组抬到 1.5.0；若 compileClasspath 停留在 alpha22，
+# Compose 组件的 JVM 签名就会与 APK 内的实现不一致（ToggleButton 等运行时 NoSuchMethodError）。
 compose = "1.13.0"
-material3 = "1.5.0-alpha22"
+material3 = "1.5.0"
 # material-icons-extended 最后发布版本即 1.7.8（原 BOM 2025.05.01 也映射到该版本）。
 composeIcons = "1.7.8"
 room = "2.7.0-alpha11"
