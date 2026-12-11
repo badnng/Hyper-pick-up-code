@@ -525,6 +525,7 @@ private fun MiuixAboutPage(
                 com.Badnng.moe.ui.miuix.MiuixBlurredBar(
                     backdrop = backdrop,
                     blurEnabled = blurActive,
+                    featherProgress = { 1f },
                     content = railAboutBar,
                 )
             }
@@ -993,6 +994,7 @@ private fun AboutSmallTopBar(
         com.Badnng.moe.ui.miuix.MiuixBlurredBar(
             backdrop = backdrop,
             blurEnabled = backdrop != null,
+            featherProgress = { 1f },
         ) {
             MiuixTopBarButtonOverlay(content = topBarContent)
         }

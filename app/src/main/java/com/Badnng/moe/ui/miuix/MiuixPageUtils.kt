@@ -242,8 +242,12 @@ private fun MiuixPageScrim(backdrop: LayerBackdrop?) {
 }
 
 /**
- * [collapseProgress] 从展开时的 0 变到完全收起时的 1，仅在绘制阶段读取。
+ * [collapseProgress] 从展开时的 0 变到完全收起时的 1，仅在绘制/测量阶段读取。
  * 不提供折叠进度的固定顶栏保持正常亮度。
+ *
+ * [featherProgress] 控制顶栏底部向栏外延伸的羽化高度占 [featherHeight] 的比例，默认跟随
+ * [collapseProgress]：大标题展开、正文没有滑到顶栏下方时不向栏外绘制，避免把首段正文洗白；
+ * 收起或内容进入栏下后再恢复完整羽化。固定顶栏可显式传 `{ 1f }` 保持常开。
  */
 @Composable
 fun MiuixBlurredBar(
@@ -254,6 +258,7 @@ fun MiuixBlurredBar(
     blendAlpha: Float = if (progressive) 0.14f else 0.8f,
     featherHeight: Dp = 16.dp,
     collapseProgress: () -> Float = { 0f },
+    featherProgress: () -> Float = collapseProgress,
     content: @Composable () -> Unit,
 ) {
     val lowEndDevice = rememberMiuixDevicePerformanceTier() == MiuixDevicePerformanceTier.Low
@@ -359,7 +364,10 @@ fun MiuixBlurredBar(
                         // 只延长背景的绘制范围，顶栏测量高度、列表顶距和点击区域保持原样。
                         // 在测量阶段跟随折叠高度，不把逐帧尺寸写回组合状态。
                         Modifier.layout { measurable, constraints ->
-                            val featherPx = featherHeight.roundToPx().coerceAtLeast(0)
+                            // 展开态（featherProgress == 0）不向栏外延伸，避免模糊带盖住首段正文；
+                            // 随收起进度/内容进入栏下逐渐恢复完整羽化。读取只发生在测量阶段。
+                            val featherFraction = featherProgress().coerceIn(0f, 1f)
+                            val featherPx = (featherHeight * featherFraction).roundToPx().coerceAtLeast(0)
                             val placeable = measurable.measure(constraints.offset(vertical = featherPx))
                             layout(placeable.width, placeable.height - featherPx) {
                                 placeable.placeRelative(0, 0)

@@ -103,6 +103,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import com.Badnng.moe.ui.miuix.vector
 import java.util.concurrent.atomic.AtomicInteger
+import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -1296,7 +1297,12 @@ private fun MiuixLocationTagChip(
     val indication = remember(indicationColor) { MiuixIndication(color = indicationColor) }
     Row(
         modifier = Modifier
-            .squircleSurface(MiuixTheme.colorScheme.surfaceContainer, 15.dp)
+            .squircleSurface(MiuixTheme.colorScheme.surfaceContainerHigh, 15.dp)
+            .squircleBorder(
+                width = 1.dp,
+                color = MiuixTheme.colorScheme.outline.copy(alpha = 0.8f),
+                cornerRadius = 15.dp,
+            )
             .squircleClip(15.dp)
             .clickable(
                 interactionSource = interactionSource,
@@ -1329,7 +1335,12 @@ private fun MiuixCustomLocationChip(
 
     Row(
         modifier = Modifier
-            .squircleSurface(MiuixTheme.colorScheme.surfaceContainer, 15.dp)
+            .squircleSurface(MiuixTheme.colorScheme.surfaceContainerHigh, 15.dp)
+            .squircleBorder(
+                width = 1.dp,
+                color = MiuixTheme.colorScheme.outline.copy(alpha = 0.8f),
+                cornerRadius = 15.dp,
+            )
             .squircleClip(15.dp)
             .clickable(
                 interactionSource = interactionSource,

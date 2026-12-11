@@ -45,8 +45,10 @@ Compose / miuix 相关的全部约定与踩坑约束。改 `app/src/main/kotlin/
 | 渐变 | `ProgressiveBlur.Top.copy(startFraction = 0.15f, endFraction = 1f, curve = 1.25f)` | — |
 | 混合色 | `surface α = 0.52f × (1 − collapseProgress)`，再叠 `dim × blendAlpha × collapseProgress`（`BlurBlendMode.Multiply`）；`dim` 深色主题取 `surface`、浅色主题取 `onSurface` | 单色 `surface α = blendAlpha` |
 | 顶部薄雾（veil） | **无**——不要加回白色/底色纵向渐变 | — |
-| `featherHeight` | `16.dp`（截图页 `MiuixCaptureScreen` 显式 `44.dp`） | 同左 |
+| `featherHeight` | `16.dp`（截图页 `MiuixCaptureScreen` 显式 `44.dp`）；实际栏外延伸按 `featherProgress`（默认跟随 `collapseProgress`）缩放 | 同左 |
 | 低档设备降级 | 纯色纵向渐变 α `0.96@0 / 0.94@0.15 / 0.86@0.5 / 0.55@0.72 / 0.12@0.9 / 0@1`，另叠 `min(blendAlpha, 0.1f) × collapseProgress` 的 dim；不创建 RenderEffect | 同左（低档分支与 `progressive` 无关，`activeBackdrop` 为 null 时一律走它） |
+
+> 2026-12-12 调整：`featherHeight` 的栏外延伸改为按 `collapseProgress` 缩放（`featherProgress`，默认跟随）。大标题展开时不向栏外多画一段模糊，避免把首段正文洗白；随收起进度逐渐恢复完整羽化。固定顶栏/常驻顶栏（如关于页收起态）显式传 `{ 1f }` 保持原样。
 
 ### 弹层遮罩 `MiuixModalScrim`
 
