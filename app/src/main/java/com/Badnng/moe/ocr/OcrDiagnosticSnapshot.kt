@@ -131,6 +131,18 @@ data class EngineRecognitionSummary(
     val codeCount: Int,
     val codes: List<String>,
     val totalMs: Long,
+    /** Pass1 输入图（裁剪后）的尺寸；裁剪框坐标都在这个坐标系里 */
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0,
+    /** OCR 之前的原图尺寸与偏移：离线识别会先裁掉左右黑边，还原到原图要加回偏移 */
+    val sourceWidth: Int = 0,
+    val sourceHeight: Int = 0,
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
+    /** 裁剪链路明细（仅「识别详情」调试开关打开时记录） */
+    val crops: List<OcrCropTrace> = emptyList(),
+    /** 命中自定义屏蔽词而整块跳过的区域数 */
+    val blockedRegionCount: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("pageType", pageType)
@@ -140,9 +152,23 @@ data class EngineRecognitionSummary(
         put("codeCount", codeCount)
         put("codes", JSONArray(codes))
         put("totalMs", totalMs)
+        put("imageWidth", imageWidth)
+        put("imageHeight", imageHeight)
+        put("sourceWidth", sourceWidth)
+        put("sourceHeight", sourceHeight)
+        put("offsetX", offsetX)
+        put("offsetY", offsetY)
+        put("blockedRegionCount", blockedRegionCount)
+        if (crops.isNotEmpty()) {
+            put("crops", JSONArray().apply {
+                crops.take(MAX_CROPS).forEach { put(it.toJson()) }
+            })
+        }
     }
 
     companion object {
+        private const val MAX_CROPS = 12
+
         fun fromJson(json: JSONObject): EngineRecognitionSummary = EngineRecognitionSummary(
             pageType = json.optString("pageType", ""),
             brand = if (json.isNull("brand")) null else json.optString("brand"),
@@ -156,6 +182,99 @@ data class EngineRecognitionSummary(
                 }
             },
             totalMs = json.optLong("totalMs", 0L),
+            imageWidth = json.optInt("imageWidth", 0),
+            imageHeight = json.optInt("imageHeight", 0),
+            sourceWidth = json.optInt("sourceWidth", 0),
+            sourceHeight = json.optInt("sourceHeight", 0),
+            offsetX = json.optInt("offsetX", 0),
+            offsetY = json.optInt("offsetY", 0),
+            blockedRegionCount = json.optInt("blockedRegionCount", 0),
+            crops = buildList {
+                val arr = json.optJSONArray("crops") ?: return@buildList
+                for (i in 0 until arr.length().coerceAtMost(MAX_CROPS)) {
+                    arr.optJSONObject(i)?.let { add(OcrCropTrace.fromJson(it)) }
+                }
+            },
+        )
+    }
+}
+
+/** 诊断用：裁剪区内一行识别结果（文本 + 置信度）。 */
+data class OcrTraceLine(
+    val text: String,
+    val confidence: Float,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("text", text)
+        put("confidence", confidence.toDouble())
+    }
+
+    companion object {
+        internal const val MAX_TEXT = 60
+
+        fun fromJson(json: JSONObject): OcrTraceLine = OcrTraceLine(
+            text = json.optString("text").take(MAX_TEXT),
+            confidence = json.optDouble("confidence", 0.0).toFloat(),
+        )
+    }
+}
+
+/** 诊断用：一次「框选 → Pass2 二次识别 → 提取」的链路记录。 */
+data class OcrCropTrace(
+    val index: Int,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val anchor: String?,
+    val pass2Ms: Long,
+    val lines: List<OcrTraceLine>,
+    val code: String?,
+    val codeConfidence: Float?,
+    val score: Int,
+    val selected: Boolean,
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("index", index)
+        put("left", left)
+        put("top", top)
+        put("right", right)
+        put("bottom", bottom)
+        put("anchor", anchor ?: JSONObject.NULL)
+        put("pass2Ms", pass2Ms)
+        put("code", code ?: JSONObject.NULL)
+        put("codeConfidence", codeConfidence?.toDouble() ?: JSONObject.NULL)
+        put("score", score)
+        put("selected", selected)
+        put("lines", JSONArray().apply {
+            lines.take(MAX_LINES).forEach { put(it.toJson()) }
+        })
+    }
+
+    companion object {
+        internal const val MAX_LINES = 10
+
+        fun fromJson(json: JSONObject): OcrCropTrace = OcrCropTrace(
+            index = json.optInt("index", 0),
+            left = json.optInt("left", 0),
+            top = json.optInt("top", 0),
+            right = json.optInt("right", 0),
+            bottom = json.optInt("bottom", 0),
+            anchor = if (json.isNull("anchor")) null else json.optString("anchor").takeIf { it.isNotBlank() },
+            pass2Ms = json.optLong("pass2Ms", 0L),
+            lines = buildList {
+                val arr = json.optJSONArray("lines") ?: return@buildList
+                for (i in 0 until arr.length().coerceAtMost(MAX_LINES)) {
+                    arr.optJSONObject(i)?.let { add(OcrTraceLine.fromJson(it)) }
+                }
+            },
+            code = if (json.isNull("code")) null else json.optString("code").takeIf { it.isNotBlank() },
+            codeConfidence = if (json.isNull("codeConfidence")) null else json.optDouble("codeConfidence").toFloat(),
+            score = json.optInt("score", 0),
+            selected = json.optBoolean("selected", false),
         )
     }
 }

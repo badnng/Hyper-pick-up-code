@@ -34,6 +34,7 @@ import com.Badnng.moe.ui.miuix.MiuixTopBarGlassIconButton
 import com.Badnng.moe.ui.component.MiuixBlockedWordsEditor
 import com.Badnng.moe.ui.component.MiuixPromptEditor
 import com.Badnng.moe.ui.component.MiuixOrderDetailContent
+import com.Badnng.moe.ui.component.MiuixOcrTracePage
 import com.Badnng.moe.ui.component.MiuixUpdateDownloadButton
 import com.Badnng.moe.ui.screen.settings.MiuixMessageBlock
 import com.Badnng.moe.ui.screen.settings.MiuixPrimaryActionButton
@@ -109,6 +110,9 @@ val miuixAppUi = AppUi(
     },
     orderDetailContent = { state, actions, modifier ->
         MiuixOrderDetailContent(state, actions, modifier)
+    },
+    ocrTracePage = { state, onDismiss ->
+        MiuixOcrTracePage(state, onDismiss)
     },
     fullScreenImageCloseButton = { onClick ->
         Box(

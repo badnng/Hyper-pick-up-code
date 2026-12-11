@@ -10,8 +10,10 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.TimeoutException
 import com.Badnng.moe.ocr.MultiRecognitionResult
 import com.Badnng.moe.ocr.EngineRecognitionSummary
+import com.Badnng.moe.ocr.OcrCropTrace
 import com.Badnng.moe.ocr.OcrDiagnosticSnapshotCodec
 import com.Badnng.moe.ocr.OcrDiagnosticsPreferences
+import com.Badnng.moe.ocr.OcrTraceLine
 import com.Badnng.moe.ocr.RecognitionResult
 import com.Badnng.moe.ocr.TextRecognitionHelper
 import com.Badnng.moe.privacy.PrivacyConsent
@@ -40,6 +42,13 @@ private data class OfflineImageRecognition(
     val orders: List<RecognitionResult>,
     val ocrDiagnosticData: String?,
     val rawFullText: String,
+)
+
+/** 离线识别输入：裁掉黑边后的图 + 相对原图的偏移（用于把裁剪框画回原图）。 */
+private data class PreparedOfflineBitmap(
+    val bitmap: Bitmap,
+    val offsetX: Int,
+    val offsetY: Int,
 )
 
 class RecognitionRouter(context: Context) {
@@ -474,7 +483,8 @@ class RecognitionRouter(context: Context) {
         skipBarcodeScan: Boolean = false,
         knownQrCode: String? = null,
     ): OfflineImageRecognition {
-        val recognitionBitmap = cropForOfflineRecognition(bitmap, trigger)
+        val prepared = prepareOfflineBitmap(bitmap, trigger)
+        val recognitionBitmap = prepared.bitmap
         if (!RecognitionRuleEngine.isInitialized) {
             RecognitionRuleEngine.initialize(appContext)
         }
@@ -495,7 +505,8 @@ class RecognitionRouter(context: Context) {
             // 页面级裁决：只把引擎选中的候选建成订单（默认单码），避免「数据一杂就多框」；
             // 全部候选仍写进诊断摘要（codeCount / codes）便于排查。
             val selectedEngineCodes = engineResult?.let { er -> er.selectedCodes.ifEmpty { er.codes } }.orEmpty()
-            val orders = if (engineResult != null && selectedEngineCodes.isNotEmpty()) {
+            val ordersFromEngine = engineResult != null && selectedEngineCodes.isNotEmpty()
+            val orders = if (ordersFromEngine) {
                 selectedEngineCodes.map { code ->
                     RecognitionResult(
                         code = code.code,
@@ -533,6 +544,20 @@ class RecognitionRouter(context: Context) {
                     else -> listOf(singleResult)
                 }
             }
+            // 自定义屏蔽词：引擎已按区域跳过；这里兜住模板/多条码分支——
+            // 码所在行命中屏蔽词时同样不建单，避免从被屏蔽的区域里捞出一个码。
+            val blockedWords = if (ordersFromEngine) emptyList() else RecognitionBlockedWordsPreferences.load(appContext)
+            val visibleOrders = if (blockedWords.isEmpty()) {
+                orders
+            } else {
+                orders.filterNot { order ->
+                    val code = order.code
+                    code != null && code.isNotBlank() && ocrResult.textBlocks.any { block ->
+                        block.text.contains(code) &&
+                            RecognitionBlockedWordsPolicy.containsAny(block.text, blockedWords)
+                    }
+                }
+            }
             val engineSummary = engineResult?.let {
                 EngineRecognitionSummary(
                     pageType = it.pageType,
@@ -542,6 +567,29 @@ class RecognitionRouter(context: Context) {
                     codeCount = it.codes.size,
                     codes = it.codes.map { c -> c.code },
                     totalMs = it.totalMs,
+                    imageWidth = it.imageWidth,
+                    imageHeight = it.imageHeight,
+                    sourceWidth = bitmap.width,
+                    sourceHeight = bitmap.height,
+                    offsetX = prepared.offsetX,
+                    offsetY = prepared.offsetY,
+                    blockedRegionCount = it.blockedRegionCount,
+                    crops = it.cropTraces.map { trace ->
+                        OcrCropTrace(
+                            index = trace.clusterIndex,
+                            left = trace.rect.left,
+                            top = trace.rect.top,
+                            right = trace.rect.right,
+                            bottom = trace.rect.bottom,
+                            anchor = trace.anchor,
+                            pass2Ms = trace.pass2Ms,
+                            lines = trace.lines.map { line -> OcrTraceLine(line.text, line.confidence) },
+                            code = trace.code,
+                            codeConfidence = trace.codeConfidence,
+                            score = trace.score,
+                            selected = trace.selected,
+                        )
+                    },
                 )
             }
             // 引擎摘要总是保存（诊断可见提取了哪些码）；OCR 明细仍受「识别详情」开关控制
@@ -550,19 +598,24 @@ class RecognitionRouter(context: Context) {
                 engine = engineSummary,
             )
             OfflineImageRecognition(
-                orders = applyCustomPickupLocations(orders),
+                orders = applyCustomPickupLocations(visibleOrders),
                 ocrDiagnosticData = diagnosticData,
                 rawFullText = ocrResult.rawFullText,
             )
         } finally {
             helper.close()
-            if (recognitionBitmap !== bitmap && !recognitionBitmap.isRecycled) {
-                recognitionBitmap.recycle()
+            if (prepared.bitmap !== bitmap && !prepared.bitmap.isRecycled) {
+                prepared.bitmap.recycle()
             }
         }
     }
 
-    private fun cropForOfflineRecognition(bitmap: Bitmap, trigger: RecognitionTrigger): Bitmap {
+    /**
+     * 离线识别前的轻量裁剪：只裁掉左右黑边，纵向不裁。
+     * 裁剪会让 OCR 坐标相对原图产生水平偏移，偏移要随诊断一起保存，
+     * 否则「识别流程排查」页把裁剪框画回原图时会错位。
+     */
+    private fun prepareOfflineBitmap(bitmap: Bitmap, trigger: RecognitionTrigger): PreparedOfflineBitmap {
         // 分享/导入的图片不一定是完整系统截图，顶部和底部都可能紧贴有效内容。
         // 旧逻辑固定裁掉顶部 150px，并且只保留 81% 高度，会直接丢失列表首尾项目。
         // 离线识别仍保留水平方向的轻量裁剪，用于排除截图两侧黑边，但不再裁掉纵向内容。
@@ -574,11 +627,16 @@ class RecognitionRouter(context: Context) {
         }
         val sideMargin = (bitmap.width * sideRatio).toInt()
         val targetWidth = bitmap.width - sideMargin * 2
-        return if (sideMargin > 0 && targetWidth > 0 && targetWidth < bitmap.width) {
+        val cropped = if (sideMargin > 0 && targetWidth > 0 && targetWidth < bitmap.width) {
             Bitmap.createBitmap(bitmap, sideMargin, 0, targetWidth, bitmap.height)
         } else {
             bitmap
         }
+        return PreparedOfflineBitmap(
+            bitmap = cropped,
+            offsetX = if (cropped === bitmap) 0 else sideMargin,
+            offsetY = 0,
+        )
     }
 
     private suspend fun offlineRecognizeText(text: String, source: RecognitionTextSource): List<RecognitionResult> {

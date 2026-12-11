@@ -45,6 +45,15 @@ data class OrderDetailUiState(
     val ocrDebugState: OcrDebugUiState? = null,
     val hideLowConfidenceOcr: Boolean = true,
     val brandFeatureLabel: String? = null,
+    /** 识别流程排查（原图 → 二次截图 → 提取结果）；无引擎摘要时为 null */
+    val ocrTrace: OcrTraceUiState? = null,
+)
+
+/** 「识别流程排查」页要展示的数据：引擎摘要 + 原图位置。 */
+data class OcrTraceUiState(
+    val summary: EngineRecognitionSummary,
+    val screenshotPath: String,
+    val screenshotAvailable: Boolean,
 )
 
 data class ScreenshotCornerPercents(
@@ -66,6 +75,7 @@ data class OrderDetailActions(
     val onCopyOriginal: () -> Unit,
     val onCopyDiagnostics: () -> Unit,
     val onCopyOcrDebug: () -> Unit,
+    val onOpenOcrTrace: () -> Unit,
     val onToggleOcrLowConfidence: () -> Unit,
     val onToggleFullText: () -> Unit,
     val onToggleTechnical: () -> Unit,
@@ -192,6 +202,7 @@ object OrderDiagnosticReportFormatter {
                 appendLine("品牌: ${engine.brand.orUnrecordedValue()}")
                 appendLine("关键词命中: ${engine.keywordHitCount}")
                 appendLine("裁剪区: ${engine.cropCount}")
+                appendLine("屏蔽区域: ${engine.blockedRegionCount}")
                 appendLine("识别码数: ${engine.codeCount}")
                 appendLine("识别码: ${engine.codes.joinToString("、").ifBlank { "无" }}")
                 appendLine("引擎耗时: ${engine.totalMs} ms")

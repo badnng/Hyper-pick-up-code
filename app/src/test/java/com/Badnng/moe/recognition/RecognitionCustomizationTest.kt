@@ -84,8 +84,19 @@ class RecognitionCustomizationTest {
 
     @Test
     fun onlySmsAndNotificationSupportCustomBlocking() {
+        // 划词/通用文本不受屏蔽词影响（用户要求取消这条限制）；短信与通知仍生效。
         assertFalse(RecognitionTextSource.General.supportsCustomBlocking)
         assertTrue(RecognitionTextSource.Sms.supportsCustomBlocking)
         assertTrue(RecognitionTextSource.Notification.supportsCustomBlocking)
+    }
+
+    @Test
+    fun containsAnyMatchesNormalizedWordsIgnoringCase() {
+        val words = RecognitionBlockedWordsPolicy.normalize(listOf("广告", "advertisement"))
+
+        assertTrue(RecognitionBlockedWordsPolicy.containsAny("本页含ADVERTISEment", words))
+        assertTrue(RecognitionBlockedWordsPolicy.containsAny("这是一条广告", words))
+        assertFalse(RecognitionBlockedWordsPolicy.containsAny("正常取件通知", words))
+        assertFalse(RecognitionBlockedWordsPolicy.containsAny("广告", emptyList()))
     }
 }

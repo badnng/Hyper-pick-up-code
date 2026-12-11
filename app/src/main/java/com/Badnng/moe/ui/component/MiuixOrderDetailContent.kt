@@ -99,6 +99,19 @@ fun MiuixOrderDetailContent(
                 )
             }
         }
+        state.ocrTrace?.let {
+            item {
+                TextButton(
+                    text = "识别流程排查（原图 → 二次截图）",
+                    onClick = {
+                        actions.performHaptic()
+                        actions.onOpenOcrTrace()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
         item { MiuixOrderSummary(state, actions) }
         item {
             TextButton(

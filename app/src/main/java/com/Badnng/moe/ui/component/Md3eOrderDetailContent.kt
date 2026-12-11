@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -110,6 +111,26 @@ fun Md3eOrderDetailContent(
                             actions.onCopyOcrDebug()
                         },
                     )
+                }
+            }
+        }
+        state.ocrTrace?.let {
+            item {
+                Box(modifier = constrainedModifier) {
+                    FilledTonalButton(
+                        onClick = {
+                            actions.performHaptic()
+                            actions.onOpenOcrTrace()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Icon(Icons.Default.AccountTree, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("识别流程排查（原图 → 二次截图）")
+                    }
                 }
             }
         }

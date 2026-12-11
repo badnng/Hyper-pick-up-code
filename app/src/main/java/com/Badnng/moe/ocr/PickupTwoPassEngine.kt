@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Log
+import com.Badnng.moe.recognition.RecognitionBlockedWordsPolicy
+import com.Badnng.moe.recognition.RecognitionBlockedWordsPreferences
 import com.Badnng.moe.rules.PickupWordRulePack
 import com.Badnng.moe.rules.PickupWordRuleRepository
 import com.Badnng.moe.rules.WordType
@@ -69,6 +71,32 @@ class PickupTwoPassEngine(private val context: Context) {
         /** 裁剪区内的候选行（Pass2 结果 + Pass2 漏识时补回的 Pass1 块），坐标已统一为全图坐标 */
         val lines: List<Blk>,
         val pass2TotalMs: Long,
+        /** 该裁剪区所属的定位词聚类下标；用于把裁剪框与提取出的候选对应起来 */
+        val clusterIndex: Int = -1,
+        /** 该聚类的锚点行文本（最上方的定位词块） */
+        val anchor: String? = null,
+    )
+
+    /** 诊断用：裁剪区里通过闸门的行（文本 + 置信度）。 */
+    data class TraceLine(
+        val text: String,
+        val confidence: Float,
+    )
+
+    /**
+     * 诊断用：一个裁剪区从框选到出码的完整链路。
+     * 仅在「识别详情」调试开关打开时生成，避免给每个订单的 JSON 增加体积。
+     */
+    data class CropTrace(
+        val clusterIndex: Int,
+        val rect: Rect,
+        val anchor: String?,
+        val pass2Ms: Long,
+        val lines: List<TraceLine>,
+        val code: String?,
+        val codeConfidence: Float?,
+        val score: Int,
+        val selected: Boolean,
     )
 
     data class EngineResult(
@@ -88,6 +116,13 @@ class PickupTwoPassEngine(private val context: Context) {
         /** 页面类型：餐食 / 快递（词汇引擎先判定类型再识别） */
         val pageType: String,
         val totalMs: Long,
+        /** Pass1 输入图尺寸；裁剪框坐标都在这个坐标系里 */
+        val imageWidth: Int = 0,
+        val imageHeight: Int = 0,
+        /** 诊断用裁剪链路（调试开关关闭时为空） */
+        val cropTraces: List<CropTrace> = emptyList(),
+        /** 命中自定义屏蔽词而整块跳过的区域数（不框选、不二次识别） */
+        val blockedRegionCount: Int = 0,
     )
 
     private val paddleOcr = PaddleOcrHelper.getInstance(context)
@@ -116,6 +151,9 @@ class PickupTwoPassEngine(private val context: Context) {
     ): EngineResult {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val pack = ensureRulesLoaded()
+        // 自定义屏蔽词：区域内出现即整块不框选、不跑 Pass2（「不检测」）。
+        // 词表已归一化，逐行匹配时不再重复 normalize。
+        val blockedWords = RecognitionBlockedWordsPreferences.load(context)
 
         // Pass1：全图识别（PaddleOcrHelper 内部按 OCR_MIN_CONFIDENCE=0.90 过滤并按阅读顺序排列）
         val pass1 = existingPass1 ?: paddleOcr.recognizeAsync(bitmap)
@@ -190,6 +228,8 @@ class PickupTwoPassEngine(private val context: Context) {
         // 每组：裁剪 + Pass2 二次识别 + 提取
         val crops = mutableListOf<CropInfo>()
         val codes = mutableListOf<CodeResult>()
+        var blockedRegionCount = 0
+        val blockedRects = mutableListOf<Rect>()
         for ((clusterIndex, group) in groups.withIndex()) {
             val planned = plannedCrops[clusterIndex] ?: continue
             // 下界被下一个簇的裁剪区上界截断 → 相邻簇的框永不重叠，一个框只覆盖一张卡片。
@@ -206,6 +246,24 @@ class PickupTwoPassEngine(private val context: Context) {
                 "RecognitionMonitor",
                 "词汇引擎裁剪区: [${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom}] 锚点=${group.minByOrNull { it.block.rect.top }?.block?.text}",
             )
+
+            // 自定义屏蔽词：裁剪区域内出现即整块跳过 —— 不建裁剪图、不跑 Pass2、不提取。
+            if (blockedWords.isNotEmpty()) {
+                val blockedLine = pass1Lines.firstOrNull { line ->
+                    cropRect.contains(line.rect.centerX(), line.rect.centerY()) &&
+                        RecognitionBlockedWordsPolicy.containsAny(line.text, blockedWords)
+                }
+                if (blockedLine != null) {
+                    blockedRegionCount++
+                    blockedRects.add(Rect(cropRect))
+                    Log.d(
+                        "RecognitionMonitor",
+                        "词汇引擎跳过屏蔽区域: [${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom}] " +
+                            "命中=${blockedLine.text}",
+                    )
+                    continue
+                }
+            }
 
             val cropBitmap = Bitmap.createBitmap(
                 bitmap, cropRect.left, cropRect.top,
@@ -248,11 +306,14 @@ class PickupTwoPassEngine(private val context: Context) {
             } ?: 0f
             if (overlapRatio > 0.6f) continue
 
+            val clusterAnchor = group.minByOrNull { it.block.rect.top }?.block?.text
             val cropInfo = CropInfo(
                 rect = cropRect,
                 bitmap = if (keepCropBitmap) cropBitmap else null,
                 lines = cropLines,
                 pass2TotalMs = pass2?.diagnosticResult?.totalTimeMs ?: 0L,
+                clusterIndex = clusterIndex,
+                anchor = clusterAnchor,
             )
             crops.add(cropInfo)
 
@@ -283,9 +344,10 @@ class PickupTwoPassEngine(private val context: Context) {
             if (codes.size >= MAX_CODES) break
         }
 
-        // 兜底：无关键词/裁剪失败时回退 Pass1 全文（单码）
+        // 兜底：无关键词/裁剪失败时回退 Pass1 全文（单码）。
+        // 被屏蔽词命中的行同样不参与兜底扫描，否则「不检测」会在最后一步被绕过。
         if (codes.isEmpty()) {
-            extractCodeFromFull(pass1Lines)?.let { full ->
+            extractCodeFromFull(pass1Lines, blockedWords, blockedRects)?.let { full ->
                 codes.add(full)
             }
         }
@@ -304,6 +366,36 @@ class PickupTwoPassEngine(private val context: Context) {
                 "→ 选中=${selectedCodes.joinToString { it.code }}",
         )
 
+        // 裁剪链路追踪：只给「识别详情」调试开关打开的用户记录，
+        // 否则每个订单的诊断 JSON 都会多出几 KB 的逐行文本。
+        val cropTraces = if (OcrDiagnosticsPreferences.shouldCapture(context)) {
+            crops.take(MAX_TRACE_CROPS).map { crop ->
+                val code = codes.firstOrNull { it.clusterIndex == crop.clusterIndex }
+                CropTrace(
+                    clusterIndex = crop.clusterIndex,
+                    rect = Rect(crop.rect),
+                    anchor = crop.anchor?.replace('\n', ' ')?.take(MAX_TRACE_TEXT),
+                    pass2Ms = crop.pass2TotalMs,
+                    lines = crop.lines
+                        .sortedBy { it.rect.top }
+                        .take(MAX_TRACE_LINES)
+                        .map { line ->
+                            TraceLine(
+                                text = line.text.replace('\n', ' ').take(MAX_TRACE_TEXT),
+                                confidence = line.confidence,
+                            )
+                        },
+                    code = code?.code,
+                    codeConfidence = code?.confidence,
+                    score = code?.score ?: 0,
+                    selected = code != null &&
+                        selectedCodes.any { it.clusterIndex == crop.clusterIndex },
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         return EngineResult(
             pass1Lines = pass1Lines,
             pass1TotalMs = pass1?.diagnosticResult?.totalTimeMs ?: 0L,
@@ -315,6 +407,10 @@ class PickupTwoPassEngine(private val context: Context) {
             selectedCodes = selectedCodes,
             pageType = if (isExpressPage) "快递" else "餐食",
             totalMs = android.os.SystemClock.elapsedRealtime() - startedAt,
+            imageWidth = bitmap.width,
+            imageHeight = bitmap.height,
+            cropTraces = cropTraces,
+            blockedRegionCount = blockedRegionCount,
         )
     }
 
@@ -596,7 +692,7 @@ class PickupTwoPassEngine(private val context: Context) {
     private fun extractCodeFromCrop(crop: CropInfo, activeWords: List<String>): CodeResult? {
         val lines = crop.lines
         val hits = findKeywordBlocks(lines, activeWords)
-        val candidates = mutableListOf<CodeCandidate>()
+        val candidates = mutableListOf<PickupCodeCandidate>()
         val hitRects = hits.map { it.block.rect }
 
         /** 候选所在行是否与定位词同行（含定位词块自身）：同行即视为带标签证据。 */
@@ -612,7 +708,7 @@ class PickupTwoPassEngine(private val context: Context) {
         fun addCandidate(raw: String, confidence: Float, source: Rect?) {
             if (CONTACT_CONTEXT_WORDS.any { raw.contains(it) }) return
             val code = validateAndNormalize(raw) ?: return
-            candidates.add(CodeCandidate(code, confidence, source != null && sameRowAsHit(source)))
+            candidates.add(PickupCodeCandidate(code, confidence, source != null && sameRowAsHit(source)))
         }
 
         if (hits.isNotEmpty()) {
@@ -647,13 +743,11 @@ class PickupTwoPassEngine(private val context: Context) {
         val all = if (candidates.isNotEmpty()) {
             candidates
         } else {
-            scanCodeRegex(lines).map { CodeCandidate(it.first, it.second, false) }
+            scanCodeRegex(lines).map { PickupCodeCandidate(it.first, it.second, false) }
         }
-        // 先取「带定位词证据」的候选（如「取件码7-5-5009」优先于同框的裸数字「8310」手机尾号），
-        // 无带证据候选时才回退到置信度最高者（「取件码」与码值分行的版面）。
-        val best = all.filter { it.labeled }.maxByOrNull { it.confidence }
-            ?: all.maxByOrNull { it.confidence }
-            ?: return null
+        // 先取「带定位词证据」的候选（如「取件码7-5-5009」优先于同框的裸数字「8310」手机尾号）；
+        // 无带证据候选时剔除 1~2 位纯数字噪声，再按置信度取最高者。
+        val best = pickBestPickupCode(all) ?: return null
         return CodeResult(
             code = best.code,
             confidence = best.confidence,
@@ -663,22 +757,29 @@ class PickupTwoPassEngine(private val context: Context) {
         )
     }
 
-    /** 裁剪区候选：code 为归一化后的码值；labeled 表示该候选紧邻定位词（前缀/同行证据）。 */
-    private data class CodeCandidate(
-        val code: String,
-        val confidence: Float,
-        val labeled: Boolean,
-    )
-
-    /** Pass1 全文兜底（无关键词/无法裁剪时）。 */
-    private fun extractCodeFromFull(blocks: List<Blk>): CodeResult? {
-        val rawCandidates = scanCodeRegex(blocks)
+    /**
+     * Pass1 全文兜底（无关键词/无法裁剪时）。
+     * 命中屏蔽词的行、以及落在被屏蔽区域内的行都排除——「不检测」不能在兜底这一步被绕过。
+     */
+    private fun extractCodeFromFull(
+        blocks: List<Blk>,
+        blockedWords: List<String>,
+        blockedRects: List<Rect>,
+    ): CodeResult? {
+        val usable = blocks.filterNot { line ->
+            val inBlockedRegion = blockedRects.any { rect ->
+                rect.contains(line.rect.centerX(), line.rect.centerY())
+            }
+            inBlockedRegion ||
+                (blockedWords.isNotEmpty() && RecognitionBlockedWordsPolicy.containsAny(line.text, blockedWords))
+        }
+        val rawCandidates = scanCodeRegex(usable)
         val best = rawCandidates.maxByOrNull { it.second } ?: return null
         return CodeResult(
             code = best.first,
             confidence = best.second,
             fromCrop = false,
-            matchedRect = blocks.firstOrNull { it.text.replace(" ", "").contains(best.first) }?.rect,
+            matchedRect = usable.firstOrNull { it.text.replace(" ", "").contains(best.first) }?.rect,
         )
     }
 
@@ -715,36 +816,11 @@ class PickupTwoPassEngine(private val context: Context) {
         return result
     }
 
-    private fun isSloganLike(s: String): Boolean =
-        Regex("^[A-Za-z0-9]{1,6}[.．][\\u4e00-\\u9fa5A-Za-z0-9]{2,24}$").matches(s)
+    private fun isSloganLike(s: String): Boolean = PickupCodeNormalizer.isSloganLike(s)
 
-    private fun isAcceptableLength(s: String): Boolean =
-        s.length <= 12 || (s.length <= 30 && isSloganLike(s))
+    private fun isAcceptableLength(s: String): Boolean = PickupCodeNormalizer.isAcceptableLength(s)
 
-    private fun validateAndNormalize(raw: String): String? {
-        var v = raw.trim().trim(':', '：', '，', ',', '.', '。', '#', '-', ' ')
-        if (v.isEmpty() || v.length > 30) return null
-        if (v.any { it.isWhitespace() }) return null
-        if (v.contains("小时") || v.contains("分钟") || v.contains("有效") ||
-            v.contains("已使用") || v.contains("等待") || v.contains("请到") ||
-            v.contains("门店") || v.contains("验券") || v.contains("大屏叫号")
-        ) {
-            return null
-        }
-        val timeLike = Regex("^\\d{1,2}([::：]\\d{2})+$")
-        val dateLike = Regex("^\\d{4}[-/年]\\d{1,2}[-/月]?\\d{1,2}日?$")
-        val phoneLike = Regex("^1[3-9]\\d{9}$")
-        if (timeLike.matches(v) || dateLike.matches(v) || phoneLike.matches(v)) return null
-        if (v.length == 4 && v.all { it.isDigit() } && v.toInt() in 1900..2099) return null
-        if (v.all { it.isDigit() }) return v
-        if (v.length < 3) return null
-        if (v.all { it.isLetter() } && v.length <= 6) return null
-        val hasChinese = v.any { it in '\u4e00'..'\u9fa5' }
-        if (hasChinese && !isSloganLike(v)) return null
-        if (v.length > 12 && !isSloganLike(v)) return null
-        if (v.none { it.isLetterOrDigit() }) return null
-        return v
-    }
+    private fun validateAndNormalize(raw: String): String? = PickupCodeNormalizer.normalize(raw)
 
     // ─────────── 全文构建 ───────────
 
@@ -771,6 +847,11 @@ class PickupTwoPassEngine(private val context: Context) {
         private val FOOD_CONTEXT_WORDS = listOf("外卖", "取餐", "取茶", "餐号")
         const val TAG = "PickupTwoPassEngine"
         private const val MAX_CODES = 20
+
+        /** 诊断链路的最大记录量：个别长列表页不能把订单诊断 JSON 撑爆 */
+        private const val MAX_TRACE_CROPS = 12
+        private const val MAX_TRACE_LINES = 10
+        private const val MAX_TRACE_TEXT = 60
 
         /** 次候选相对主候选的最低评分比，低于此值视为误命中直接丢弃 */
         private const val MIN_SCORE_RATIO = 0.85f

@@ -31,6 +31,7 @@ import com.Badnng.moe.ocr.PaddleOcrHelper
 import com.Badnng.moe.recognition.SecureApiKeyStore
 import com.Badnng.moe.ui.LocalAppUi
 import com.Badnng.moe.ui.component.OcrDebugUiState
+import com.Badnng.moe.ui.component.OcrTraceUiState
 import com.Badnng.moe.ui.component.OrderDetailActions
 import com.Badnng.moe.ui.component.OrderDetailUiState
 import com.Badnng.moe.ui.component.OrderDiagnosticReportFormatter
@@ -86,10 +87,20 @@ fun OrderDetailHost(
             } ?: OcrDebugUiState(errorMessage = "OCR 调试数据无法解析")
         }
     }
+    val ocrTrace = remember(order.id, order.ocrDiagnosticData, screenshotExists) {
+        OcrDiagnosticSnapshotCodec.decodeEngine(order.ocrDiagnosticData)?.let { summary ->
+            OcrTraceUiState(
+                summary = summary,
+                screenshotPath = order.screenshotPath,
+                screenshotAvailable = screenshotExists,
+            )
+        }
+    }
     var fullTextExpanded by remember(order.id) { mutableStateOf(false) }
     var technicalExpanded by remember(order.id) { mutableStateOf(false) }
     var hideLowConfidenceOcr by remember(order.id) { mutableStateOf(true) }
     var showFullScreen by remember(order.id) { mutableStateOf(false) }
+    var showOcrTrace by remember(order.id) { mutableStateOf(false) }
     fun copy(label: String, value: String) {
         context.getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -119,6 +130,7 @@ fun OrderDetailHost(
             ocrDebugState = ocrDebugState,
             hideLowConfidenceOcr = hideLowConfidenceOcr,
             brandFeatureLabel = brandFeature,
+            ocrTrace = ocrTrace,
         ),
         OrderDetailActions(
             onCopyCode = { copy("取餐码", order.takeoutCode) },
@@ -147,6 +159,9 @@ fun OrderDetailHost(
                     copy("本地 OCR 原始结果", formatOcrDebugResult(result))
                 }
             },
+            onOpenOcrTrace = {
+                if (ocrTrace != null) showOcrTrace = true
+            },
             onToggleOcrLowConfidence = {
                 hideLowConfidenceOcr = !hideLowConfidenceOcr
             },
@@ -166,6 +181,12 @@ fun OrderDetailHost(
     if (showFullScreen && screenshotExists) {
         FullScreenImageDialog(order.screenshotPath) {
             showFullScreen = false
+        }
+    }
+
+    if (showOcrTrace) {
+        ocrTrace?.let { trace ->
+            LocalAppUi.current.ocrTracePage(trace) { showOcrTrace = false }
         }
     }
 }

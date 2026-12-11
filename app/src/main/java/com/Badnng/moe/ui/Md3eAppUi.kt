@@ -32,6 +32,7 @@ import com.Badnng.moe.ui.component.Md3eSettingsListItem
 import com.Badnng.moe.ui.component.Md3eBlockedWordsEditor
 import com.Badnng.moe.ui.component.Md3ePromptEditor
 import com.Badnng.moe.ui.component.Md3eOrderDetailContent
+import com.Badnng.moe.ui.component.Md3eOcrTracePage
 import com.Badnng.moe.ui.component.Md3eUpdateDownloadButton
 import com.Badnng.moe.ui.screen.settings.Md3eMessageBlock
 import com.Badnng.moe.ui.screen.settings.Md3ePrimaryActionButton
@@ -87,6 +88,9 @@ val md3eAppUi = AppUi(
     },
     orderDetailContent = { state, actions, modifier ->
         Md3eOrderDetailContent(state, actions, modifier)
+    },
+    ocrTracePage = { state, onDismiss ->
+        Md3eOcrTracePage(state, onDismiss)
     },
     fullScreenImageCloseButton = { onClick ->
         androidx.compose.material3.Surface(
