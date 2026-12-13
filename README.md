@@ -2,7 +2,7 @@
 
 **这个项目完全使用vibe coding，如果介意请勿使用**
 <p align="left">
-  <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?style=flat&logo=android&logoColor=white" />
+  <img src="https://img.shields.io/badge/Android-15%2B-3DDC84?style=flat&logo=android&logoColor=white" />
   <img src="./README/jetpack-compose.svg" alt="Jetpack Compose 1.13.0" />
 
   <img src="https://img.shields.io/github/stars/badnng/Hyper-pick-up-code?style=flat" />
