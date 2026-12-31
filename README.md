@@ -2,7 +2,7 @@
 
 **本项目采用 AI 辅助开发，由维护者负责代码审阅、功能测试及持续维护。**
 <p align="left">
-  <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?style=flat&logo=android&logoColor=white" />
+  <img src="https://img.shields.io/badge/Android-15%2B-3DDC84?style=flat&logo=android&logoColor=white" />
   <img src="./README/jetpack-compose.svg" alt="Jetpack Compose 1.13.0" />
 
   <img src="https://img.shields.io/github/stars/badnng/Hyper-pick-up-code?style=flat" />
