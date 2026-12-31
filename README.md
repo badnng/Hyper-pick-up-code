@@ -1,6 +1,6 @@
 # Hyper Pick-up Code （澎湃记）🍴
 
-**这个项目完全使用vibe coding，如果介意请勿使用**
+**本项目采用 AI 辅助开发，由维护者负责代码审阅、功能测试及持续维护。**
 <p align="left">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?style=flat&logo=android&logoColor=white" />
   <img src="./README/jetpack-compose.svg" alt="Jetpack Compose 1.13.0" />
@@ -164,7 +164,7 @@ OOBE 中移植和改编的 HyperCeiler 内容详见 [NOTICE](./NOTICE)。
 
 第三方可以依照 AGPL 进行商业使用和商业分发，但必须开放对应源码、保留归属信息并明确标注为非官方版本。
 
-这个项目大量使用 vibe coding，如果介意请勿使用；
+本项目采用 AI 辅助开发，由维护者负责代码审阅、功能测试及持续维护。
 
 部分 UI 与动画参考来源见应用致谢和 [NOTICE](./NOTICE)。
 
